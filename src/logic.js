@@ -10,6 +10,7 @@ const RESTORE = { food: 28, water: 32 };
 const CONSUME_COST = { food: 3, water: 8 };
 const SPEAR_WOOD_COST = 15;
 const HIT_COOLDOWN = 2;
+const STORM_SURVIVE_SECS = 8;
 
 const LEVELS = {
   1: { name: "Calm Shores", maxHit: 20, firstStorm: 180, stormInterval: 170, warnLen: 16, stormLen: 35 },
@@ -29,7 +30,7 @@ export function setup(players) {
     day: 1, time: 0.3, isNight: false,
     health: 100, stamina: 100, hunger: 100, thirst: 100,
     wood: 0, food: 0, water: 0, shelters: [], hasGun: false, hasSpear: false, boatBuilt: false, ammo: 0,
-    clock: 0, lastHitAt: -999,
+    clock: 0, lastHitAt: -999, shelterSurviveFor: 0,
     level: 1, map: "forest", levelLocked: false,
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
@@ -132,13 +133,26 @@ export function applyAction(state, playerId, action) {
     if (s.weather !== "storm" && s.clock >= s.nextStormAt) {
       s.weather = "storm";
       s.stormEndsAt = s.clock + lv.stormLen;
+      s.shelterSurviveFor = 0;
       s.message = s.shelters.length > 0 ? "The storm hits — get to one of your shelters." : "The storm hits! Get to shelter!";
+    }
+    if (s.weather === "storm") {
+      if (action.inShelter) s.shelterSurviveFor = (s.shelterSurviveFor || 0) + dt;
+      if (s.shelterSurviveFor >= STORM_SURVIVE_SECS) {
+        s.weather = "clear";
+        s.nextStormAt = s.clock + lv.stormInterval;
+        s.stormEndsAt = s.clock;
+        s.shelterSurviveFor = 0;
+        s.message = "You weathered the storm — the skies clear.";
+      }
     }
     if (s.weather === "storm" && s.clock >= s.stormEndsAt) {
       s.weather = "clear";
       s.nextStormAt = s.clock + lv.stormInterval;
+      s.shelterSurviveFor = 0;
       s.message = "The storm has passed.";
     }
+    if (s.weather !== "storm" && s.shelterSurviveFor) s.shelterSurviveFor = 0;
 
     s.hunger = clamp(s.hunger - dt * (100 / 1200), 0, 100);
     s.thirst = clamp(s.thirst - dt * (100 / 300), 0, 100);
