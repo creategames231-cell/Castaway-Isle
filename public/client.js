@@ -412,6 +412,7 @@ gltfLoader.load(
   undefined,
   (err) => console.warn("creature model failed to load, using primitive fallback", err)
 );
+const EYE_GEO = new THREE.SphereGeometry(0.05, 8, 6);
 function createCreaturePrimitive() {
   const g = new THREE.Group();
   const dark = new THREE.MeshStandardMaterial({ color: 0x1c1c1f, roughness: 0.95 });
@@ -419,10 +420,11 @@ function createCreaturePrimitive() {
   body.position.y = 0.5;
   const head = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.6, 6), dark);
   head.rotation.x = Math.PI / 2; head.position.set(0, 0.55, 0.9);
-  const eyeMat = new THREE.MeshStandardMaterial({ color: 0xff2b2b, emissive: 0xff2b2b, emissiveIntensity: 1.6 });
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), eyeMat); eyeL.position.set(-0.13, 0.62, 1.15);
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b, fog: false });
+  const eyeL = new THREE.Mesh(EYE_GEO, eyeMat); eyeL.position.set(-0.13, 0.62, 1.15);
   const eyeR = eyeL.clone(); eyeR.position.x = 0.13;
   g.add(body, head, eyeL, eyeR);
+  g.userData.eyeMat = eyeMat; g.userData.eyes = [eyeL, eyeR];
   return shadowify(g);
 }
 function createCreature(kind) {
@@ -445,6 +447,18 @@ function createCreature(kind) {
     visual = createCreaturePrimitive();
   }
   wrapper.add(visual);
+  if (visual.userData.eyeMat) { // primitive fallback already has eyes
+    wrapper.userData.eyeMat = visual.userData.eyeMat; wrapper.userData.eyes = visual.userData.eyes;
+  } else { // GLB creature: glowing eyes at the head (model faces +z, head is low and forward)
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b, fog: false });
+    // eyes live on a rig in wrapper space (the GLB's own scale would distort them); the rig copies the visual's pose each frame
+    const sc = k === "stalker" ? 0.72 : 1;
+    const rig = new THREE.Group();
+    const eyeL = new THREE.Mesh(EYE_GEO, eyeMat), eyeR = new THREE.Mesh(EYE_GEO, eyeMat);
+    eyeL.position.set(-0.07 * sc, 0.34 * sc, 0.42 * sc); eyeR.position.set(0.07 * sc, 0.34 * sc, 0.42 * sc);
+    rig.add(eyeL, eyeR); wrapper.add(rig);
+    wrapper.userData.eyeMat = eyeMat; wrapper.userData.eyes = [eyeL, eyeR]; wrapper.userData.eyeRig = rig; wrapper.userData.eyeBase = sc;
+  }
   const isStalker2 = k === "stalker";
   wrapper.userData.kind = k;
   wrapper.userData.speed = (2.6 + Math.random() * 1.0) * (isStalker2 ? 1.45 : 1);
@@ -461,6 +475,45 @@ function animateCreatureBob(c, dt, moving) {
   visual.position.y = Math.abs(Math.sin(c.userData.bobPhase)) * amt;
   visual.rotation.z = Math.sin(c.userData.bobPhase * 0.5) * (moving ? 0.07 : 0.02);
   visual.rotation.x = moving ? Math.sin(c.userData.bobPhase) * 0.035 : 0;
+  // attack telegraph: rear back during the wind-up, snap forward on the lunge, eyes flare
+  const ud = c.userData, now = performance.now();
+  let flare = 0;
+  if (ud.windupAt) {
+    const p = Math.min(1, (now - ud.windupAt) / WINDUP_MS);
+    visual.rotation.x = -0.55 * p; visual.position.y += 0.05 * p; visual.position.z = -0.12 * p;
+    flare = p;
+  } else {
+    visual.position.z = 0;
+    if (ud.lungeAt && now - ud.lungeAt < 180) { visual.rotation.x = 0.3; visual.position.z = 0.3; flare = 1; }
+  }
+  if (ud.eyeMat) {
+    const base = G.view && G.view.isNight ? 1.7 : 1.0, glow = base + flare * 2.2;
+    ud.eyeMat.color.setRGB(glow, glow * 0.04, glow * 0.03);
+    const s = (1 + flare * 0.7) * (ud.eyeBase || 1);
+    for (const e of ud.eyes) e.scale.setScalar(s);
+    if (ud.eyeRig) { ud.eyeRig.position.copy(visual.position); ud.eyeRig.rotation.x = visual.rotation.x; ud.eyeRig.rotation.z = visual.rotation.z; }
+  }
+}
+// ── attack telegraph: growl + rear back (WINDUP_MS) before the bite lands ──
+const WINDUP_MS = 450, ATTACK_COOLDOWN_MS = 2200;
+function tickAttack(c, dist, playerInShelter, now) {
+  const ud = c.userData;
+  if (ud.windupAt) {
+    if (playerInShelter || dist > 3.4) { ud.windupAt = 0; return; } // player slipped away
+    if (now - ud.windupAt >= WINDUP_MS) {
+      ud.windupAt = 0; ud.nextAttackAt = now + ATTACK_COOLDOWN_MS; ud.lungeAt = now;
+      if (dist < 2.6) {
+        const dx = player.position.x - c.position.x, dz = player.position.z - c.position.z, l = Math.hypot(dx, dz) || 1;
+        c.position.x += (dx / l) * 0.8; c.position.z += (dz / l) * 0.8; // lunge
+        sendDamage(ud.kind, c.position);
+      }
+    }
+    return;
+  }
+  if (dist < 2.3 && !playerInShelter && now >= (ud.nextAttackAt || 0)) {
+    ud.windupAt = now;
+    sfxGrowl(1);
+  }
 }
 
 function createApple() {
@@ -1177,7 +1230,9 @@ function updateGuards(dt) {
       }
     } else {
       if (gd.userData.disengageUntil) gd.userData.disengageUntil = 0;
-      if (dist < 9 && distFromHome < 13) {
+      if (gd.userData.windupAt) {
+        /* winding up: hold position */
+      } else if (dist < 9 && distFromHome < 13) {
         toPlayer.normalize();
         gd.position.addScaledVector(toPlayer, gd.userData.speed * dt);
       } else if (distFromHome > 1) {
@@ -1219,7 +1274,7 @@ function updateGuards(dt) {
     gd.position.y = islandHeight(gd.position.x, gd.position.z) + 0.02;
     gd.lookAt(player.position.x, gd.position.y, player.position.z);
     animateCreatureBob(gd, dt, disengaged ? distFromHome > 1 : true);
-    if (dist < 1.3 && !playerInShelter) sendDamage(gd.userData.kind);
+    tickAttack(gd, dist, playerInShelter, now);
   }
 }
 
@@ -1456,10 +1511,11 @@ function updateInteraction() {
 }
 
 let lastDamageSent = 0;
-function sendDamage(kind) {
+function sendDamage(kind, from) {
   const now = performance.now();
   if (now - lastDamageSent < 2000) return;
   lastDamageSent = now;
+  if (from) { G.hitX = from.x; G.hitZ = from.z; G.hitUntil = now + 1400; }
   const range = kind === "stalker" ? [6, 12] : [10, 20];
   const amount = range[0] + Math.random() * (range[1] - range[0]);
   send({ type: "action", action: { type: "take_damage", amount } });
@@ -1526,7 +1582,7 @@ function updateCreatures(dt) {
       }
     } else {
       if (c.userData.disengageUntil) c.userData.disengageUntil = 0;
-      if (dist < 20 && dist > 0.6) {
+      if (dist < 20 && dist > 0.6 && !c.userData.windupAt) {
         toPlayer.normalize();
         c.position.addScaledVector(toPlayer, c.userData.speed * speedMult * dt);
       }
@@ -1553,8 +1609,8 @@ function updateCreatures(dt) {
     }
     c.position.y = islandHeight(c.position.x, c.position.z) + 0.02;
     c.lookAt(player.position.x, c.position.y, player.position.z);
-    animateCreatureBob(c, dt, disengaged ? true : (dist < 20 && dist > 0.6));
-    if (dist < 1.3 && !playerInShelter) sendDamage(c.userData.kind);
+    animateCreatureBob(c, dt, disengaged ? true : (dist < 20 && dist > 0.6 && !c.userData.windupAt));
+    tickAttack(c, dist, playerInShelter, now);
   }
 }
 
@@ -1763,6 +1819,45 @@ const staminaBarEl = document.getElementById("stamina");
 function flashStamina() { staminaBarEl.classList.remove("flash"); void staminaBarEl.offsetWidth; staminaBarEl.classList.add("flash"); }
 function sfxDenied() { playTone({ freq: 210, type: "square", duration: 0.12, gain: 0.12, slideTo: 150 }); }
 
+// ── Threat feedback: red edge indicator, fear vignette, heartbeat ────────────
+const threatEl = document.getElementById("threat");
+const threatWedge = document.getElementById("threatWedge");
+const fearEl = document.getElementById("fearVignette");
+G.threatI = 0; G.threatRel = 0; G.fear = 0;
+// Points a red chevron at the screen edge toward the nearest winding-up / close creature, or the last attacker.
+function updateThreat(dt, now) {
+  const shelter = isNearAnyShelter();
+  const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw);
+  let best = 0, bdx = 0, bdz = 0;
+  const px = player.position.x, pz = player.position.z;
+  const consider = (c) => {
+    const dx = c.position.x - px, dz = c.position.z - pz, d = Math.hypot(dx, dz);
+    const i = c.userData.windupAt ? 1 : d < 9 ? (1 - d / 9) * 0.65 : 0;
+    if (i > best) { best = i; bdx = dx; bdz = dz; }
+  };
+  for (const c of creatures) consider(c);
+  for (const c of guards) consider(c);
+  if (G.hitUntil && now < G.hitUntil) {
+    const i = (G.hitUntil - now) / 1400;
+    if (i > best) { best = i; bdx = G.hitX - px; bdz = G.hitZ - pz; }
+  }
+  if (shelter) best = 0;
+  if (best > 0) G.threatRel = Math.atan2(-bdx * fz + bdz * fx, bdx * fx + bdz * fz);
+  G.threatI += (best - G.threatI) * Math.min(1, dt * 10);
+  if (G.threatI < 0.03) { if (threatEl.style.display !== "none") threatEl.style.display = "none"; return; }
+  threatEl.style.display = "block";
+  const x = innerWidth / 2 + Math.sin(G.threatRel) * innerWidth * 0.42, y = innerHeight / 2 - Math.cos(G.threatRel) * innerHeight * 0.4;
+  threatWedge.style.transform = "translate(" + x.toFixed(0) + "px," + y.toFixed(0) + "px) translate(-50%,-50%) rotate(" + G.threatRel.toFixed(3) + "rad)";
+  threatWedge.style.opacity = Math.min(1, 0.4 + G.threatI * 0.8).toFixed(2);
+}
+// Screen vignette (and the heartbeat in updateAudio) ramps up as threats close in; calmer inside a shelter.
+function updateFear(dt) {
+  const near = Math.max(0, Math.min(1, 1 - nearestThreatDist / 14));
+  const target = near * (isNearAnyShelter() ? 0.25 : G.view && G.view.isNight ? 1 : 0.7);
+  G.fear += (target - G.fear) * Math.min(1, dt * 3);
+  const o = G.fear < 0.02 ? "0" : G.fear.toFixed(2);
+  if (fearEl.dataset.o !== o) { fearEl.dataset.o = o; fearEl.style.opacity = o; }
+}
 // ── Guided start / tutorial ──────────────────────────────────────────────
 // Client-side only: derives progress from the server view plus a few latched flags,
 // so the authoritative game logic (src/logic.js) is untouched.
@@ -2091,10 +2186,11 @@ function updateAudio(dt) {
     G.thunderTimer = 0;
   }
   if (v) {
-    if (v.health < 35) {
+    // heartbeat: low health OR a creature closing in (G.fear, ~0 when safe)
+    const urgency = Math.max(v.health < 35 ? 1 - v.health / 35 : 0, G.fear > 0.12 ? G.fear : 0);
+    if (urgency > 0.05) {
       G.heartbeatTimer = (G.heartbeatTimer || 0) - dt;
       if (G.heartbeatTimer <= 0) {
-        const urgency = 1 - v.health / 35;
         sfxHeartbeat(urgency);
         G.heartbeatTimer = Math.max(0.4, 1.3 - urgency * 0.9);
       }
@@ -2782,6 +2878,7 @@ function animate() {
   nearestThreatDist = Infinity;
   updateCreatures(dt);
   updateGuards(dt);
+  updateFear(dt);
   updateAudio(dt);
   updateSky(dt);
   updateCamera();
@@ -2796,6 +2893,7 @@ function animate() {
   checkWrongSideShelter(now);
   trackGains();
   updateFx(dt);
+  updateThreat(dt, now);
   if (flags.sprinting && !G.sprintingNow) flashStamina();
   G.sprintingNow = flags.sprinting;
   const builtIds = (G.view && G.view.shelters) || [];

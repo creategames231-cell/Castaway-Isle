@@ -107,6 +107,8 @@
       .floater { position:absolute; transform:translate(-50%, 0); opacity:0; white-space:nowrap; font-weight:700; font-size:18px; text-shadow:0 2px 6px rgba(0,0,0,.85), 0 0 2px #000; pointer-events:none; }
       .floater.go { animation:floatup 1.1s ease-out forwards; }
       @keyframes floatup { 0% { opacity:0; transform:translate(-50%, 10px) scale(.8); } 15% { opacity:1; transform:translate(-50%, -6px) scale(1.15); } 100% { opacity:0; transform:translate(-50%, -66px) scale(1); } }
+      #threatWedge { position:absolute; left:0; top:0; width:200px; height:80px; background:radial-gradient(ellipse at 50% 100%, rgba(255,50,50,.95), rgba(255,0,0,0) 72%); clip-path:polygon(50% 0, 100% 100%, 0 100%); }
+      #fearVignette { background:radial-gradient(ellipse at center, rgba(0,0,0,0) 38%, rgba(90,0,0,.55) 78%, rgba(40,0,0,.85) 100%); transition:opacity .25s linear; }
       #stamina.flash { animation:barflash .5s ease-out; }
       @keyframes barflash { 0% { filter:brightness(2.4); transform:scaleY(1.9); } 100% { filter:none; transform:none; } }
       #vignette { position:absolute; inset:0; pointer-events:none; z-index:2; background:radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,.5) 100%); }
@@ -344,6 +346,8 @@
       </div>
       <div class="hud" id="tutHint"></div>
       <div class="hud" id="floaters" style="inset:0"></div>
+      <div class="hud" id="threat" style="inset:0; display:none"><div id="threatWedge"></div></div>
+      <div class="hud" id="fearVignette" style="inset:0; opacity:0"></div>
       <div class="hud" id="prompt"></div>
       <div class="hud" id="message"></div>
       <div id="vignette"></div>
