@@ -1463,6 +1463,181 @@ function updateBoatWaypoint() {
   const distEl = hudEl.querySelector(".dist");
   if (distEl) distEl.textContent = Math.round(dist) + "m to Exit";
 }
+// ── Guided start / tutorial ──────────────────────────────────────────────
+// Client-side only: derives progress from the server view plus a few latched flags,
+// so the authoritative game logic (src/logic.js) is untouched.
+const TUT_KEY = "castaway.tutorial";
+const SHELTER_WOOD = 18, EAT_NEED = 3, DRINK_NEED = 8;
+function loadTutorialPref() { try { return localStorage.getItem(TUT_KEY) !== "off"; } catch { return true; } }
+function saveTutorialPref(on) { try { localStorage.setItem(TUT_KEY, on ? "on" : "off"); } catch { /* storage unavailable */ } }
+const T = { enabled: loadTutorialPref(), active: false, gotWood: false, drank: false, ate: false, doneAt: 0, scanAt: 0, sig: "" };
+const TUT_COLORS = { wood: 0xffb347, water: 0x4bc3fa, food: 0xff6b6b, camp: 0xc8fa4b };
+const tutMarkers = {};
+function createTutMarker(color) {
+  const g = new THREE.Group();
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.28, 14, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+  );
+  beam.position.y = 7;
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.75, 1.0, 24),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false })
+  );
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.1;
+  const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color, fog: false }));
+  orb.position.y = 3.2;
+  g.add(beam, ring, orb);
+  g.userData = { beam, ring, orb, emph: 0, target: null };
+  g.visible = false;
+  scene.add(g);
+  return g;
+}
+function tutMarker(kind) { return tutMarkers[kind] || (tutMarkers[kind] = createTutMarker(TUT_COLORS[kind])); }
+function nearestNodeOfType(type) {
+  let best = null, bd = Infinity;
+  for (const n of nodes) {
+    if (n.type !== type) continue;
+    const dx = n.pos.x - player.position.x, dz = n.pos.z - player.position.z;
+    const d = dx * dx + dz * dz;
+    if (d < bd) { bd = d; best = n; }
+  }
+  return best;
+}
+function nearestFreeCampSpot() {
+  const built = (G.view && G.view.shelters) || [];
+  let best = null, bd = Infinity;
+  for (const s of campSpots) {
+    if (built.includes(s.id)) continue;
+    const d = player.position.distanceTo(s.pos);
+    if (d < bd) { bd = d; best = s; }
+  }
+  return best;
+}
+function startTutorial() {
+  T.gotWood = T.drank = T.ate = false; T.doneAt = 0; T.sig = ""; T.scanAt = 0;
+  T.active = T.enabled;
+  for (const k in tutMarkers) tutMarkers[k].visible = false;
+}
+function endTutorial(persistSkip) {
+  T.active = false;
+  for (const k in tutMarkers) tutMarkers[k].visible = false;
+  document.getElementById("objective").style.display = "none";
+  document.getElementById("tutHint").style.display = "none";
+  if (persistSkip) { T.enabled = false; saveTutorialPref(false); syncTutorialToggle(); }
+}
+function syncTutorialToggle() {
+  document.getElementById("tutOn").classList.toggle("selected", T.enabled);
+  document.getElementById("tutOff").classList.toggle("selected", !T.enabled);
+}
+// Returns the single hint to show right now and which markers to emphasise.
+function tutorialState(v) {
+  const tap = isTouch ? "Tap" : "Press";
+  const key = isTouch ? { E: "E", 1: "🍎", 2: "💧", B: "🏕" } : { E: "E", 1: "1", 2: "2", B: "B" };
+  const woodName = G.map === "ruins" ? "rubble" : "tree";
+  const night = v.time > 0.6 && !v.isNight;
+  const nearType = G.nearNode ? G.nearNode.type : null;
+  let hint, emph = null;
+  if (!T.gotWood) {
+    emph = "wood";
+    hint = nearType === "wood" ? tap + " " + key.E + " to gather wood" : "Walk to the glowing " + woodName + " to gather wood";
+  } else if (!T.drank) {
+    emph = "water";
+    if (v.water >= DRINK_NEED) hint = tap + " " + key[2] + " to drink";
+    else if (nearType === "water") hint = tap + " " + key.E + " to collect water (" + v.water + "/" + DRINK_NEED + ")";
+    else hint = "Walk to the blue glow and collect water (" + v.water + "/" + DRINK_NEED + ") — creatures guard it!";
+  } else if (!T.ate) {
+    emph = "food";
+    if (v.food >= EAT_NEED) hint = tap + " " + key[1] + " to eat";
+    else if (nearType === "food") hint = tap + " " + key.E + " to gather food (" + v.food + "/" + EAT_NEED + ")";
+    else hint = "Walk to the red glow and gather food (" + v.food + "/" + EAT_NEED + ")";
+  } else if (v.shelters.length === 0) {
+    const pre = night ? "Night is falling! " : "";
+    if (v.wood < SHELTER_WOOD) {
+      emph = "wood";
+      hint = pre + (nearType === "wood" ? tap + " " + key.E + " to gather wood" : "Gather wood for your shelter") + " (" + v.wood + "/" + SHELTER_WOOD + ")";
+    } else {
+      emph = "camp";
+      hint = G.nearCampSpot ? pre + tap + " " + key.B + " to build your shelter" : pre + "Walk to the green flag, then " + tap.toLowerCase() + " " + key.B + " to build";
+    }
+  }
+  return { hint, emph };
+}
+const TUT_LABELS = ["Gather wood", "Collect water and drink", "Find food and eat", "Build a shelter before night"];
+function updateTutorial(dt, now) {
+  const hintEl = document.getElementById("tutHint");
+  const objEl = document.getElementById("objective");
+  const v = G.view;
+  const playing = app.classList.contains("playing");
+  if (!T.active || !v || !player || !playing || v.gameOver) {
+    if (T.active && !playing) for (const k in tutMarkers) tutMarkers[k].visible = false;
+    hintEl.style.display = "none";
+    return;
+  }
+  if (v.wood > 0) T.gotWood = true;
+  const done = [T.gotWood, T.drank, T.ate, v.shelters.length > 0];
+  const allDone = done.every(Boolean);
+  if (allDone && !T.doneAt) {
+    T.doneAt = now;
+    showHint("Tutorial complete — survive to day 7, or find all " + v.artifactsTotal + " parts and escape!");
+  }
+  if (allDone && now - T.doneAt > 4500) { endTutorial(false); return; }
+
+  // tracker (only touch the DOM when something changed)
+  const cur = done.indexOf(false);
+  const extra = [null, v.water < DRINK_NEED && cur === 1 ? " (" + v.water + "/" + DRINK_NEED + ")" : "", v.food < EAT_NEED && cur === 2 ? " (" + v.food + "/" + EAT_NEED + ")" : "", cur === 3 ? " (wood " + v.wood + "/" + SHELTER_WOOD + ")" : ""];
+  const sig = done.join() + "|" + cur + "|" + extra.join();
+  if (sig !== T.sig) {
+    T.sig = sig;
+    document.getElementById("objTitle").textContent = allDone ? "Tutorial complete!" : "Objectives";
+    document.getElementById("objList").innerHTML = TUT_LABELS.map((l, i) =>
+      '<li class="' + (done[i] ? "done" : i === cur ? "current" : "") + '">' + (done[i] ? "✔ " : "☐ ") + l + (i === cur ? (extra[i] || "") : "") + "</li>").join("");
+  }
+  objEl.style.display = "block";
+
+  const st = allDone ? { hint: "", emph: null } : tutorialState(v);
+  if (st.hint) { hintEl.textContent = st.hint; hintEl.style.display = "block"; } else hintEl.style.display = "none";
+
+  // markers: re-target a few times a second, animate every frame
+  if (now - T.scanAt > 300) {
+    T.scanAt = now;
+    const targets = { wood: nearestNodeOfType("wood"), water: nearestNodeOfType("water"), food: nearestNodeOfType("food"), camp: cur === 3 ? nearestFreeCampSpot() : null };
+    for (const kind of ["wood", "water", "food", "camp"]) {
+      const m = tutMarker(kind), t = targets[kind];
+      m.userData.target = t;
+      if (t) m.position.set(t.pos.x, t.pos.y, t.pos.z);
+      m.visible = !!t && (kind !== "camp" || cur === 3) && !(kind === "water" && T.drank) && !(kind === "food" && T.ate) && !(kind === "wood" && cur > 3);
+    }
+  }
+  const pulse = 0.5 + 0.5 * Math.sin(now * 0.004);
+  for (const kind in tutMarkers) {
+    const m = tutMarkers[kind], ud = m.userData;
+    if (!m.visible) continue;
+    ud.emph += ((st.emph === kind ? 1 : 0) - ud.emph) * Math.min(1, dt * 6);
+    const s = 0.55 + ud.emph * 0.45;
+    m.scale.set(s, 1, s);
+    ud.beam.material.opacity = (0.15 + ud.emph * 0.3) * (0.7 + pulse * 0.3);
+    ud.ring.material.opacity = 0.3 + ud.emph * 0.5;
+    ud.ring.scale.setScalar(1 + pulse * 0.25);
+    ud.orb.position.y = 3.2 + Math.sin(now * 0.003) * 0.25;
+    ud.orb.rotation.y = now * 0.002;
+  }
+}
+let lastDoorHintAt = 0;
+function checkWrongSideShelter(now) {
+  if (now - lastDoorHintAt < 6000) return;
+  const built = (G.view && G.view.shelters) || [];
+  for (const spot of campSpots) {
+    if (!built.includes(spot.id)) continue;
+    const dx = player.position.x - spot.pos.x, dz = player.position.z - spot.pos.z;
+    if (dx * dx + dz * dz < 3.4 * 3.4 && !isNearShelterEntrance(spot, SAFE_RADIUS)) {
+      lastDoorHintAt = now;
+      showHint("Enter through the door side");
+      return;
+    }
+  }
+}
+
 const raycaster = new THREE.Raycaster();
 let lastShotAt = 0;
 function fireGun() {
@@ -1653,7 +1828,7 @@ function updateHud() {
   if (boatSpot) { boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt; }
   const phase = v.isNight ? "Night" : v.time < 0.3 ? "Morning" : v.time < 0.6 ? "Midday" : "Evening";
   document.getElementById("daynight").textContent = "Day " + v.day + " / 7 — " + phase;
-  document.getElementById("message").textContent = v.message || "";
+  if (performance.now() >= (G.hintUntil || 0)) document.getElementById("message").textContent = v.message || "";
 
   const banner = document.getElementById("weatherBanner");
   if (v.weather === "warning") { banner.textContent = "⚠ Storm approaching — take shelter!"; banner.className = "hud warn"; banner.style.display = "block"; }
@@ -1761,8 +1936,20 @@ function triggerInteract() {
     sfxPickup();
   }
 }
-function triggerEat() { if (G.view && G.view.food >= 3) { send({ type: "action", action: { type: "consume", resource: "food", nearFire: isNearAnyShelter() } }); sfxEat(); } }
-function triggerDrink() { if (G.view && G.view.water >= 8) { send({ type: "action", action: { type: "consume", resource: "water", nearFire: isNearAnyShelter() } }); sfxDrink(); } }
+function triggerEat() {
+  if (!G.view) return;
+  if (G.view.food < EAT_NEED) { showHint("Need " + EAT_NEED + " food in reserve (" + G.view.food + "/" + EAT_NEED + ")"); return; }
+  send({ type: "action", action: { type: "consume", resource: "food", nearFire: isNearAnyShelter() } });
+  sfxEat();
+  T.ate = true;
+}
+function triggerDrink() {
+  if (!G.view) return;
+  if (G.view.water < DRINK_NEED) { showHint("Need " + DRINK_NEED + " water in reserve (" + G.view.water + "/" + DRINK_NEED + ")"); return; }
+  send({ type: "action", action: { type: "consume", resource: "water", nearFire: isNearAnyShelter() } });
+  sfxDrink();
+  T.drank = true;
+}
 function triggerBuild() {
   if (G.nearCampSpot) { send({ type: "action", action: { type: "build_shelter", spotId: G.nearCampSpot.id } }); sfxBuild(); return; }
   if (G.nearBoatSpot) {
@@ -1883,6 +2070,7 @@ function showHint(text) {
   const el = document.getElementById("message");
   if (!el) return;
   el.textContent = text;
+  G.hintUntil = performance.now() + 2200;
   clearTimeout(G.hintTimeout);
   G.hintTimeout = setTimeout(() => { el.textContent = (G.view && G.view.message) || ""; }, 2200);
 }
@@ -1906,6 +2094,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "b") triggerBuild();
   if (e.key.toLowerCase() === "c") G.sitting = !G.sitting;
   if (e.key.toLowerCase() === "v") triggerCraftSpear();
+  if (e.key.toLowerCase() === "t" && T.active && !G.paused) endTutorial(true);
   if ((e.key.toLowerCase() === "f" || e.key === " ") && G.view && (G.view.hasGun || G.view.hasSpear)) { e.preventDefault(); triggerAttack(); }
   if (e.key === "Escape" && started && !G.escaping) { togglePauseMenu(); }
 });
@@ -2023,6 +2212,10 @@ document.getElementById("btnQuitToMenu").addEventListener("click", () => {
   document.getElementById("app").classList.remove("playing");
 });
 document.getElementById("backFromSettings").addEventListener("click", () => showScreen("screen-menu"));
+document.getElementById("tutSkip").addEventListener("click", () => endTutorial(true));
+document.getElementById("tutOn").addEventListener("click", () => { T.enabled = true; saveTutorialPref(true); syncTutorialToggle(); });
+document.getElementById("tutOff").addEventListener("click", () => { T.enabled = false; saveTutorialPref(false); syncTutorialToggle(); if (T.active) endTutorial(false); });
+syncTutorialToggle();
 document.getElementById("volSlider").addEventListener("input", (e) => {
   G.masterVolume = e.target.value / 100;
   if (masterGain) masterGain.gain.value = 0.55 * G.masterVolume;
@@ -2068,6 +2261,7 @@ document.getElementById("begin").addEventListener("click", () => {
   deathSoundPlayed = false;
   G.level = selectedLevel;
   buildWorld(selectedMap);
+  startTutorial();
   send({ type: "reset" });
   send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap } });
   document.getElementById("overlay").classList.add("hidden");
@@ -2128,6 +2322,8 @@ function animate() {
   updateHud();
   updateMinimap();
   updateBoatWaypoint();
+  updateTutorial(dt, now);
+  checkWrongSideShelter(now);
   const builtIds = (G.view && G.view.shelters) || [];
   let hideChar = false, inShelterNow = false;
   for (const spot of campSpots) {

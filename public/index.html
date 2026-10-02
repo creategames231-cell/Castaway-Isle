@@ -115,7 +115,19 @@
         .touch-btn { width:54px; height:54px; }
         .touch-btn.small { width:42px; height:42px; }
         #touchSecondary { bottom:calc(88px + env(safe-area-inset-bottom)); }
+        #objective { top:calc(92px + env(safe-area-inset-top)); width:180px; padding:5px 10px; }
+        #objList li:not(.current) { display:none; }
+        #tutHint { bottom:36%; font-size:12px; padding:6px 12px; }
       }
+      .menu-btn.selected { border-color:var(--accent); }
+      #objective { top:calc(120px + env(safe-area-inset-top)); left:calc(14px + env(safe-area-inset-left)); width:220px; background:rgba(0,0,0,.4); border:1px solid rgba(255,255,255,.12); border-radius:10px; padding:8px 12px; font-size:12px; }
+      #objective .obj-title { font-size:11px; text-transform:uppercase; letter-spacing:.08em; opacity:.7; margin-bottom:4px; }
+      #objList { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:3px; }
+      #objList li { opacity:.65; }
+      #objList li.current { opacity:1; font-weight:600; color:var(--accent); }
+      #objList li.done { opacity:.55; text-decoration:line-through; }
+      #tutSkip { pointer-events:auto; margin-top:6px; font:inherit; font-size:11px; color:#f4f4f5; background:transparent; border:1px solid rgba(255,255,255,.25); border-radius:6px; padding:3px 8px; cursor:pointer; }
+      #tutHint { bottom:30%; left:50%; transform:translateX(-50%); max-width:min(90vw, 460px); text-align:center; background:rgba(10,14,10,.75); border:1px solid var(--accent); color:#f4f4f5; padding:8px 16px; border-radius:10px; font-size:14px; font-weight:600; display:none; }
       #vignette { position:absolute; inset:0; pointer-events:none; z-index:2; background:radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,.5) 100%); }
       .settings-row { display:flex; flex-direction:column; gap:6px; width:280px; text-align:left; }
       .settings-row label { font-size:12px; opacity:.8; text-transform:uppercase; letter-spacing:.05em; }
@@ -269,6 +281,9 @@
           <div class="settings-row"><label>Graphics Quality</label>
             <div class="row"><button class="menu-btn" id="qualHigh">High</button><button class="menu-btn" id="qualLow">Low</button></div>
           </div>
+          <div class="settings-row"><label>Tutorial Hints</label>
+            <div class="row"><button class="menu-btn selected" id="tutOn">On</button><button class="menu-btn" id="tutOff">Off</button></div>
+          </div>
           <button class="menu-btn" id="backFromSettings">Back</button>
         </div>
         <div class="screen hidden" id="screen-pause">
@@ -302,6 +317,12 @@
       <div class="hud" id="relics">Relics 0/4</div>
       <div class="hud" id="weatherBanner"></div>
       <div class="hud" id="crosshair"></div>
+      <div class="hud" id="objective" style="display:none">
+        <div class="obj-title" id="objTitle">Objectives</div>
+        <ul id="objList"></ul>
+        <button id="tutSkip" type="button">Skip tutorial (T)</button>
+      </div>
+      <div class="hud" id="tutHint"></div>
       <div class="hud" id="prompt"></div>
       <div class="hud" id="message"></div>
       <div id="vignette"></div>
