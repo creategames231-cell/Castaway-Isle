@@ -1373,7 +1373,7 @@ function updateHeldWeapon(v) {
   if (desired === "gun") {
     heldWeapon = createGunPickup();
     heldWeapon.scale.setScalar(0.9);
-    heldWeapon.position.set(0.35, 0.75, 0.85);
+    heldWeapon.position.set(0.35, 0.65, 1.1);
     heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
     heldWeapon.rotation.set(heldWeaponBaseRotX, -Math.PI / 2, heldWeaponBaseRotZ);
     player.add(heldWeapon);
@@ -1392,13 +1392,13 @@ function updateHeldWeaponAim() {
   if (ud) {
     if (heldWeaponKind === "gun") {
       if (ud.leftArm) {
-        ud.leftArm.rotation.x = -0.75;
-        ud.leftArm.rotation.z = 0.35;
+        ud.leftArm.rotation.x = -0.5;
+        ud.leftArm.rotation.z = 0.15;
         ud.leftArm.rotation.y = 0;
       }
       if (ud.leftForeArm) {
-        ud.leftForeArm.rotation.x = -0.6;
-        ud.leftForeArm.rotation.y = -0.9;
+        ud.leftForeArm.rotation.x = -0.4;
+        ud.leftForeArm.rotation.y = -0.6;
         ud.leftForeArm.rotation.z = 0;
       }
     } else {
