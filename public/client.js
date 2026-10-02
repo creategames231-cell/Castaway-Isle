@@ -243,7 +243,9 @@ function loadCharacterTemplate(name, path) {
 }
 loadCharacterTemplate("castaway", "/models/castaway.glb");
 loadCharacterTemplate("castaway2", "/models/castaway2.glb");
+loadCharacterTemplate("castaway-running", "/models/castaway-running.glb");
 let pendingCharacterKey = null;
+let attachedCharacterKey = null;
 function attachCharacterModel(g, key) {
   const tpl = characterTemplates[key];
   if (!tpl) return false;
@@ -265,6 +267,7 @@ function attachCharacterModel(g, key) {
   g.userData = ud;
   if (heldWeapon && heldWeapon.parent) heldWeapon.parent.remove(heldWeapon);
   heldWeapon = null; heldWeaponKind = null;
+  attachedCharacterKey = key;
   return true;
 }
 function createPlayer() {
@@ -1159,10 +1162,17 @@ function updateMovement(dt) {
     player.userData.legL.rotation.x = swing; player.userData.legR.rotation.x = -swing;
     player.userData.armL.rotation.x = -swing; player.userData.armR.rotation.x = swing;
   }
+  if (G.character === "castaway" && characterTemplates["castaway-running"] && attachedCharacterKey) {
+    const desiredKey = canSprint ? "castaway-running" : "castaway";
+    if (desiredKey !== attachedCharacterKey) {
+      attachCharacterModel(player, desiredKey);
+      if (G.view) updateHeldWeapon(G.view);
+    }
+  }
   if (playerMixer) {
     if (playerWalkAction) {
       playerWalkAction.paused = !moving;
-      playerMixer.timeScale = canSprint ? 1.7 : 1.0;
+      playerMixer.timeScale = (canSprint && attachedCharacterKey !== "castaway-running") ? 1.7 : 1.0;
     }
     playerMixer.update(dt);
   }
