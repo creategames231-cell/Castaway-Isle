@@ -66,6 +66,18 @@
       .row { display:flex; gap:12px; }
       .instructions-text, .story-text { text-align:left; font-size:13px; line-height:1.75; opacity:.88; max-width:520px; }
       .instructions-text ul { margin:6px 0; padding-left:18px; }
+      #screen-instructions { max-width:720px; width:100%; }
+      .howto { display:flex; flex-direction:column; gap:12px; width:100%; text-align:left; }
+      .howto section { background:#14161a; border:1px solid #262a30; border-radius:12px; padding:12px 16px; }
+      .howto h3 { margin:0 0 6px; font-size:15px; color:var(--accent); letter-spacing:.02em; }
+      .howto h4 { margin:12px 0 6px; font-size:13px; opacity:.9; }
+      .howto p { margin:0 0 6px; max-width:none; font-size:13px; line-height:1.6; opacity:.9; }
+      .howto ul { margin:4px 0 0; padding-left:18px; font-size:13px; line-height:1.65; opacity:.9; }
+      .howto li { margin-bottom:3px; }
+      .howto .keys { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:6px 14px; }
+      .howto .keys > div { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:13px; padding:4px 0; border-bottom:1px solid rgba(255,255,255,.06); }
+      .howto .keys em { font-style:normal; opacity:.8; text-align:right; }
+      kbd { display:inline-block; min-width:24px; padding:2px 7px; margin:0 2px; text-align:center; font:600 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color:#f4f4f5; background:#1f2329; border:1px solid #3a4048; border-bottom-width:2px; border-radius:6px; }
       #touchJoystick { display:none; bottom:24px; left:24px; width:120px; height:120px; }
       #touchJoystick.active { display:block; }
       #joystickBase { pointer-events:auto; width:120px; height:120px; border-radius:50%; background:rgba(255,255,255,.08); border:2px solid rgba(255,255,255,.25); position:relative; touch-action:none; }
@@ -157,48 +169,87 @@
         </div>
         <div class="screen hidden" id="screen-instructions">
           <h1>How to Play</h1>
-          <div class="instructions-text">
-            <strong>Controls</strong>
-            <ul>
-              <li>WASD or Arrow keys to move, mouse (or touch-drag on mobile) to look, click to lock the camera</li>
-              <li>Shift to sprint, C to sit and rest</li>
-              <li>E to interact — gather resources, pick up relic parts/gun/ammo, board your finished escape vehicle</li>
-              <li>1 to eat (needs 3 food in reserve), 2 to drink (needs 8 water in reserve)</li>
-              <li>B to build a shelter at a camp spot, or construct your escape vehicle at the exit spot once you hold all 5 parts</li>
-              <li>V to craft a spear once you have 15 wood (unlimited-use melee weapon)</li>
-              <li>Left click or press F to attack — fires your flare gun if you have one with ammo left, otherwise swings your spear</li>
-              <li>Esc, or the ☰ Menu button (bottom-left), opens the pause menu any time during a run — Resume, Restart Run, or End Game/Quit to Menu. The world freezes completely while paused.</li>
-            </ul>
-            <strong>Weapons</strong>
-            <ul>
-              <li>The flare gun starts with 10 rounds — ammo boxes (+5 each) are scattered around the island, so track down more once you run low.</li>
-              <li>Normal creatures take 4 gunshots to put down; the faster "Stalker" variant takes 8, but hits you for less per bite.</li>
-              <li>The spear is a guaranteed one-hit kill in melee range — no ammo needed, but you have to get dangerously close to use it.</li>
-            </ul>
-            <strong>Survival</strong>
-            <ul>
-              <li>Hunger and thirst drain constantly — thirst much faster than hunger. Let either hit zero and your health starts dropping.</li>
-              <li>Running low on hunger or thirst also slows you down.</li>
-              <li>Eating or drinking while actually inside a built shelter restores 50% more — cook your meals at camp instead of on the move.</li>
-              <li>Gathering and sprinting cost stamina; sitting or standing still recovers it.</li>
-              <li>Storms are telegraphed with a warning banner — get properly inside a built shelter or take ongoing damage the whole time you're exposed.</li>
-              <li>Shelters only protect you if you walk in through the door/gate side — approaching from the back or side of the hut doesn't count as being "inside," even if you're close. The door swings open automatically as you approach it correctly.</li>
-              <li>Water sources are guarded by creatures at all hours, not just at night — approach with care.</li>
-              <li>Creatures roam freely at night and can only be kept fully out by a built shelter — if they can't reach you for long enough, they'll eventually give up and retreat rather than camp outside forever.</li>
-            </ul>
-            <strong>Escaping the island</strong>
-            <ul>
-              <li>Find all 5 scattered relic parts (boat parts on Whispering Forest, car parts on Lost Civilization) — they don't end the game on their own, they just unlock construction.</li>
-              <li>Head to the exit spot (marked from the start) and press B to construct your vehicle in one action once you hold all 5 parts.</li>
-              <li>Press E at the finished vehicle to board it — this plays a full escape sequence (you sail/drive off while nearby creatures watch and growl) before the run actually ends.</li>
-              <li>Surviving all 7 days is still a valid win on its own, parts or no parts — it's just the slower, steadier path versus rushing the parts.</li>
-              <li>Storm's Fury (the hardest difficulty) cannot be won by any method — it's built to be survived for as long as possible, not beaten.</li>
-            </ul>
-            <strong>Before you start</strong>
-            <ul>
-              <li>Pick a castaway, an island, and a difficulty from New Game. Difficulty changes storm frequency/severity, creature aggression, and damage — Storm's Fury is intentionally unwinnable.</li>
-              <li>Settings (from the main menu) let you adjust music/SFX volume, look sensitivity, and graphics quality (shadows/bloom) at any time.</li>
-            </ul>
+          <div class="howto">
+            <section>
+              <h3>🎯 Objective</h3>
+              <p>Survive on your island and find a way off it. Gather wood, food and water, build shelters before storms and nightfall, then either escape or outlast <strong>all 7 days</strong>.</p>
+              <ul>
+                <li><strong>Escape:</strong> find all 5 relic parts (boat parts on Whispering Forest, car parts on Lost Civilization), go to the exit spot (marked from the start) and press <kbd>B</kbd> to build your vehicle, then <kbd>E</kbd> to board it.</li>
+                <li><strong>Or survive:</strong> making it through all 7 days is a win on its own, parts or no parts.</li>
+                <li><strong>Storm's Fury</strong> (hardest difficulty) can't be won — see how long you last.</li>
+              </ul>
+            </section>
+            <section>
+              <h3>🎮 Controls</h3>
+              <div class="keys">
+                <div><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>Arrows</kbd></span><em>Move</em></div>
+                <div><span><kbd>Mouse</kbd></span><em>Look (click to lock the camera)</em></div>
+                <div><span><kbd>Shift</kbd></span><em>Sprint</em></div>
+                <div><span><kbd>E</kbd></span><em>Interact</em></div>
+                <div><span><kbd>1</kbd></span><em>Eat</em></div>
+                <div><span><kbd>2</kbd></span><em>Drink</em></div>
+                <div><span><kbd>B</kbd></span><em>Build shelter / vehicle</em></div>
+                <div><span><kbd>C</kbd></span><em>Sit and rest</em></div>
+                <div><span><kbd>V</kbd></span><em>Craft spear</em></div>
+                <div><span><kbd>Click</kbd> / <kbd>F</kbd></span><em>Attack</em></div>
+                <div><span><kbd>Esc</kbd> / <kbd>☰ Menu</kbd></span><em>Pause menu</em></div>
+              </div>
+              <h4>📱 On mobile</h4>
+              <div class="keys">
+                <div><span><kbd>Joystick</kbd></span><em>Move (bottom-left)</em></div>
+                <div><span><kbd>Drag</kbd></span><em>Look around</em></div>
+                <div><span><kbd>🏃</kbd></span><em>Sprint</em></div>
+                <div><span><kbd>E</kbd></span><em>Interact</em></div>
+                <div><span><kbd>🔫</kbd></span><em>Attack (shown once you hold a weapon)</em></div>
+                <div><span><kbd>🍎</kbd><kbd>💧</kbd></span><em>Eat / Drink</em></div>
+                <div><span><kbd>🏕</kbd><kbd>🔨</kbd></span><em>Build / Craft spear</em></div>
+                <div><span><kbd>🪑</kbd></span><em>Sit and rest</em></div>
+              </div>
+            </section>
+            <section>
+              <h3>🏝️ Explore</h3>
+              <ul>
+                <li>Move around the island and press <kbd>E</kbd> near things to interact — gather resources, pick up relic parts, the flare gun and ammo.</li>
+                <li>Sprinting and gathering cost stamina; standing still or sitting recovers it.</li>
+                <li>The exit spot is marked from the start so you always know where to head once you hold all 5 parts.</li>
+              </ul>
+            </section>
+            <section>
+              <h3>🎒 Items &amp; Resources</h3>
+              <ul>
+                <li><strong>🪵 Wood</strong> — gather it to build shelters. Collect 15 and press <kbd>V</kbd> to craft a spear.</li>
+                <li><strong>🍎 Food</strong> — press <kbd>1</kbd> to eat (needs 3 food in reserve).</li>
+                <li><strong>💧 Water</strong> — press <kbd>2</kbd> to drink (needs 8 water in reserve).</li>
+                <li><strong>🔫 Flare gun</strong> — starts with 10 rounds. Ammo boxes (+5 each) are scattered around the island.</li>
+                <li><strong>Spear</strong> — unlimited use, one-hit kill in melee range, but you must get dangerously close.</li>
+                <li><strong>Relic parts</strong> — find all 5 to unlock building your escape vehicle.</li>
+              </ul>
+            </section>
+            <section>
+              <h3>⚠️ Dangers</h3>
+              <ul>
+                <li><strong>Creatures</strong> roam freely at night. Normal ones take 4 gunshots to put down; the faster "Stalker" takes 8 but bites for less.</li>
+                <li><strong>Water sources</strong> are guarded by creatures at all hours, not just at night — approach with care.</li>
+                <li><strong>Storms</strong> are announced by a warning banner. Stay properly inside a built shelter or you take damage the whole time you're exposed.</li>
+              </ul>
+            </section>
+            <section>
+              <h3>❤️ Survival</h3>
+              <ul>
+                <li>Hunger and thirst drain constantly — thirst much faster. If either hits zero, your health starts dropping.</li>
+                <li>Running low on hunger or thirst also slows you down.</li>
+                <li>Build a shelter with <kbd>B</kbd> at a camp spot. Creatures can only be kept fully out by a shelter, and if they can't reach you for long enough they eventually retreat.</li>
+              </ul>
+            </section>
+            <section>
+              <h3>💡 Tips</h3>
+              <ul>
+                <li>Eating or drinking inside a built shelter restores 50% more — cook your meals at camp.</li>
+                <li>Enter a shelter through the door/gate side. Approaching from the back or side doesn't count as being inside.</li>
+                <li>Keep an eye on your flare gun ammo and grab ammo boxes when you see them.</li>
+                <li>Pick a castaway, island and difficulty in New Game. Music, sensitivity and graphics can be changed in Settings from the main menu.</li>
+              </ul>
+            </section>
           </div>
           <button class="menu-btn" id="backFromInstructions">Back</button>
         </div>
@@ -224,6 +275,7 @@
           <h1>Paused</h1>
           <div class="menu-buttons">
             <button class="menu-btn primary" id="btnResume">Resume</button>
+            <button class="menu-btn" id="btnPauseHowTo">How to Play</button>
             <button class="menu-btn" id="btnRestartRun">Restart Run</button>
             <button class="menu-btn" id="btnQuitToMenu">End Game / Quit to Menu</button>
           </div>

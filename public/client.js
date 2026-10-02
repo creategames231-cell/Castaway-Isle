@@ -1981,7 +1981,9 @@ document.getElementById("menuNewGame").addEventListener("click", () => showScree
 document.getElementById("menuHowTo").addEventListener("click", () => showScreen("screen-instructions"));
 document.getElementById("menuStory").addEventListener("click", () => showScreen("screen-story"));
 document.getElementById("backFromNewGame").addEventListener("click", () => showScreen("screen-menu"));
-document.getElementById("backFromInstructions").addEventListener("click", () => showScreen("screen-menu"));
+// When opened from the in-game pause menu, Back returns to the pause menu (game stays paused).
+document.getElementById("backFromInstructions").addEventListener("click", () => showScreen(G.paused ? "screen-pause" : "screen-menu"));
+document.getElementById("btnPauseHowTo").addEventListener("click", () => showScreen("screen-instructions"));
 document.getElementById("backFromStory").addEventListener("click", () => showScreen("screen-menu"));
 document.getElementById("menuSettings").addEventListener("click", () => showScreen("screen-settings"));
 function openPauseMenu() {
