@@ -1284,6 +1284,14 @@ function sfxMelee() {
 function updateCreatures(dt) {
   const v = G.view;
   const isNight = v ? v.isNight : false;
+  const weather = v ? v.weather : "clear";
+  if (G.prevWeather === "storm" && weather !== "storm") {
+    const now0 = performance.now();
+    for (const c of creatures) {
+      c.userData.retreatUntil = now0 + 1800;
+    }
+  }
+  G.prevWeather = weather;
   if (isNight) spawnCreatures(); else despawnCreatures();
   if (!creatures.length) return;
   const builtIds = (v && v.shelters) || [];
@@ -1292,10 +1300,19 @@ function updateCreatures(dt) {
   for (const spot of builtSpots) if (player.position.distanceTo(spot.pos) < SAFE_RADIUS) { playerInShelter = true; break; }
   const speedMult = LEVEL_SPEED[G.level] || 1;
   const now = performance.now();
-  for (const c of creatures) {
+  for (let i = creatures.length - 1; i >= 0; i--) {
+    const c = creatures[i];
     const toPlayer = new THREE.Vector3().subVectors(player.position, c.position); toPlayer.y = 0;
     const dist = toPlayer.length();
     nearestThreatDist = Math.min(nearestThreatDist, dist);
+    if (c.userData.retreatUntil && now < c.userData.retreatUntil) {
+      const away = toPlayer.clone().negate();
+      if (away.lengthSq() > 0.001) { away.normalize(); c.position.addScaledVector(away, (c.userData.speed || 2) * 1.8 * dt); }
+      c.scale.multiplyScalar(0.97);
+      c.position.y = islandHeight(c.position.x, c.position.z) + 0.02;
+      if (c.scale.x < 0.05) { scene.remove(c); creatures.splice(i, 1); }
+      continue;
+    }
     const disengaged = c.userData.disengageUntil && now < c.userData.disengageUntil;
     if (disengaged) {
       let nearestSpot = null, nsd = Infinity;
