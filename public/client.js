@@ -1800,10 +1800,21 @@ function floatText(text, color) {
   el.classList.remove("go"); void el.offsetWidth; el.classList.add("go");
 }
 // Server-confirmed gains only (a rejected action never shows a "+N").
+function removePendingNode() {
+  const node = G.pendingNode;
+  G.pendingNode = null;
+  if (!node) return;
+  scene.remove(node.mesh);
+  const idx = nodes.indexOf(node);
+  if (idx !== -1) nodes.splice(idx, 1);
+  if (G.nearNode === node) G.nearNode = null;
+}
 function trackGains() {
   const v = G.view; if (!v) return;
+  if (G.pendingNode && performance.now() - G.pendingAt > 1500) G.pendingNode = null; // server never confirmed: keep the node
   const p = G.inv;
   if (p) {
+    if ((v.wood > p.wood || v.food > p.food) && G.pendingNode) removePendingNode();
     if (v.wood > p.wood) { floatText("+" + (v.wood - p.wood) + " wood", "#ffb347"); addGain("wood", v.wood - p.wood); }
     if (v.food > p.food) { floatText("+" + (v.food - p.food) + " food", "#ff8f8f"); addGain("food", v.food - p.food); }
     if (v.water > p.water) { floatText("+" + (v.water - p.water) + " water", "#6fd0ff"); addGain("water", v.water - p.water); }
@@ -2283,8 +2294,11 @@ function updateAudio(dt) {
 }
 const LOW_STAT = 25;
 const statRows = ["health", "stamina", "hunger", "thirst"].map((stat) => ({ stat, el: document.querySelector('.bar-row[data-stat="' + stat + '"]'), low: false }));
+const spectatorEl = document.getElementById("spectatorBanner");
+let spectatorShown = false;
 function updateHud() {
   const v = G.view; if (!v) return;
+  if (!!G.spectator !== spectatorShown) { spectatorShown = !!G.spectator; spectatorEl.style.display = spectatorShown ? "block" : "none"; }
   document.querySelector("#health>span").style.width = v.health + "%";
   document.querySelector("#stamina>span").style.width = v.stamina + "%";
   document.querySelector("#hunger>span").style.width = v.hunger + "%";
@@ -2565,14 +2579,11 @@ function triggerInteract() {
     const node = G.nearNode;
     const stamina = G.view ? G.view.stamina : 100;
     if (stamina < GATHER_STAMINA_COST) { showHint("Too exhausted to gather — rest a moment"); sfxDenied(); return; }
+    if (G.spectator) { showHint("Another session holds this game — see the red notice"); sfxDenied(); return; }
+    if (G.pendingNode === node && performance.now() - G.pendingAt < 1500) return; // already waiting on the server
     send({ type: "action", action: { type: "gather", resource: node.type } });
     pickupFx(node.pos.x, node.pos.y, node.pos.z, FX_COLORS[node.type]);
-    if (node.type !== "water") {
-      scene.remove(node.mesh);
-      const idx = nodes.indexOf(node);
-      if (idx !== -1) nodes.splice(idx, 1);
-      G.nearNode = null;
-    }
+    if (node.type !== "water") { G.pendingNode = node; G.pendingAt = performance.now(); } // removed in trackGains once the gain arrives
     sfxPickup();
   }
 }
@@ -2939,7 +2950,10 @@ function connect() {
   socket.addEventListener("message", (ev) => {
     if (ev.data === PONG) return;
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
-    if (msg.type === "state") { G.view = msg.view; G.status = msg.status; }
+    if (msg.type === "state") {
+      G.view = msg.view; G.status = msg.status;
+      G.spectator = !!(msg.you && Array.isArray(msg.seats) && !msg.seats.includes(msg.you));
+    }
     else if (msg.type === "error") console.warn("game error:", msg.error);
   });
   socket.addEventListener("close", () => { retry = Math.min(retry + 1, 6); setTimeout(connect, 500 * 2 ** (retry - 1)); });

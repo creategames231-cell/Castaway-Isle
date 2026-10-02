@@ -113,6 +113,7 @@
       @keyframes floatup { 0% { opacity:0; transform:translate(-50%, 10px) scale(.8); } 15% { opacity:1; transform:translate(-50%, -6px) scale(1.15); } 100% { opacity:0; transform:translate(-50%, -66px) scale(1); } }
       #threatWedge { position:absolute; left:0; top:0; width:200px; height:80px; background:radial-gradient(ellipse at 50% 100%, rgba(255,50,50,.95), rgba(255,0,0,0) 72%); clip-path:polygon(50% 0, 100% 100%, 0 100%); }
       #fearVignette { background:radial-gradient(ellipse at center, rgba(0,0,0,0) 38%, rgba(90,0,0,.55) 78%, rgba(40,0,0,.85) 100%); transition:opacity .25s linear; }
+      #spectatorBanner { top:30%; left:50%; transform:translateX(-50%); width:min(92vw, 520px); text-align:center; background:rgba(90,0,0,.92); border:2px solid #ff6b6b; border-radius:12px; padding:12px 16px; font-size:14px; line-height:1.5; z-index:9; }
       .menu-best { font-size:12px; opacity:.7; margin:0; }
       .final-stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; width:min(560px, 90vw); }
       .stat-tile { background:#14161a; border:1px solid #262a30; border-radius:10px; padding:8px 12px; text-align:left; }
@@ -392,6 +393,7 @@
       </div>
       <div class="hud" id="floaters" style="inset:0"></div>
       <div class="hud" id="daySummary"></div>
+      <div class="hud" id="spectatorBanner" style="display:none"><strong>You are only watching this game.</strong><br>Another tab or browser already holds this room's single player seat, so your actions are ignored. Close the other tab and reload, or open this page with <b>?room=anything-new</b> at the end of the address.</div>
       <div class="hud" id="threat" style="inset:0; display:none"><div id="threatWedge"></div></div>
       <div class="hud" id="fearVignette" style="inset:0; opacity:0"></div>
       <div class="hud" id="prompt"></div>
