@@ -251,7 +251,14 @@ function attachCharacterModel(g, key) {
   g.add(tpl.scene);
   playerMixer = tpl.mixer;
   playerWalkAction = tpl.action;
-  g.userData = { legL: null, legR: null, armL: null, armR: null };
+  const ud = { legL: null, legR: null, armL: null, armR: null, handR: null, handL: null };
+  tpl.scene.traverse((o) => {
+    if (o.name === "RightHand") ud.handR = o;
+    else if (o.name === "LeftHand") ud.handL = o;
+  });
+  g.userData = ud;
+  if (heldWeapon && heldWeapon.parent) heldWeapon.parent.remove(heldWeapon);
+  heldWeapon = null; heldWeaponKind = null;
   return true;
 }
 function createPlayer() {
@@ -748,7 +755,7 @@ function buildWorld(mapId) {
   gunPickup = null;
   for (const ab of ammoBoxes) scene.remove(ab.mesh);
   ammoBoxes.length = 0;
-  if (boatSpot) { scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); }
+  if (boatSpot) { scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); if (boatSpot.beacon) scene.remove(boatSpot.beacon); }
   boatSpot = null;
 
   const seg = 100, size = 150;
@@ -859,7 +866,36 @@ function buildWorld(mapId) {
   const vehicleFactory = isRuins ? createCar : createBoat;
   const bFrame = frameFactory(); bFrame.position.copy(bPos); scene.add(shadowify(bFrame));
   const bBoat = vehicleFactory(); bBoat.position.copy(bPos); bBoat.visible = false; scene.add(shadowify(bBoat));
-  boatSpot = { pos: bPos, frame: bFrame, boat: bBoat };
+  const bBeacon = createBoatBeacon();
+  bBeacon.position.set(bPos.x, bPos.y, bPos.z);
+  bBeacon.visible = false;
+  scene.add(bBeacon);
+  boatSpot = { pos: bPos, frame: bFrame, boat: bBoat, beacon: bBeacon };
+}
+
+function createBoatBeacon() {
+  const g = new THREE.Group();
+  const color = 0xffcf6b;
+  const beamMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false });
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 40, 12, 1, true), beamMat);
+  beam.position.y = 20;
+  beam.renderOrder = 2;
+  g.add(beam);
+  const haloMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.18, depthWrite: false });
+  const halo = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 40, 16, 1, true), haloMat);
+  halo.position.y = 20;
+  halo.renderOrder = 1;
+  g.add(halo);
+  const arrowMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.2, roughness: 0.3, metalness: 0.1 });
+  const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.2, 6), arrowMat);
+  arrow.rotation.x = Math.PI;
+  arrow.position.y = 3.2;
+  g.add(arrow);
+  const light = new THREE.PointLight(color, 1.2, 8, 2);
+  light.position.y = 2.8;
+  g.add(light);
+  g.userData = { arrow, light, beam, halo, arrowBaseY: 3.2 };
+  return g;
 }
 
 function createCarFrame() {
@@ -1307,24 +1343,43 @@ function updateHeldWeapon(v) {
   if (!player) return;
   const desired = v.hasGun ? "gun" : v.hasSpear ? "spear" : null;
   if (desired === heldWeaponKind) return;
-  if (heldWeapon) { player.remove(heldWeapon); heldWeapon = null; }
+  if (heldWeapon) {
+    if (heldWeapon.parent) heldWeapon.parent.remove(heldWeapon);
+    heldWeapon = null;
+  }
   heldWeaponKind = desired;
   const h = MODEL_TARGET_HEIGHT;
   const k = h / 1.5;
+  const hand = (player.userData && player.userData.handR) || player;
+  const inHand = hand !== player;
   if (desired === "gun") {
     heldWeapon = createGunPickup();
-    heldWeapon.scale.setScalar(1.6 * k);
-    heldWeapon.position.set(0.22 * k, h * 0.58, 0.16 * k);
-    heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
-    heldWeapon.rotation.set(heldWeaponBaseRotX, -Math.PI / 2, heldWeaponBaseRotZ);
-    player.add(heldWeapon);
+    if (inHand) {
+      heldWeapon.scale.setScalar(0.9);
+      heldWeapon.position.set(0.015, 0.0, 0.02);
+      heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = Math.PI / 2;
+      heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
+    } else {
+      heldWeapon.scale.setScalar(1.6 * k);
+      heldWeapon.position.set(0.22 * k, h * 0.58, 0.16 * k);
+      heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
+      heldWeapon.rotation.set(heldWeaponBaseRotX, -Math.PI / 2, heldWeaponBaseRotZ);
+    }
+    hand.add(heldWeapon);
   } else if (desired === "spear") {
     heldWeapon = createSpearIcon();
-    heldWeapon.scale.setScalar(1.3 * k);
-    heldWeapon.position.set(0.22 * k, h * 0.5, 0.12 * k);
-    heldWeaponBaseRotX = 0.1; heldWeaponBaseRotZ = 0.2;
-    heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
-    player.add(heldWeapon);
+    if (inHand) {
+      heldWeapon.scale.setScalar(0.7);
+      heldWeapon.position.set(0.015, 0.0, 0.0);
+      heldWeaponBaseRotX = Math.PI / 2; heldWeaponBaseRotZ = 0;
+      heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
+    } else {
+      heldWeapon.scale.setScalar(1.3 * k);
+      heldWeapon.position.set(0.22 * k, h * 0.5, 0.12 * k);
+      heldWeaponBaseRotX = 0.1; heldWeaponBaseRotZ = 0.2;
+      heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
+    }
+    hand.add(heldWeapon);
   }
 }
 function updateHeldWeaponAim() {
@@ -1332,11 +1387,69 @@ function updateHeldWeaponAim() {
   const now = performance.now();
   const kick = now < weaponKickUntil ? -0.5 : 0;
   const swing = now < weaponSwingUntil ? 1.1 : 0;
-  heldWeapon.rotation.x = heldWeaponBaseRotX - G.pitch * 0.6 + kick;
+  const inHand = heldWeapon.parent && heldWeapon.parent !== player;
+  const pitchTerm = inHand ? 0 : -G.pitch * 0.6;
+  heldWeapon.rotation.x = heldWeaponBaseRotX + pitchTerm + kick;
   heldWeapon.rotation.z = heldWeaponBaseRotZ + swing;
 }
 function kickWeapon() { weaponKickUntil = performance.now() + 100; }
 function swingWeapon() { weaponSwingUntil = performance.now() + 140; }
+
+const _waypointTmp = new THREE.Vector3();
+function updateBoatWaypoint() {
+  const hudEl = document.getElementById("boatWaypoint");
+  if (!hudEl) return;
+  const v = G.view;
+  if (!boatSpot || !player || !v) { hudEl.style.display = "none"; if (boatSpot && boatSpot.beacon) boatSpot.beacon.visible = false; return; }
+  const allParts = v.artifactsFound >= v.artifactsTotal;
+  const show = allParts && !v.boatBuilt;
+  if (boatSpot.beacon) {
+    boatSpot.beacon.visible = show;
+    if (show) {
+      const t = performance.now() * 0.003;
+      const ud = boatSpot.beacon.userData;
+      ud.arrow.position.y = ud.arrowBaseY + Math.sin(t) * 0.25;
+      ud.arrow.rotation.z = t * 0.6;
+      const pulse = 0.75 + Math.sin(t * 1.3) * 0.25;
+      ud.light.intensity = 1.0 + pulse * 0.8;
+      ud.beam.material.opacity = 0.25 + pulse * 0.15;
+      ud.halo.material.opacity = 0.12 + pulse * 0.08;
+    }
+  }
+  if (!show) { hudEl.style.display = "none"; return; }
+  _waypointTmp.copy(boatSpot.pos);
+  _waypointTmp.y += 2.8;
+  const target = _waypointTmp.clone();
+  const projected = target.clone().project(camera);
+  const dx = boatSpot.pos.x - player.position.x;
+  const dz = boatSpot.pos.z - player.position.z;
+  const dist = Math.sqrt(dx * dx + dz * dz);
+  const w = window.innerWidth, h = window.innerHeight;
+  const onScreen = projected.z < 1 && projected.x > -1 && projected.x < 1 && projected.y > -1 && projected.y < 1;
+  let sx, sy, rot = 0;
+  if (onScreen) {
+    sx = (projected.x * 0.5 + 0.5) * w;
+    sy = (-projected.y * 0.5 + 0.5) * h;
+    rot = 0;
+  } else {
+    const camForward = new THREE.Vector3(); camera.getWorldDirection(camForward); camForward.y = 0; camForward.normalize();
+    const toTarget = new THREE.Vector3(dx, 0, dz).normalize();
+    const camRight = new THREE.Vector3().crossVectors(camForward, new THREE.Vector3(0, 1, 0));
+    const sideSign = toTarget.dot(camRight) >= 0 ? 1 : -1;
+    const edgePad = 60;
+    sx = sideSign > 0 ? w - edgePad : edgePad;
+    sy = h * 0.5;
+    rot = sideSign > 0 ? 90 : -90;
+  }
+  hudEl.style.display = "block";
+  hudEl.style.left = (sx - 36) + "px";
+  hudEl.style.top = (sy - 36) + "px";
+  hudEl.style.margin = "0";
+  const svg = hudEl.querySelector("svg");
+  if (svg) svg.style.transform = "rotate(" + rot + "deg)";
+  const distEl = hudEl.querySelector(".dist");
+  if (distEl) distEl.textContent = Math.round(dist) + "m to Exit";
+}
 const raycaster = new THREE.Raycaster();
 let lastShotAt = 0;
 function fireGun() {
@@ -1941,6 +2054,7 @@ function animate() {
   updateHeldWeaponAim();
   updateHud();
   updateMinimap();
+  updateBoatWaypoint();
   const builtIds = (G.view && G.view.shelters) || [];
   let hideChar = false, inShelterNow = false;
   for (const spot of campSpots) {
