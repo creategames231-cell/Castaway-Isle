@@ -243,6 +243,11 @@ function loadCharacterTemplate(name, path) {
 }
 loadCharacterTemplate("castaway", "/models/castaway.glb");
 loadCharacterTemplate("castaway2", "/models/castaway2.glb");
+loadCharacterTemplate("castaway_withgun", "/models/castaway_withgun.glb");
+loadCharacterTemplate("castaway2_withgun", "/models/castaway2_withgun.glb");
+function withGunKey(baseKey) { return baseKey + "_withgun"; }
+function hasWithGunModel(baseKey) { return !!characterTemplates[withGunKey(baseKey)]; }
+let currentCharacterVariant = null;
 let pendingCharacterKey = null;
 function attachCharacterModel(g, key) {
   const tpl = characterTemplates[key];
@@ -252,6 +257,7 @@ function attachCharacterModel(g, key) {
   playerMixer = tpl.mixer;
   playerWalkAction = tpl.action;
   g.userData = { legL: null, legR: null, armL: null, armR: null };
+  currentCharacterVariant = key;
   if (heldWeapon && heldWeapon.parent) heldWeapon.parent.remove(heldWeapon);
   heldWeapon = null; heldWeaponKind = null;
   return true;
@@ -1351,11 +1357,22 @@ function updateCreatures(dt) {
 
 let heldWeapon = null, heldWeaponKind = null, heldWeaponBaseRotX = 0;
 let heldWeaponBaseRotZ = 0, weaponKickUntil = 0, weaponSwingUntil = 0;
+function syncCharacterVariant(v) {
+  if (!player) return;
+  const baseKey = G.character || "castaway";
+  const wantsGunModel = !!(v && v.hasGun) && hasWithGunModel(baseKey);
+  const desiredKey = wantsGunModel ? withGunKey(baseKey) : baseKey;
+  if (currentCharacterVariant === desiredKey) return;
+  attachCharacterModel(player, desiredKey);
+}
 function updateHeldWeapon(v) {
   if (!player) return;
-  const desired = v.hasGun ? "gun" : v.hasSpear ? "spear" : null;
+  syncCharacterVariant(v);
+  const baseKey = G.character || "castaway";
+  const gunIsInModel = !!(v && v.hasGun) && hasWithGunModel(baseKey);
+  const desired = gunIsInModel ? null : (v.hasGun ? "gun" : v.hasSpear ? "spear" : null);
   if (desired === heldWeaponKind) return;
-  if (heldWeapon) { player.remove(heldWeapon); heldWeapon = null; }
+  if (heldWeapon) { if (heldWeapon.parent) heldWeapon.parent.remove(heldWeapon); heldWeapon = null; }
   heldWeaponKind = desired;
   const h = MODEL_TARGET_HEIGHT;
   const k = h / 1.5;
@@ -1374,7 +1391,8 @@ function updateHeldWeapon(v) {
     heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
     player.add(heldWeapon);
   }
-  if (heldWeapon) console.log("[weapon] equipped", desired, "scale:", heldWeapon.scale.x.toFixed(3));
+  if (heldWeapon) console.log("[weapon] equipped procedural", desired, "scale:", heldWeapon.scale.x.toFixed(3));
+  else if (gunIsInModel) console.log("[weapon] equipped via character variant:", currentCharacterVariant);
 }
 function updateHeldWeaponAim() {
   if (!heldWeapon) return;
