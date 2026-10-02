@@ -10,6 +10,11 @@ const RESTORE = { food: 28, water: 32 };
 const CONSUME_COST = { food: 3, water: 8 };
 const SPEAR_WOOD_COST = 15;
 const HIT_COOLDOWN = 2;
+// Survival pacing (game seconds). Was 1200 / 300 / 16 / 1, which emptied thirst in 5 minutes and stamina in 6s of sprinting.
+const HUNGER_EMPTY_SECS = 1800;
+const THIRST_EMPTY_SECS = 600;
+const SPRINT_DRAIN = 10;
+const WALK_REGEN = 2;
 const STORM_SURVIVE_SECS = 8;
 
 const LEVELS = {
@@ -154,9 +159,9 @@ export function applyAction(state, playerId, action) {
     }
     if (s.weather !== "storm" && s.shelterSurviveFor) s.shelterSurviveFor = 0;
 
-    s.hunger = clamp(s.hunger - dt * (100 / 1200), 0, 100);
-    s.thirst = clamp(s.thirst - dt * (100 / 300), 0, 100);
-    let staminaDelta = action.sitting ? dt * 13 : action.resting ? dt * 7 : action.sprinting ? -dt * 16 : dt * 1;
+    s.hunger = clamp(s.hunger - dt * (100 / HUNGER_EMPTY_SECS), 0, 100);
+    s.thirst = clamp(s.thirst - dt * (100 / THIRST_EMPTY_SECS), 0, 100);
+    let staminaDelta = action.sitting ? dt * 13 : action.resting ? dt * 7 : action.sprinting ? -dt * SPRINT_DRAIN : dt * WALK_REGEN;
     s.stamina = clamp(s.stamina + staminaDelta, 0, 100);
 
     let health = s.health;
