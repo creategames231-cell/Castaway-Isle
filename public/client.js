@@ -31,7 +31,7 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMappingExposure = 1.25;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.domElement.style.position = "absolute";
 renderer.domElement.style.inset = "0";
@@ -84,13 +84,75 @@ function ruinsHeight(x, z) {
   return Math.max(h, -1.6);
 }
 function islandHeight(x, z) { return G.map === "ruins" ? ruinsHeight(x, z) : forestHeight(x, z); }
-function terrainColor(mapId, h) {
-  if (mapId === "ruins") {
-    const c1 = new THREE.Color(0xd8c9a3), c2 = new THREE.Color(0xa89572), c3 = new THREE.Color(0x776a4f);
-    return h < 1.2 ? c1.clone().lerp(c2, THREE.MathUtils.clamp(h / 1.2, 0, 1)) : c2.clone().lerp(c3, THREE.MathUtils.clamp((h - 1.2) / 3, 0, 1));
+// Deterministic value noise (does NOT touch the seeded rnd() used for object placement,
+// so adding terrain variety never shifts where trees/water/parts spawn).
+function hash2(ix, iz) {
+  let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+function vnoise(x, z) {
+  const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
+  const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+  const a = hash2(ix, iz), b = hash2(ix + 1, iz), c = hash2(ix, iz + 1), d = hash2(ix + 1, iz + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm(x, z) { return vnoise(x, z) * 0.6 + vnoise(x * 2.3 + 11, z * 2.3 + 7) * 0.3 + vnoise(x * 5.1 + 3, z * 5.1 + 19) * 0.1; }
+function smooth01(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+// Winding dirt tracks radiating from the island centre. Returns 0..1.
+function pathFactor(x, z) {
+  const r = Math.hypot(x, z);
+  if (r < 4 || r > 63) return 0;
+  const ang = Math.atan2(z, x);
+  let m = 0;
+  for (let i = 0; i < 4; i++) {
+    const d = Math.abs(wrapAngle(ang - (i * Math.PI) / 2 - 0.5 - 0.35 * Math.sin(r * 0.07 + i * 1.7)));
+    m = Math.max(m, 1 - smooth01(0.9, 1.9, d * r));
   }
-  const sand = new THREE.Color(0xe0cf8e), grass = new THREE.Color(0x4f9642), deep = new THREE.Color(0x24541f);
-  return h < 0.4 ? sand.clone().lerp(grass, THREE.MathUtils.clamp(h / 0.4, 0, 1)) : grass.clone().lerp(deep, THREE.MathUtils.clamp((h - 0.4) / 3, 0, 1));
+  return m * smooth01(4, 9, r) * (1 - smooth01(56, 63, r));
+}
+function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
+const _tc = { a: new THREE.Color(), b: new THREE.Color(), out: new THREE.Color() };
+const FOREST_PAL = {
+  sand: new THREE.Color(0xe6d699), wet: new THREE.Color(0xb9a671),
+  g1: new THREE.Color(0x66b24e), g2: new THREE.Color(0x4e9a3e), g3: new THREE.Color(0x3d8535), dry: new THREE.Color(0x86ad50), deep: new THREE.Color(0x3f8a38),
+  dirt: new THREE.Color(0x8d6b45), dirt2: new THREE.Color(0x7a5a3a), rock: new THREE.Color(0x85888a), rock2: new THREE.Color(0x9a9588),
+};
+const RUINS_PAL = {
+  c1: new THREE.Color(0xeadcb8), c2: new THREE.Color(0xcdb98f), c3: new THREE.Color(0xa89877),
+  paved: new THREE.Color(0xd9c9a0), rock: new THREE.Color(0x8a826c), moss: new THREE.Color(0x76854a), wet: new THREE.Color(0xb8a77f),
+};
+// Allocation-free (reuses module colours); returns a shared Color — copy it out immediately.
+function terrainColor(mapId, h, x, z) {
+  const { a, b, out } = _tc;
+  const n = fbm(x * 0.09, z * 0.09), n2 = fbm(x * 0.21 + 40, z * 0.21 - 17), detail = vnoise(x * 1.7, z * 1.7);
+  const hx = islandHeight(x + 1, z) - h, hz = islandHeight(x, z + 1) - h;
+  const slope = Math.hypot(hx, hz);
+  const path = pathFactor(x, z);
+  if (mapId === "ruins") {
+    const P = RUINS_PAL;
+    out.copy(P.c1).lerp(P.c2, THREE.MathUtils.clamp(h / 1.2, 0, 1));
+    if (h >= 1.2) out.copy(P.c2).lerp(P.c3, THREE.MathUtils.clamp((h - 1.2) / 3, 0, 1));
+    out.multiplyScalar(0.88 + n * 0.24 + (detail - 0.5) * 0.08);
+    if (h < 0.15) out.lerp(P.wet, 0.55);
+    out.lerp(P.paved, path * 0.75);
+    out.lerp(P.rock, Math.max(smooth01(0.66, 0.8, n2) * 0.8, smooth01(0.5, 0.9, slope) * 0.7));
+    out.lerp(P.moss, smooth01(0.74, 0.88, fbm(x * 0.15 + 90, z * 0.15 + 33)) * 0.55 * (1 - path));
+    return out;
+  }
+  const P = FOREST_PAL;
+  a.copy(P.g1).lerp(P.g2, smooth01(0.3, 0.7, n)).lerp(P.g3, smooth01(0.55, 0.85, n2) * 0.7);
+  a.lerp(P.dry, smooth01(0.66, 0.8, fbm(x * 0.13 - 60, z * 0.13 + 25)) * 0.7);
+  a.lerp(P.deep, smooth01(2.6, 7, h) * 0.55);
+  a.multiplyScalar(0.94 + detail * 0.12);
+  if (h < 0.55) { // shore: wet sand blending into dry sand then grass
+    b.copy(P.wet).lerp(P.sand, smooth01(0, 0.3, h));
+    out.copy(b).lerp(a, smooth01(0.3, 0.55, h));
+  } else out.copy(a);
+  out.lerp(detail > 0.5 ? P.dirt : P.dirt2, path * 0.85);
+  const rockness = Math.max(smooth01(0.66, 0.8, fbm(x * 0.3 + 50, z * 0.3 - 8)) * smooth01(0.6, 1.4, h), smooth01(0.45, 0.85, slope) * 0.9);
+  out.lerp(detail > 0.55 ? P.rock2 : P.rock, rockness * (1 - path));
+  return out;
 }
 
 const ocean = new THREE.Mesh(
@@ -747,6 +809,113 @@ function placeArtifact(id, factory) {
   }
 }
 
+// ── Ground scatter: grass tufts, rocks, flowers (InstancedMesh: one draw call each) ──
+// Uses its own RNG so it never disturbs the seeded rnd() that places gameplay objects.
+const scatter = { meshes: [], full: {}, low: false };
+let scatterSeed = 4242;
+function srnd() { scatterSeed = (Math.imul(scatterSeed, 1103515245) + 12345) & 0x7fffffff; return scatterSeed / 0x7fffffff; }
+const _sm = new THREE.Matrix4(), _sq = new THREE.Quaternion(), _sp = new THREE.Vector3(), _ss = new THREE.Vector3(), _se = new THREE.Euler(), _sc = new THREE.Color();
+function clearScatter() {
+  for (const m of scatter.meshes) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); m.dispose(); }
+  scatter.meshes.length = 0; scatter.full = {};
+}
+function addScatter(name, geo, mat, count, place, tint) {
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  mesh.frustumCulled = false;
+  let n = 0;
+  for (let tries = 0; n < count && tries < count * 14; tries++) {
+    const a = srnd() * Math.PI * 2, r = Math.sqrt(srnd()) * 66;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+    const spec = place(x, z, h);
+    if (!spec) continue;
+    const k = spec.cluster || 1;
+    for (let c = 0; c < k && n < count; c++) {
+      const ox = c ? (srnd() - 0.5) * 2 * spec.jitter : 0, oz = c ? (srnd() - 0.5) * 2 * spec.jitter : 0;
+      _sp.set(x + ox, islandHeight(x + ox, z + oz) + (spec.lift || 0), z + oz);
+      _se.set((spec.tiltX || 0) * (c ? srnd() * 2 - 1 : 1), srnd() * Math.PI * 2, (spec.tiltZ || 0) * (c ? srnd() * 2 - 1 : 1));
+      _sq.setFromEuler(_se);
+      _ss.set(spec.sx, spec.sy * (c ? 0.7 + srnd() * 0.6 : 1), spec.sz);
+      _sm.compose(_sp, _sq, _ss);
+      mesh.setMatrixAt(n, _sm);
+      if (tint) mesh.setColorAt(n, c ? _sc : tint(_sc, x, z)); // blades in a clump share the tuft's colour
+      n++;
+    }
+  }
+  mesh.count = n; mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  scene.add(mesh);
+  scatter.meshes.push(mesh); scatter.full[name] = { mesh, n };
+}
+function buildScatter(mapId) {
+  clearScatter();
+  const ruins = mapId === "ruins";
+  const notPath = (x, z) => pathFactor(x, z) < 0.35;
+  const tuftGeo = new THREE.ConeGeometry(0.035, 0.42, 3, 1); tuftGeo.translate(0, 0.21, 0);
+  const tuftMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+  const grassTints = ruins ? [0xa89a62, 0x93894f, 0xb5a56f, 0x7d8548] : [0x5ca845, 0x4a9a3a, 0x7ab24c, 0x3f8a36, 0x9bb850];
+  addScatter("tufts", tuftGeo, tuftMat, ruins ? 1800 : 9000,
+    (x, z, h) => {
+      if (h < 0.5 || !notPath(x, z)) return null;
+      if (fbm(x * 0.12 + 5, z * 0.12 - 9) < (ruins ? 0.5 : 0.28)) return null; // clumpy, not uniform
+      const s = 0.7 + srnd() * 0.7;
+      return { sx: s, sy: s * (0.7 + srnd() * 0.8), sz: s, tiltX: (srnd() - 0.5) * 0.5, tiltZ: (srnd() - 0.5) * 0.5, cluster: 4, jitter: 0.22 };
+    },
+    (c) => c.setHex(grassTints[Math.floor(srnd() * grassTints.length)]));
+  const rockGeo = new THREE.DodecahedronGeometry(0.4, 0);
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true });
+  addScatter("rocks", rockGeo, rockMat, ruins ? 260 : 150,
+    (x, z, h) => {
+      if (h < 0.3 || Math.hypot(x, z) < 6) return null;
+      const s = 0.25 + srnd() * srnd() * 1.1;
+      return { sx: s * (0.9 + srnd() * 0.6), sy: s * (0.5 + srnd() * 0.4), sz: s * (0.9 + srnd() * 0.6), lift: -0.05 * s, tiltX: (srnd() - 0.5) * 0.5, tiltZ: (srnd() - 0.5) * 0.5 };
+    },
+    (c) => c.setHex(ruins ? [0x8f866f, 0x7b735f, 0xa39a80][Math.floor(srnd() * 3)] : [0x7d8082, 0x8c8c86, 0x6f7375][Math.floor(srnd() * 3)]));
+  if (!ruins) {
+    const flowerGeo = new THREE.SphereGeometry(0.075, 6, 4);
+    const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+    const petals = [0xffffff, 0xffd84a, 0xff7eb6, 0xb58bff, 0xff8a4a];
+    addScatter("flowers", flowerGeo, flowerMat, 380,
+      (x, z, h) => {
+        if (h < 0.7 || !notPath(x, z) || fbm(x * 0.1 - 30, z * 0.1 + 12) < 0.62) return null; // flowers grow in patches
+        const s = 0.8 + srnd() * 0.6;
+        return { sx: s, sy: s, sz: s, lift: 0.22 + srnd() * 0.12 };
+      },
+      (c) => c.setHex(petals[Math.floor(srnd() * petals.length)]));
+  }
+  applyScatterDetail();
+}
+// Graphics setting: low keeps rocks but thins tufts and drops flowers.
+function applyScatterDetail() {
+  const f = scatter.full;
+  if (f.tufts) f.tufts.mesh.count = Math.floor(f.tufts.n * (scatter.low ? 0.3 : 1));
+  if (f.flowers) f.flowers.mesh.count = scatter.low ? 0 : f.flowers.n;
+  if (f.rocks) f.rocks.mesh.count = f.rocks.n;
+}
+
+// ── Sky dome (gradient) ──
+const skyUniforms = { top: { value: new THREE.Color(0x2f6fd0) }, horizon: { value: new THREE.Color(0x9fd1ff) } };
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(420, 24, 16),
+  new THREE.ShaderMaterial({
+    uniforms: skyUniforms,
+    vertexShader: "varying float vY; void main(){ vY = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: "uniform vec3 top; uniform vec3 horizon; varying float vY; void main(){ float t = smoothstep(0.0, 0.7, max(vY, 0.0)); gl_FragColor = vec4(mix(horizon, top, t), 1.0); }",
+    side: THREE.BackSide, depthWrite: false, fog: false,
+  })
+);
+skyDome.renderOrder = -10; skyDome.frustumCulled = false;
+scene.add(skyDome);
+const ZEN_DAY = new THREE.Color(0x2f6fd0), ZEN_DUSK = new THREE.Color(0x5b3f7a), ZEN_NIGHT = new THREE.Color(0x02030a), ZEN_STORM = new THREE.Color(0x1a1d22);
+// same time-of-day phases as updateSky(), but writes into `out` instead of allocating
+function phaseColor(out, time, night, dusk, day) {
+  if (time < 0.18) return out.copy(night).lerp(dusk, time / 0.18);
+  if (time < 0.28) return out.copy(dusk).lerp(day, (time - 0.18) / 0.1);
+  if (time < 0.68) return out.copy(day);
+  if (time < 0.78) return out.copy(day).lerp(dusk, (time - 0.68) / 0.1);
+  if (time < 0.9) return out.copy(dusk).lerp(night, (time - 0.78) / 0.12);
+  return out.copy(night);
+}
+
 function buildWorld(mapId) {
   G.map = mapId; seed = 1337;
   for (const n of nodes) scene.remove(n.mesh); nodes.length = 0;
@@ -776,7 +945,7 @@ function buildWorld(mapId) {
     const x = posAttr.getX(i), z = posAttr.getZ(i);
     const h = islandHeight(x, z);
     posAttr.setY(i, h);
-    const col = terrainColor(mapId, h);
+    const col = terrainColor(mapId, h, x, z);
     colArr.push(col.r, col.g, col.b);
   }
   geo.setAttribute("color", new THREE.Float32BufferAttribute(colArr, 3));
@@ -880,6 +1049,7 @@ function buildWorld(mapId) {
   bBeacon.visible = false;
   scene.add(bBeacon);
   boatSpot = { pos: bPos, frame: bFrame, boat: bBoat, beacon: bBeacon };
+  buildScatter(mapId);
 }
 
 function createBoatBeacon() {
@@ -1718,12 +1888,19 @@ function updateSky(dt) {
   const stormy = v && v.weather === "storm";
   if (stormy) sky = sky.clone().lerp(STORM_COL, 0.7);
   scene.background = sky; scene.fog.color = sky;
+  skyUniforms.horizon.value.copy(sky);
+  phaseColor(skyUniforms.top.value, time, ZEN_NIGHT, ZEN_DUSK, ZEN_DAY);
+  if (stormy) skyUniforms.top.value.lerp(ZEN_STORM, 0.7);
+  skyDome.position.copy(camera.position);
+  const fogTarget = stormy ? 0.02 : v && v.isNight ? 0.014 : time > 0.68 || time < 0.28 ? 0.0115 : 0.0085;
+  scene.fog.density += (fogTarget - scene.fog.density) * Math.min(1, dt * 0.8);
   const angle = time * Math.PI * 2 - Math.PI / 2;
   sun.position.set(Math.cos(angle) * 50, Math.sin(angle) * 50, 12);
   sun.target.position.copy(player.position);
   const alt = Math.max(0, Math.sin(angle));
-  sun.intensity = (0.2 + alt * 1.35) * (stormy ? 0.4 : 1);
-  hemi.intensity = (0.3 + alt * 0.6) * (stormy ? 0.6 : 1);
+  const lightBoost = Math.min(1, alt * 3);
+  sun.intensity = (0.2 + lightBoost * 0.25 + alt * 1.2) * (stormy ? 0.4 : 1);
+  hemi.intensity = (0.3 + lightBoost * 0.35 + alt * 0.5) * (stormy ? 0.6 : 1);
   fill.intensity = 0.3 * (stormy ? 0.5 : 1);
 
   rain.visible = !!stormy;
@@ -2374,12 +2551,14 @@ document.getElementById("sensSlider").addEventListener("input", (e) => { G.sensi
 document.getElementById("qualHigh").addEventListener("click", () => {
   bloomPass.enabled = true;
   renderer.shadowMap.enabled = true;
+  scatter.low = false; applyScatterDetail();
   document.getElementById("qualHigh").classList.add("selected");
   document.getElementById("qualLow").classList.remove("selected");
 });
 document.getElementById("qualLow").addEventListener("click", () => {
   bloomPass.enabled = false;
   renderer.shadowMap.enabled = false;
+  scatter.low = true; applyScatterDetail();
   document.getElementById("qualLow").classList.add("selected");
   document.getElementById("qualHigh").classList.remove("selected");
 });
