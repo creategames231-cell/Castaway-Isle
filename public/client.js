@@ -1804,24 +1804,40 @@ function triggerBuild() {
 const escapeWatchers = [];
 let escapeState = null;
 function sfxEscapeGrowls() {
-  for (let i = 0; i < 4; i++) setTimeout(() => sfxGrowl(0.6 + Math.random() * 0.4), i * 350 + Math.random() * 200);
+  for (let i = 0; i < 6; i++) setTimeout(() => sfxGrowl(0.7 + Math.random() * 0.4), i * 380 + Math.random() * 220);
+}
+function pulseHitFlash(opacity, fadeMs) {
+  const flash = document.getElementById("hitFlash");
+  if (!flash) return;
+  flash.style.transition = "none";
+  flash.style.opacity = String(opacity);
+  requestAnimationFrame(() => { flash.style.transition = "opacity " + fadeMs + "ms ease"; flash.style.opacity = "0"; });
 }
 function startEscapeSequence() {
   if (!boatSpot || G.escaping) return;
   G.escaping = true;
   const dir = new THREE.Vector3(boatSpot.pos.x, 0, boatSpot.pos.z);
   if (dir.lengthSq() < 0.01) dir.set(0, 0, 1); else dir.normalize();
-  escapeState = { startTime: performance.now(), duration: 6000, dir };
-  for (let i = 0; i < 3; i++) {
-    const kind = Math.random() < 0.5 ? "stalker" : "brute";
+  const inland = dir.clone().negate();
+  const lateral = new THREE.Vector3(-dir.z, 0, dir.x);
+  const originalFov = camera.fov;
+  escapeState = { startTime: performance.now(), duration: 6000, dir, inland, lateral, originalFov, growlAt: 0 };
+  const n = 6;
+  for (let i = 0; i < n; i++) {
+    const kind = i % 2 === 0 ? "stalker" : "brute";
     const c = createCreature(kind);
-    const ang = Math.random() * Math.PI * 2, r = 6 + Math.random() * 6;
-    const wx = boatSpot.pos.x + Math.cos(ang) * r, wz = boatSpot.pos.z + Math.sin(ang) * r;
+    const spread = (i - (n - 1) / 2) * 1.1;
+    const depth = 3 + (i % 3) * 0.7;
+    const wx = boatSpot.pos.x + inland.x * depth + lateral.x * spread;
+    const wz = boatSpot.pos.z + inland.z * depth + lateral.z * spread;
     c.position.set(wx, islandHeight(wx, wz) + 0.02, wz);
+    c.userData.bobPhase = Math.random() * Math.PI * 2;
+    c.userData.baseY = c.position.y;
     scene.add(c);
     escapeWatchers.push(c);
   }
   sfxEscapeGrowls();
+  pulseHitFlash(0.35, 1200);
   player.visible = false;
   send({ type: "action", action: { type: "board_boat" } });
 }
@@ -1829,15 +1845,47 @@ function updateEscapeSequence() {
   if (!escapeState || !boatSpot) return;
   const t = Math.min(1, (performance.now() - escapeState.startTime) / escapeState.duration);
   const dir = escapeState.dir;
-  const dist = t * 45;
-  const bx = boatSpot.pos.x + dir.x * dist, bz = boatSpot.pos.z + dir.z * dist;
+  const inland = escapeState.inland;
+  const bx0 = boatSpot.pos.x, bz0 = boatSpot.pos.z;
+  const PHASE_A = 0.45;
+  const inPhaseA = t < PHASE_A;
+  const dist = inPhaseA ? 0 : (t - PHASE_A) / (1 - PHASE_A) * 45;
+  const bx = bx0 + dir.x * dist, bz = bz0 + dir.z * dist;
   const by = Math.sin(t * 14) * 0.08 - 0.15;
   boatSpot.boat.position.set(bx, by, bz);
   boatSpot.boat.rotation.y = Math.atan2(dir.x, dir.z);
-  camera.position.set(bx - dir.x * 9, by + 4.5, bz - dir.z * 9);
-  camera.lookAt(bx, by + 0.5, bz);
-  for (const w of escapeWatchers) w.lookAt(bx, w.position.y, bz);
+  const now = performance.now();
+  const clusterX = bx0 + inland.x * 4;
+  const clusterZ = bz0 + inland.z * 4;
+  for (let i = 0; i < escapeWatchers.length; i++) {
+    const w = escapeWatchers[i];
+    const phase = w.userData.bobPhase || 0;
+    const bob = Math.sin(now * 0.008 + phase) * 0.06;
+    const pulse = 1 + Math.sin(now * 0.012 + phase) * 0.05;
+    w.position.y = (w.userData.baseY || w.position.y) + bob;
+    w.scale.setScalar(pulse);
+    w.lookAt(camera.position.x, w.position.y, camera.position.z);
+  }
+  if (inPhaseA) {
+    const a = t / PHASE_A;
+    camera.position.set(bx + dir.x * 0.2, by + 0.95, bz + dir.z * 0.2);
+    camera.lookAt(clusterX, 1.3, clusterZ);
+    camera.fov = escapeState.originalFov + (35 - escapeState.originalFov) * a;
+    camera.updateProjectionMatrix();
+    if (now - escapeState.growlAt > 600) {
+      escapeState.growlAt = now;
+      pulseHitFlash(0.22, 800);
+    }
+  } else {
+    const b = (t - PHASE_A) / (1 - PHASE_A);
+    camera.position.set(bx - dir.x * 9, by + 4.5, bz - dir.z * 9);
+    camera.lookAt(bx, by + 0.5, bz);
+    camera.fov = 35 + (escapeState.originalFov - 35) * b;
+    camera.updateProjectionMatrix();
+  }
   if (t >= 1) {
+    camera.fov = escapeState.originalFov;
+    camera.updateProjectionMatrix();
     G.escaping = false;
     escapeState = null;
     for (const w of escapeWatchers) scene.remove(w);
