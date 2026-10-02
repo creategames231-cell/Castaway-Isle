@@ -1388,25 +1388,6 @@ function updateHeldWeapon(v) {
   if (heldWeapon) console.log("[weapon] equipped", desired, "scale:", heldWeapon.scale.x.toFixed(3));
 }
 function updateHeldWeaponAim() {
-  const ud = player && player.userData;
-  if (ud) {
-    if (heldWeaponKind === "gun") {
-      if (ud.leftArm) {
-        ud.leftArm.rotation.x = -0.5;
-        ud.leftArm.rotation.z = 0.15;
-        ud.leftArm.rotation.y = 0;
-      }
-      if (ud.leftForeArm) {
-        ud.leftForeArm.rotation.x = -0.4;
-        ud.leftForeArm.rotation.y = -0.6;
-        ud.leftForeArm.rotation.z = 0;
-      }
-    } else {
-      if (ud.leftArm && ud.leftArm.userData.restRot) ud.leftArm.rotation.copy(ud.leftArm.userData.restRot);
-      if (ud.leftForeArm && ud.leftForeArm.userData.restRot) ud.leftForeArm.rotation.copy(ud.leftForeArm.userData.restRot);
-      if (ud.leftHand && ud.leftHand.userData.restRot) ud.leftHand.rotation.copy(ud.leftHand.userData.restRot);
-    }
-  }
   if (!heldWeapon) return;
   const now = performance.now();
   const kick = now < weaponKickUntil ? -0.5 : 0;
