@@ -78,8 +78,15 @@ function handleMessage(room, ws, raw) {
   if (msg.type === "join") {
     if (typeof msg.playerId !== "string" || !msg.playerId) return sendError(ws, "playerId required");
     room.conns.set(ws, msg.playerId);
-    if (!room.seats.includes(msg.playerId) && room.seats.length < logic.meta.maxPlayers) {
-      room.seats.push(msg.playerId);
+    if (!room.seats.includes(msg.playerId)) {
+      if (room.seats.length < logic.meta.maxPlayers) {
+        room.seats.push(msg.playerId);
+      } else if (logic.meta.maxPlayers === 1) {
+        // Single-player game: the newest tab/browser takes over the seat (the old one becomes a spectator),
+        // so a stale tab or another browser can never lock you out of your own game.
+        room.seats[0] = msg.playerId;
+        if (room.state) room.state = { ...room.state, playerId: msg.playerId };
+      }
     }
     if (room.status === "waiting" && room.seats.length >= logic.meta.minPlayers) {
       room.state = logic.setup(room.seats);
