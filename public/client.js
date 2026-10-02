@@ -1857,6 +1857,152 @@ function updateHud() {
   }
 }
 
+// ── Exploration, compass & minimap ───────────────────────────────────────
+// Markers only show what the player has discovered: the exit spot (marked from the start),
+// parts already collected, shelters they built and water they have walked up to.
+// World convention: north = -z (top of the minimap), east = +x.
+const EX_CELL = 6, EX_HALF = 75, EX_N = Math.ceil((EX_HALF * 2) / EX_CELL);
+const EX_SECTORS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+const EX_HINT_AFTER = 75; // seconds of play before we start pointing at unexplored ground
+const EX = {
+  visited: new Uint8Array(EX_N * EX_N), land: new Uint8Array(EX_N * EX_N),
+  landPerSector: new Array(8).fill(0), visitedPerSector: new Array(8).fill(0),
+  time: 0, lastCell: -1, scanAt: 0, knownWater: new Set(), foundIds: new Set(), foundParts: [],
+  target: null, sector: "",
+};
+function bearingOf(dx, dz) { return Math.atan2(dx, -dz); }
+function wrapPi(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
+function sectorOf(b) { return ((Math.round(b / (Math.PI / 4)) % 8) + 8) % 8; }
+function cellCenter(i) { return { x: (i % EX_N) * EX_CELL - EX_HALF + EX_CELL / 2, z: Math.floor(i / EX_N) * EX_CELL - EX_HALF + EX_CELL / 2 }; }
+function resetExploration() {
+  EX.visited.fill(0); EX.land.fill(0); EX.landPerSector.fill(0); EX.visitedPerSector.fill(0);
+  EX.time = 0; EX.lastCell = -1; EX.scanAt = 0; EX.knownWater.clear(); EX.foundIds.clear(); EX.foundParts.length = 0; EX.target = null;
+  for (let i = 0; i < EX.land.length; i++) {
+    const c = cellCenter(i);
+    if (Math.hypot(c.x, c.z) <= 66 && islandHeight(c.x, c.z) > 0.2) { EX.land[i] = 1; EX.landPerSector[sectorOf(bearingOf(c.x, c.z))]++; }
+  }
+}
+function updateExploration(dt) {
+  if (!player || !G.view) return;
+  EX.time += dt;
+  const px = player.position.x, pz = player.position.z;
+  const ci = Math.floor((px + EX_HALF) / EX_CELL), cj = Math.floor((pz + EX_HALF) / EX_CELL);
+  const idx = cj * EX_N + ci;
+  if (idx !== EX.lastCell && ci >= 0 && cj >= 0 && ci < EX_N && cj < EX_N) {
+    EX.lastCell = idx;
+    for (let j = cj - 2; j <= cj + 2; j++) for (let i = ci - 2; i <= ci + 2; i++) {
+      if (i < 0 || j < 0 || i >= EX_N || j >= EX_N) continue;
+      const k = j * EX_N + i;
+      if (EX.visited[k]) continue;
+      const c = cellCenter(k);
+      if ((c.x - px) * (c.x - px) + (c.z - pz) * (c.z - pz) > 13 * 13) continue;
+      EX.visited[k] = 1;
+      if (EX.land[k]) EX.visitedPerSector[sectorOf(bearingOf(c.x, c.z))]++;
+    }
+  }
+  const now = performance.now();
+  if (now - EX.scanAt < 800) return;
+  EX.scanAt = now;
+  for (const n of nodes) {
+    if (n.type !== "water" || EX.knownWater.has(n)) continue;
+    if ((n.pos.x - px) * (n.pos.x - px) + (n.pos.z - pz) * (n.pos.z - pz) < 28 * 28) EX.knownWater.add(n);
+  }
+  const foundIds = G.view.foundArtifactIds || [];
+  for (const a of artifacts) if (foundIds.includes(a.id) && !EX.foundIds.has(a.id)) { EX.foundIds.add(a.id); EX.foundParts.push(a.pos); }
+  // least-explored sector -> where to look next for parts
+  EX.target = null;
+  if (EX.time >= EX_HINT_AFTER && G.view.artifactsFound < G.view.artifactsTotal) {
+    let best = -1, bestFrac = 0.65;
+    for (let s = 0; s < 8; s++) {
+      if (EX.landPerSector[s] < 6) continue;
+      const frac = EX.visitedPerSector[s] / EX.landPerSector[s];
+      if (frac < bestFrac) { bestFrac = frac; best = s; }
+    }
+    if (best >= 0) {
+      let sx = 0, sz = 0, n = 0;
+      for (let k = 0; k < EX.land.length; k++) {
+        if (!EX.land[k] || EX.visited[k]) continue;
+        const c = cellCenter(k);
+        if (sectorOf(bearingOf(c.x, c.z)) !== best) continue;
+        sx += c.x; sz += c.z; n++;
+      }
+      if (n) { EX.target = { x: sx / n, z: sz / n }; EX.sector = EX_SECTORS[best]; }
+    }
+  }
+}
+const exploreHintEl = document.getElementById("exploreHint");
+const exArrowEl = document.getElementById("exArrow");
+const exTextEl = document.getElementById("exText");
+let exHintShown = false;
+function updateExploreHint() {
+  const t = EX.target;
+  if (!t || !player) { if (exHintShown) { exploreHintEl.style.display = "none"; exHintShown = false; } return; }
+  const dx = t.x - player.position.x, dz = t.z - player.position.z;
+  const rel = wrapPi(bearingOf(dx, dz) - (Math.PI - G.yaw));
+  exArrowEl.style.transform = "rotate(" + Math.round((rel * 180) / Math.PI) + "deg)";
+  const txt = "Unexplored: " + EX.sector + " · " + Math.round(Math.hypot(dx, dz)) + "m";
+  if (exTextEl.textContent !== txt) exTextEl.textContent = txt;
+  if (!exHintShown) { exploreHintEl.style.display = "block"; exHintShown = true; }
+}
+
+const MARK = { exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066" };
+function drawIcon(ctx, kind, x, y, s) {
+  ctx.fillStyle = MARK[kind]; ctx.strokeStyle = "rgba(0,0,0,0.7)"; ctx.lineWidth = Math.max(1, s * 0.18);
+  ctx.beginPath();
+  if (kind === "exit") { // flag
+    ctx.moveTo(x - s * 0.5, y + s); ctx.lineTo(x - s * 0.5, y - s); ctx.lineTo(x + s, y - s * 0.4); ctx.lineTo(x - s * 0.5, y + s * 0.15);
+  } else if (kind === "shelter") { // house
+    ctx.moveTo(x - s, y + s * 0.8); ctx.lineTo(x - s, y - s * 0.1); ctx.lineTo(x, y - s); ctx.lineTo(x + s, y - s * 0.1); ctx.lineTo(x + s, y + s * 0.8);
+  } else if (kind === "water") { // drop
+    ctx.moveTo(x, y - s); ctx.quadraticCurveTo(x + s, y + s * 0.2, x, y + s); ctx.quadraticCurveTo(x - s, y + s * 0.2, x, y - s);
+  } else { // part: diamond
+    ctx.moveTo(x, y - s); ctx.lineTo(x + s * 0.8, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s * 0.8, y);
+  }
+  ctx.closePath(); ctx.stroke(); ctx.fill();
+}
+const compassCanvas = document.getElementById("compass");
+const cmpCtx = compassCanvas ? compassCanvas.getContext("2d") : null;
+const CMP_W = 840, CMP_H = 60, CMP_SPAN = (Math.PI * 2) / 3; // 120 degree window
+function compassX(bearing, heading, clamp) {
+  const d = wrapPi(bearing - heading);
+  if (Math.abs(d) <= CMP_SPAN / 2) return CMP_W / 2 + (d / CMP_SPAN) * CMP_W;
+  if (!clamp) return null;
+  return d > 0 ? CMP_W - 18 : 18;
+}
+function drawCompass() {
+  if (!cmpCtx || !player) return;
+  const ctx = cmpCtx, heading = Math.PI - G.yaw;
+  ctx.clearRect(0, 0, CMP_W, CMP_H);
+  ctx.fillStyle = "rgba(0,0,0,0.42)";
+  ctx.fillRect(0, 0, CMP_W, CMP_H);
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  for (let deg = 0; deg < 360; deg += 15) {
+    const x = compassX((deg * Math.PI) / 180, heading, false);
+    if (x === null) continue;
+    const card = deg % 90 === 0, mid = deg % 45 === 0;
+    ctx.strokeStyle = card ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.4)";
+    ctx.lineWidth = card ? 3 : 2;
+    ctx.beginPath(); ctx.moveTo(x, CMP_H - 1); ctx.lineTo(x, CMP_H - (card ? 13 : mid ? 10 : 7)); ctx.stroke();
+    if (mid) {
+      ctx.fillStyle = card ? (deg === 0 ? "#ff6b6b" : "#f4f4f5") : "rgba(244,244,245,0.7)";
+      ctx.font = (card ? "bold 26px" : "19px") + " ui-sans-serif, system-ui, sans-serif";
+      ctx.fillText(EX_SECTORS[deg / 45], x, CMP_H - 15);
+    }
+  }
+  const px = player.position.x, pz = player.position.z, v = G.view;
+  const icon = (kind, wx, wz, clamp) => {
+    const x = compassX(bearingOf(wx - px, wz - pz), heading, clamp);
+    if (x !== null) drawIcon(ctx, kind, x, 15, 11);
+  };
+  for (const n of EX.knownWater) icon("water", n.pos.x, n.pos.z, false);
+  const built = (v && v.shelters) || [];
+  for (const s of campSpots) if (built.includes(s.id)) icon("shelter", s.pos.x, s.pos.z, false);
+  for (const p of EX.foundParts) icon("part", p.x, p.z, false);
+  if (boatSpot) icon("exit", boatSpot.pos.x, boatSpot.pos.z, true);
+  ctx.fillStyle = "#c8fa4b";
+  ctx.beginPath(); ctx.moveTo(CMP_W / 2 - 8, 0); ctx.lineTo(CMP_W / 2 + 8, 0); ctx.lineTo(CMP_W / 2, 11); ctx.closePath(); ctx.fill();
+}
+
 const minimapCanvas = document.getElementById("minimap");
 const mmCtx = minimapCanvas ? minimapCanvas.getContext("2d") : null;
 const MM_RANGE = 60, MM_R = 72;
@@ -1868,31 +2014,35 @@ function updateMinimap() {
   ctx.beginPath(); ctx.arc(80, 80, 76, 0, Math.PI * 2); ctx.clip();
   ctx.fillStyle = "rgba(10,14,10,0.55)";
   ctx.fillRect(0, 0, 160, 160);
-  const scale = MM_R / MM_RANGE;
-  function plot(dx, dz, color, r) {
-    const px = 80 + dx * scale, py = 80 + dz * scale;
-    if ((px - 80) * (px - 80) + (py - 80) * (py - 80) > MM_R * MM_R) return;
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.08)"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(80, 80, MM_R / 2, 0, Math.PI * 2); ctx.moveTo(4, 80); ctx.lineTo(156, 80); ctx.moveTo(80, 4); ctx.lineTo(80, 156); ctx.stroke();
+  const scale = MM_R / MM_RANGE, px = player.position.x, pz = player.position.z;
+  // out-of-range markers are pinned to the rim so they still point the way
+  function plot(kind, wx, wz, s, pin) {
+    let dx = (wx - px) * scale, dz = (wz - pz) * scale;
+    const len = Math.hypot(dx, dz);
+    if (len > MM_R) { if (!pin) return; dx = (dx / len) * MM_R; dz = (dz / len) * MM_R; }
+    drawIcon(ctx, kind, 80 + dx, 80 + dz, s);
   }
-  const foundIds = (G.view && G.view.foundArtifactIds) || [];
-  for (const a of artifacts) {
-    if (foundIds.includes(a.id)) continue;
-    plot(a.pos.x - player.position.x, a.pos.z - player.position.z, "#ffcf6b", 4);
-  }
-  for (const c of creatures) plot(c.position.x - player.position.x, c.position.z - player.position.z, "#ff3b3b", 4);
-  for (const gd of guards) plot(gd.position.x - player.position.x, gd.position.z - player.position.z, "#ff8a3b", 4);
+  for (const n of EX.knownWater) plot("water", n.pos.x, n.pos.z, 5, true);
   const builtIds = (G.view && G.view.shelters) || [];
   for (const spot of campSpots) {
-    plot(spot.pos.x - player.position.x, spot.pos.z - player.position.z, builtIds.includes(spot.id) ? "#8affa0" : "#7a8a99", 3.5);
+    if (builtIds.includes(spot.id)) plot("shelter", spot.pos.x, spot.pos.z, 5, true);
+    else {
+      const dx = (spot.pos.x - px) * scale, dz = (spot.pos.z - pz) * scale;
+      if (dx * dx + dz * dz <= MM_R * MM_R) { ctx.strokeStyle = "#7a8a99"; ctx.lineWidth = 1.5; ctx.strokeRect(80 + dx - 3, 80 + dz - 3, 6, 6); }
+    }
   }
-  if (gunPickup) plot(gunPickup.pos.x - player.position.x, gunPickup.pos.z - player.position.z, "#e6e6e6", 3.5);
+  for (const p of EX.foundParts) plot("part", p.x, p.z, 5, false);
+  if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, 6, true);
   ctx.restore();
   ctx.strokeStyle = "rgba(255,255,255,0.25)";
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.arc(80, 80, 76, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.font = "bold 11px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center";
+  ctx.fillText("N", 80, 14);
   ctx.save();
-  ctx.translate(80, 80); ctx.rotate(-G.yaw);
+  ctx.translate(80, 80); ctx.rotate(Math.PI - G.yaw);
   ctx.fillStyle = "#c8fa4b";
   ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6, 7); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill();
   ctx.restore();
@@ -2262,6 +2412,7 @@ document.getElementById("begin").addEventListener("click", () => {
   G.level = selectedLevel;
   buildWorld(selectedMap);
   startTutorial();
+  resetExploration();
   send({ type: "reset" });
   send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap } });
   document.getElementById("overlay").classList.add("hidden");
@@ -2320,7 +2471,10 @@ function animate() {
   updateCamera();
   updateHeldWeaponAim();
   updateHud();
+  updateExploration(dt);
   updateMinimap();
+  drawCompass();
+  updateExploreHint();
   updateBoatWaypoint();
   updateTutorial(dt, now);
   checkWrongSideShelter(now);
