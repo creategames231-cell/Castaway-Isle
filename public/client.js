@@ -251,13 +251,7 @@ function attachCharacterModel(g, key) {
   g.add(tpl.scene);
   playerMixer = tpl.mixer;
   playerWalkAction = tpl.action;
-  const ud = { legL: null, legR: null, armL: null, armR: null, handR: null, handL: null, modelScale: tpl.scene.scale.x || 1 };
-  tpl.scene.traverse((o) => {
-    if (o.name === "RightHand") ud.handR = o;
-    else if (o.name === "LeftHand") ud.handL = o;
-  });
-  console.log("[character] attached", key, "handR:", ud.handR ? "FOUND" : "MISSING", "modelScale:", ud.modelScale);
-  g.userData = ud;
+  g.userData = { legL: null, legR: null, armL: null, armR: null };
   if (heldWeapon && heldWeapon.parent) heldWeapon.parent.remove(heldWeapon);
   heldWeapon = null; heldWeaponKind = null;
   return true;
@@ -1357,81 +1351,37 @@ function updateCreatures(dt) {
 
 let heldWeapon = null, heldWeaponKind = null, heldWeaponBaseRotX = 0;
 let heldWeaponBaseRotZ = 0, weaponKickUntil = 0, weaponSwingUntil = 0;
-function makeHolster(weaponMesh, inHandScaleCompensation) {
-  const holster = new THREE.Group();
-  holster.scale.setScalar(inHandScaleCompensation);
-  holster.add(weaponMesh);
-  return holster;
-}
 function updateHeldWeapon(v) {
   if (!player) return;
   const desired = v.hasGun ? "gun" : v.hasSpear ? "spear" : null;
   if (desired === heldWeaponKind) return;
-  if (heldWeapon) {
-    if (heldWeapon.parent) heldWeapon.parent.remove(heldWeapon);
-    heldWeapon = null;
-  }
+  if (heldWeapon) { player.remove(heldWeapon); heldWeapon = null; }
   heldWeaponKind = desired;
   const h = MODEL_TARGET_HEIGHT;
   const k = h / 1.5;
-  const ud = player.userData || {};
-  const hand = ud.handR || player;
-  const inHand = hand !== player;
-  const modelScale = ud.modelScale || 1;
-  const comp = inHand ? (1 / modelScale) * k : 1;
   if (desired === "gun") {
-    const gun = createGunPickup();
-    gun.rotation.set(0, 0, 0);
-    gun.position.set(0, 0, 0);
-    if (inHand) {
-      const inner = new THREE.Group();
-      inner.add(gun);
-      gun.position.set(0.12, -0.14, 0);
-      gun.rotation.set(0, 0, 0);
-      heldWeapon = makeHolster(inner, comp * 1.6);
-      heldWeapon.position.set(0, 0, 0);
-      heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
-      heldWeapon.rotation.set(heldWeaponBaseRotX, -Math.PI / 2, heldWeaponBaseRotZ);
-    } else {
-      heldWeapon = gun;
-      heldWeapon.scale.setScalar(1.6 * k);
-      heldWeapon.position.set(0.22 * k, h * 0.58, 0.16 * k);
-      heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
-      heldWeapon.rotation.set(heldWeaponBaseRotX, -Math.PI / 2, heldWeaponBaseRotZ);
-    }
-    hand.add(heldWeapon);
+    heldWeapon = createGunPickup();
+    heldWeapon.scale.setScalar(1.6 * k);
+    heldWeapon.position.set(0.22 * k, h * 0.58, 0.16 * k);
+    heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
+    heldWeapon.rotation.set(heldWeaponBaseRotX, -Math.PI / 2, heldWeaponBaseRotZ);
+    player.add(heldWeapon);
   } else if (desired === "spear") {
-    const spear = createSpearIcon();
-    spear.rotation.set(0, 0, 0);
-    spear.position.set(0, 0, 0);
-    if (inHand) {
-      const inner = new THREE.Group();
-      inner.add(spear);
-      heldWeapon = makeHolster(inner, comp * 1.4);
-      heldWeapon.position.set(0, 0, 0);
-      heldWeaponBaseRotX = Math.PI / 2; heldWeaponBaseRotZ = 0;
-      heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
-    } else {
-      heldWeapon = spear;
-      heldWeapon.scale.setScalar(1.3 * k);
-      heldWeapon.position.set(0.22 * k, h * 0.5, 0.12 * k);
-      heldWeaponBaseRotX = 0.1; heldWeaponBaseRotZ = 0.2;
-      heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
-    }
-    hand.add(heldWeapon);
+    heldWeapon = createSpearIcon();
+    heldWeapon.scale.setScalar(1.3 * k);
+    heldWeapon.position.set(0.22 * k, h * 0.5, 0.12 * k);
+    heldWeaponBaseRotX = 0.1; heldWeaponBaseRotZ = 0.2;
+    heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
+    player.add(heldWeapon);
   }
-  if (heldWeapon) {
-    console.log("[weapon] equipped", desired, "parent:", hand === player ? "player-root" : "handR", "scale:", heldWeapon.scale.x.toFixed(3));
-  }
+  if (heldWeapon) console.log("[weapon] equipped", desired, "scale:", heldWeapon.scale.x.toFixed(3));
 }
 function updateHeldWeaponAim() {
   if (!heldWeapon) return;
   const now = performance.now();
   const kick = now < weaponKickUntil ? -0.5 : 0;
   const swing = now < weaponSwingUntil ? 1.1 : 0;
-  const inHand = heldWeapon.parent && heldWeapon.parent !== player;
-  const pitchTerm = inHand ? 0 : -G.pitch * 0.6;
-  heldWeapon.rotation.x = heldWeaponBaseRotX + pitchTerm + kick;
+  heldWeapon.rotation.x = heldWeaponBaseRotX - G.pitch * 0.6 + kick;
   heldWeapon.rotation.z = heldWeaponBaseRotZ + swing;
 }
 function kickWeapon() { weaponKickUntil = performance.now() + 100; }
