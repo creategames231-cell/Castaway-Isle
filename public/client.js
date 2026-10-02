@@ -13,6 +13,7 @@ const MODEL_TARGET_HEIGHT = 0.32;
 const GATHER_STAMINA_COST = 12;
 const isTouch = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
 const joystickVec = { x: 0, y: 0 };
+if (isTouch) document.documentElement.classList.add("touch"); // lets CSS adapt the HUD for touch layouts
 
 const G = {
   view: null, status: "connecting", level: 1, map: "forest",
@@ -2201,12 +2202,18 @@ function updateAudio(dt) {
     G.lastHealth = v.health;
   }
 }
+const LOW_STAT = 25;
+const statRows = ["health", "stamina", "hunger", "thirst"].map((stat) => ({ stat, el: document.querySelector('.bar-row[data-stat="' + stat + '"]'), low: false }));
 function updateHud() {
   const v = G.view; if (!v) return;
   document.querySelector("#health>span").style.width = v.health + "%";
   document.querySelector("#stamina>span").style.width = v.stamina + "%";
   document.querySelector("#hunger>span").style.width = v.hunger + "%";
   document.querySelector("#thirst>span").style.width = v.thirst + "%";
+  for (const row of statRows) {
+    const low = v[row.stat] < LOW_STAT;
+    if (low !== row.low) { row.low = low; row.el.classList.toggle("low", low); }
+  }
   document.getElementById("health-num").textContent = Math.round(v.health);
   document.getElementById("stamina-num").textContent = Math.round(v.stamina);
   document.getElementById("hunger-num").textContent = Math.round(v.hunger);
