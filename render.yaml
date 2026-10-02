@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: castaway-island
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
