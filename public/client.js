@@ -1804,14 +1804,14 @@ function trackGains() {
   const v = G.view; if (!v) return;
   const p = G.inv;
   if (p) {
-    if (v.wood > p.wood) floatText("+" + (v.wood - p.wood) + " wood", "#ffb347");
-    if (v.food > p.food) floatText("+" + (v.food - p.food) + " food", "#ff8f8f");
-    if (v.water > p.water) floatText("+" + (v.water - p.water) + " water", "#6fd0ff");
+    if (v.wood > p.wood) { floatText("+" + (v.wood - p.wood) + " wood", "#ffb347"); addGain("wood", v.wood - p.wood); }
+    if (v.food > p.food) { floatText("+" + (v.food - p.food) + " food", "#ff8f8f"); addGain("food", v.food - p.food); }
+    if (v.water > p.water) { floatText("+" + (v.water - p.water) + " water", "#6fd0ff"); addGain("water", v.water - p.water); }
     if (v.ammo > p.ammo) floatText("+" + (v.ammo - p.ammo) + " ammo", "#ffe066");
     if (v.artifactsFound > p.parts) floatText("+1 part (" + v.artifactsFound + "/" + v.artifactsTotal + ")", "#ffe066");
     if (v.hasGun && !p.gun) floatText("Flare gun!", "#ffffff");
     if (v.hasSpear && !p.spear) floatText("Spear crafted!", "#ffffff");
-    if (v.shelters.length > p.shelters) floatText("Shelter built!", "#c8fa4b");
+    if (v.shelters.length > p.shelters) { floatText("Shelter built!", "#c8fa4b"); RUN.shelters++; }
   }
   G.inv = { wood: v.wood, food: v.food, water: v.water, ammo: v.ammo, parts: v.artifactsFound, gun: v.hasGun, spear: v.hasSpear, shelters: v.shelters.length };
 }
@@ -1820,6 +1820,85 @@ const staminaBarEl = document.getElementById("stamina");
 function flashStamina() { staminaBarEl.classList.remove("flash"); void staminaBarEl.offsetWidth; staminaBarEl.classList.add("flash"); }
 function sfxDenied() { playTone({ freq: 210, type: "square", duration: 0.12, gain: 0.12, slideTo: 150 }); }
 
+// ── Run stats, day summary card, end screen, best run ──────────────────────
+// All client-side bookkeeping (the authoritative game rules in src/logic.js are untouched).
+const BEST_KEY = "castaway.best";
+const TOTAL_DAYS = 7;
+function loadBest() {
+  try {
+    const b = JSON.parse(localStorage.getItem(BEST_KEY));
+    if (b && typeof b === "object") return { days: +b.days || 0, parts: +b.parts || 0, runs: +b.runs || 0, wins: +b.wins || 0 };
+  } catch { /* storage unavailable or corrupt: fall through */ }
+  return { days: 0, parts: 0, runs: 0, wins: 0 };
+}
+function saveBest(b) { try { localStorage.setItem(BEST_KEY, JSON.stringify(b)); } catch { /* storage unavailable: skip */ } }
+const RUN = { wood: 0, food: 0, water: 0, kills: 0, dist: 0, shelters: 0 };
+const DAYSTATS = { wood: 0, food: 0, water: 0, kills: 0, dist: 0 };
+const _lastPos = { x: 0, z: 0, set: false };
+let lastDay = null, runSaved = false, daySummaryTimer = 0;
+function resetRunStats() {
+  for (const k in RUN) RUN[k] = 0;
+  for (const k in DAYSTATS) DAYSTATS[k] = 0;
+  _lastPos.set = false; lastDay = null; runSaved = false;
+  clearTimeout(daySummaryTimer);
+  document.getElementById("daySummary").classList.remove("show");
+}
+function addGain(kind, n) { RUN[kind] += n; DAYSTATS[kind] += n; }
+function registerKill() { RUN.kills++; DAYSTATS.kills++; }
+function trackDistance() {
+  if (!player) return;
+  const x = player.position.x, z = player.position.z;
+  if (_lastPos.set) {
+    const d = Math.hypot(x - _lastPos.x, z - _lastPos.z);
+    if (d < 3) { RUN.dist += d; DAYSTATS.dist += d; } // ignore teleports / respawns
+  }
+  _lastPos.x = x; _lastPos.z = z; _lastPos.set = true;
+}
+const daySummaryEl = document.getElementById("daySummary");
+function showDaySummary(done) {
+  const rows = [
+    ["🪵", "Wood gathered", DAYSTATS.wood], ["🍎", "Food gathered", DAYSTATS.food], ["💧", "Water collected", DAYSTATS.water],
+    ["🗡", "Creatures defeated", DAYSTATS.kills], ["👣", "Distance travelled", Math.round(DAYSTATS.dist) + " m"],
+  ];
+  daySummaryEl.innerHTML = '<div class="ds-title">Day ' + done + ' complete</div>' +
+    rows.map((r) => '<div class="ds-row"><span>' + r[0] + " " + r[1] + "</span><b>" + r[2] + "</b></div>").join("") +
+    '<div class="ds-foot">Day ' + (done + 1) + ' begins — stay safe.</div>';
+  daySummaryEl.classList.add("show");
+  clearTimeout(daySummaryTimer);
+  daySummaryTimer = setTimeout(() => daySummaryEl.classList.remove("show"), 7000);
+  for (const k in DAYSTATS) DAYSTATS[k] = 0;
+}
+function trackDay() {
+  const v = G.view;
+  if (!v || v.gameOver) return;
+  if (lastDay !== null && v.day > lastDay && v.day <= TOTAL_DAYS + 1) showDaySummary(lastDay);
+  lastDay = v.day;
+}
+function refreshMenuBest() {
+  const b = loadBest(), el = document.getElementById("menuBest");
+  el.textContent = b.runs ? "Best run: " + b.days + " day" + (b.days === 1 ? "" : "s") + " survived · " + b.parts + "/5 parts · " + b.runs + " run" + (b.runs === 1 ? "" : "s") : "";
+}
+function finishRun(v) {
+  if (runSaved) return;
+  runSaved = true;
+  const daysSurvived = v.win ? Math.min(TOTAL_DAYS, v.day) : Math.max(0, v.day - 1);
+  const prev = loadBest();
+  const newDays = daysSurvived > prev.days, newParts = v.artifactsFound > prev.parts;
+  saveBest({ days: Math.max(prev.days, daysSurvived), parts: Math.max(prev.parts, v.artifactsFound), runs: prev.runs + 1, wins: prev.wins + (v.win ? 1 : 0) });
+  const result = v.win ? (v.boatBuilt ? "Escaped the island" : "Survived all " + TOTAL_DAYS + " days") : "Did not survive";
+  const tile = (label, value, isNew) => '<div class="stat-tile' + (isNew ? " new" : "") + '"><b>' + value + "</b><span>" + label + (isNew ? " · NEW BEST" : "") + "</span></div>";
+  document.getElementById("finalStats").innerHTML =
+    tile("Result", result) +
+    tile("Days survived", daysSurvived, newDays) +
+    tile("Parts found", v.artifactsFound + "/" + v.artifactsTotal, newParts) +
+    tile("Wood · food · water", RUN.wood + " · " + RUN.food + " · " + RUN.water) +
+    tile("Creatures defeated", RUN.kills) +
+    tile("Distance travelled", Math.round(RUN.dist) + " m") +
+    tile("Shelters built", RUN.shelters);
+  const best = loadBest();
+  document.getElementById("bestRun").textContent = "Best so far: " + best.days + " day" + (best.days === 1 ? "" : "s") + " · " + best.parts + "/" + v.artifactsTotal + " parts";
+  refreshMenuBest();
+}
 // ── Threat feedback: red edge indicator, fear vignette, heartbeat ────────────
 const threatEl = document.getElementById("threat");
 const threatWedge = document.getElementById("threatWedge");
@@ -2057,10 +2136,10 @@ function fireGun() {
       obj.userData.health = (obj.userData.health || 1) - 1;
       if (obj.userData.health <= 0) {
         let idx = creatures.indexOf(obj);
-        if (idx !== -1) { scene.remove(obj); creatures.splice(idx, 1); }
+        if (idx !== -1) { scene.remove(obj); creatures.splice(idx, 1); registerKill(); }
         else {
           idx = guards.indexOf(obj);
-          if (idx !== -1) { scene.remove(obj); guards.splice(idx, 1); }
+          if (idx !== -1) { scene.remove(obj); guards.splice(idx, 1); registerKill(); }
         }
       }
     }
@@ -2090,10 +2169,10 @@ function meleeAttack() {
   }
   if (hit) {
     let idx = creatures.indexOf(hit);
-    if (idx !== -1) { scene.remove(hit); creatures.splice(idx, 1); }
+    if (idx !== -1) { scene.remove(hit); creatures.splice(idx, 1); registerKill(); }
     else {
       idx = guards.indexOf(hit);
-      if (idx !== -1) { scene.remove(hit); guards.splice(idx, 1); }
+      if (idx !== -1) { scene.remove(hit); guards.splice(idx, 1); registerKill(); }
     }
   }
   sfxMelee();
@@ -2241,6 +2320,8 @@ function updateHud() {
   const overlay = document.getElementById("overlay");
   if (v.gameOver) {
     if (!deathSoundPlayed) { deathSoundPlayed = true; if (v.win) sfxVictory(); else sfxDeath(); }
+    finishRun(v);
+    app.classList.remove("playing"); // hide the in-game HUD behind the end screen
     overlay.classList.remove("hidden");
     showScreen("screen-gameover");
     const titleEl = document.getElementById("overlayTitle");
@@ -2782,6 +2863,7 @@ document.getElementById("tutSkip").addEventListener("click", () => endTutorial(t
 document.getElementById("tutOn").addEventListener("click", () => { T.enabled = true; saveTutorialPref(true); syncTutorialToggle(); });
 document.getElementById("tutOff").addEventListener("click", () => { T.enabled = false; saveTutorialPref(false); syncTutorialToggle(); if (T.active) endTutorial(false); });
 syncTutorialToggle();
+refreshMenuBest();
 document.getElementById("volSlider").addEventListener("input", (e) => {
   G.masterVolume = e.target.value / 100;
   if (masterGain) masterGain.gain.value = 0.55 * G.masterVolume;
@@ -2832,6 +2914,7 @@ document.getElementById("begin").addEventListener("click", () => {
   startTutorial();
   resetExploration();
   G.inv = null; G.sprintingNow = false;
+  resetRunStats();
   send({ type: "reset" });
   send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap } });
   document.getElementById("overlay").classList.add("hidden");
@@ -2899,6 +2982,8 @@ function animate() {
   updateTutorial(dt, now);
   checkWrongSideShelter(now);
   trackGains();
+  trackDay();
+  trackDistance();
   updateFx(dt);
   updateThreat(dt, now);
   if (flags.sprinting && !G.sprintingNow) flashStamina();
