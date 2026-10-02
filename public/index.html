@@ -2,7 +2,7 @@
 <html lang="en" data-theme="default-dark">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Castaway Isle</title>
     <meta property="og:title" content="Castaway Isle" />
     <meta property="og:description" content="Survive 7 days across two very different islands, recover the relics you need to escape, and ride out the storms and the nights." />
@@ -10,8 +10,9 @@
       :root { color-scheme: dark; --accent:#c8fa4b; --danger:#ff5c5c; --thirst:#4bc3fa; --food:#e2b23c; --warn:#ffb648; }
       * { box-sizing: border-box; }
       html, body { margin:0; height:100%; overflow:hidden; background:#000; color:#f4f4f5; font:14px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; }
-      #app { position:relative; width:100vw; height:100vh; }
-      canvas { display:block; width:100%; height:100%; }
+      html, body { overscroll-behavior:none; -webkit-tap-highlight-color:transparent; -webkit-touch-callout:none; }
+      #app { position:relative; width:100vw; height:100vh; height:100dvh; }
+      canvas { display:block; width:100%; height:100%; touch-action:none; }
       .hud { position:absolute; pointer-events:none; user-select:none; }
       #stats { top:14px; left:14px; width:220px; display:flex; flex-direction:column; gap:6px; }
       .bar-row { display:flex; align-items:center; gap:8px; }
@@ -81,6 +82,27 @@
         #inventory { top:132px; }
         #stats { width:170px; }
         #help { display:none; }
+      }
+      /* keep touch controls clear of notches / home indicator */
+      #touchJoystick { bottom:calc(24px + env(safe-area-inset-bottom)); left:calc(24px + env(safe-area-inset-left)); }
+      #touchButtons { bottom:calc(24px + env(safe-area-inset-bottom)); right:calc(20px + env(safe-area-inset-right)); }
+      #touchSecondary { bottom:calc(100px + env(safe-area-inset-bottom)); right:calc(20px + env(safe-area-inset-right)); }
+      #stats { top:calc(14px + env(safe-area-inset-top)); left:calc(14px + env(safe-area-inset-left)); }
+      /* phones in landscape: short screens, tighten the HUD */
+      @media (max-height: 500px) {
+        #stats { width:150px; gap:3px; }
+        .bar { height:8px; }
+        #relics { top:46px; }
+        #weatherBanner { top:78px; }
+        #prompt { bottom:30%; }
+        #message { bottom:6%; }
+        #overlay h1 { font-size:24px; }
+        .screen { gap:10px; padding:12px; max-height:96vh; max-height:96dvh; }
+        #touchJoystick { width:100px; height:100px; }
+        #joystickBase { width:100px; height:100px; }
+        .touch-btn { width:54px; height:54px; }
+        .touch-btn.small { width:42px; height:42px; }
+        #touchSecondary { bottom:calc(88px + env(safe-area-inset-bottom)); }
       }
       #vignette { position:absolute; inset:0; pointer-events:none; z-index:2; background:radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,.5) 100%); }
       .settings-row { display:flex; flex-direction:column; gap:6px; width:280px; text-align:left; }
