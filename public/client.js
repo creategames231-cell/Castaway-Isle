@@ -1803,8 +1803,9 @@ function triggerBuild() {
 }
 const escapeWatchers = [];
 let escapeState = null;
-function sfxEscapeGrowls() {
-  for (let i = 0; i < 6; i++) setTimeout(() => sfxGrowl(0.7 + Math.random() * 0.4), i * 380 + Math.random() * 220);
+function sfxEscapeGrowls(delayMs) {
+  const d = delayMs || 0;
+  for (let i = 0; i < 6; i++) setTimeout(() => sfxGrowl(0.7 + Math.random() * 0.4), d + i * 320 + Math.random() * 180);
 }
 function pulseHitFlash(opacity, fadeMs) {
   const flash = document.getElementById("hitFlash");
@@ -1836,8 +1837,7 @@ function startEscapeSequence() {
     scene.add(c);
     escapeWatchers.push(c);
   }
-  sfxEscapeGrowls();
-  pulseHitFlash(0.35, 1200);
+  sfxEscapeGrowls(3600);
   player.visible = false;
   send({ type: "action", action: { type: "board_boat" } });
 }
@@ -1847,9 +1847,10 @@ function updateEscapeSequence() {
   const dir = escapeState.dir;
   const inland = escapeState.inland;
   const bx0 = boatSpot.pos.x, bz0 = boatSpot.pos.z;
-  const PHASE_A = 0.45;
-  const inPhaseA = t < PHASE_A;
-  const dist = inPhaseA ? 0 : (t - PHASE_A) / (1 - PHASE_A) * 45;
+  const PHASE_A = 0.60;
+  const BOAT_TRAVEL = 22;
+  const travelT = Math.min(1, t / PHASE_A) * PHASE_A + Math.max(0, t - PHASE_A) * 0.5;
+  const dist = travelT * BOAT_TRAVEL;
   const bx = bx0 + dir.x * dist, bz = bz0 + dir.z * dist;
   const by = Math.sin(t * 14) * 0.08 - 0.15;
   boatSpot.boat.position.set(bx, by, bz);
@@ -1866,22 +1867,30 @@ function updateEscapeSequence() {
     w.scale.setScalar(pulse);
     w.lookAt(camera.position.x, w.position.y, camera.position.z);
   }
-  if (inPhaseA) {
+  if (t < PHASE_A) {
     const a = t / PHASE_A;
-    camera.position.set(bx + dir.x * 0.2, by + 0.95, bz + dir.z * 0.2);
-    camera.lookAt(clusterX, 1.3, clusterZ);
-    camera.fov = escapeState.originalFov + (35 - escapeState.originalFov) * a;
+    const camDist = 7 + a * 3;
+    const camHeight = 3.2 + a * 1.8;
+    camera.position.set(bx - dir.x * camDist, by + camHeight, bz - dir.z * camDist);
+    camera.lookAt(bx, by + 0.4, bz);
+    camera.fov = escapeState.originalFov;
     camera.updateProjectionMatrix();
-    if (now - escapeState.growlAt > 600) {
-      escapeState.growlAt = now;
-      pulseHitFlash(0.22, 800);
-    }
   } else {
+    if (!escapeState.phaseBStarted) {
+      escapeState.phaseBStarted = true;
+      pulseHitFlash(0.4, 900);
+    }
     const b = (t - PHASE_A) / (1 - PHASE_A);
-    camera.position.set(bx - dir.x * 9, by + 4.5, bz - dir.z * 9);
-    camera.lookAt(bx, by + 0.5, bz);
-    camera.fov = 35 + (escapeState.originalFov - 35) * b;
+    camera.position.set(bx + dir.x * 0.25, by + 0.95, bz + dir.z * 0.25);
+    camera.lookAt(clusterX, 1.3, clusterZ);
+    const targetFov = 22;
+    const easeB = Math.min(1, b * 2.5);
+    camera.fov = escapeState.originalFov + (targetFov - escapeState.originalFov) * easeB;
     camera.updateProjectionMatrix();
+    if (now - escapeState.growlAt > 500) {
+      escapeState.growlAt = now;
+      pulseHitFlash(0.22, 700);
+    }
   }
   if (t >= 1) {
     camera.fov = escapeState.originalFov;
