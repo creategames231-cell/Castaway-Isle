@@ -1,0 +1,254 @@
+export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
+
+const SEC_PER_DAY = 180;
+const TOTAL_DAYS = 7;
+const RESOURCES = ["wood", "food", "water"];
+const GATHER_AMOUNT = { wood: 4, food: 3, water: 3 };
+const GATHER_STAMINA_COST = 12;
+const SHELTER_WOOD_COST = 18;
+const RESTORE = { food: 28, water: 32 };
+const CONSUME_COST = { food: 3, water: 8 };
+const SPEAR_WOOD_COST = 15;
+const HIT_COOLDOWN = 2;
+
+const LEVELS = {
+  1: { name: "Calm Shores", maxHit: 20, firstStorm: 180, stormInterval: 170, warnLen: 16, stormLen: 35 },
+  2: { name: "Restless Isle", maxHit: 26, firstStorm: 110, stormInterval: 130, warnLen: 12, stormLen: 45 },
+  3: { name: "Storm's Fury", maxHit: 45, firstStorm: 30, stormInterval: 15, warnLen: 5, stormLen: 75 },
+};
+const MAPS = {
+  forest: { name: "Whispering Forest", artifactsTotal: 5, partWord: "boat part" },
+  ruins: { name: "Lost Civilization", artifactsTotal: 5, partWord: "car part" },
+};
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+export function setup(players) {
+  return {
+    playerId: players[0],
+    day: 1, time: 0.3, isNight: false,
+    health: 100, stamina: 100, hunger: 100, thirst: 100,
+    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, hasSpear: false, boatBuilt: false, ammo: 0,
+    clock: 0, lastHitAt: -999,
+    level: 1, map: "forest", levelLocked: false,
+    artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
+    weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
+    gameOver: false, win: false,
+    message: "Washed ashore. Choose your expedition, then day 1 of 7 begins.",
+  };
+}
+
+export function validateAction(state, playerId, action) {
+  if (state.gameOver) return { ok: false, error: "game is over" };
+  if (!action || typeof action.type !== "string") return { ok: false, error: "action.type required" };
+  switch (action.type) {
+    case "select_level":
+      if (state.levelLocked) return { ok: false, error: "already locked" };
+      if (!LEVELS[action.level]) return { ok: false, error: "unknown level" };
+      if (!MAPS[action.map]) return { ok: false, error: "unknown map" };
+      return { ok: true };
+    case "tick":
+      if (typeof action.dt !== "number" || !(action.dt > 0) || action.dt > 3) return { ok: false, error: "dt out of range" };
+      return { ok: true };
+    case "gather":
+      if (!RESOURCES.includes(action.resource)) return { ok: false, error: "unknown resource" };
+      if (state.stamina < GATHER_STAMINA_COST) return { ok: false, error: "too exhausted" };
+      return { ok: true };
+    case "consume":
+      if (action.resource !== "food" && action.resource !== "water") return { ok: false, error: "unknown resource" };
+      if (state[action.resource] < CONSUME_COST[action.resource]) return { ok: false, error: "not enough" };
+      return { ok: true };
+    case "build_shelter":
+      if (typeof action.spotId !== "number") return { ok: false, error: "spotId required" };
+      if (state.shelters.includes(action.spotId)) return { ok: false, error: "already built here" };
+      if (state.wood < SHELTER_WOOD_COST) return { ok: false, error: "not enough wood" };
+      return { ok: true };
+    case "take_damage":
+      if (typeof action.amount !== "number" || action.amount <= 0) return { ok: false, error: "bad amount" };
+      if (state.clock - state.lastHitAt < HIT_COOLDOWN) return { ok: false, error: "cooldown" };
+      return { ok: true };
+    case "find_artifact":
+      if (typeof action.id !== "string" || !action.id) return { ok: false, error: "id required" };
+      if (state.foundArtifactIds.includes(action.id)) return { ok: false, error: "already found" };
+      if (state.artifactsFound >= state.artifactsTotal) return { ok: false, error: "all found" };
+      return { ok: true };
+    case "pickup_gun":
+      if (state.hasGun) return { ok: false, error: "already have gun" };
+      return { ok: true };
+    case "fire_gun":
+      if (!state.hasGun) return { ok: false, error: "no gun" };
+      if (state.ammo <= 0) return { ok: false, error: "no ammo" };
+      return { ok: true };
+    case "pickup_ammo":
+      return { ok: true };
+    case "craft_spear":
+      if (state.hasSpear) return { ok: false, error: "already have spear" };
+      if (state.wood < SPEAR_WOOD_COST) return { ok: false, error: "not enough wood" };
+      return { ok: true };
+    case "build_boat":
+      if (state.boatBuilt) return { ok: false, error: "already built" };
+      if (state.artifactsFound < state.artifactsTotal) return { ok: false, error: "missing parts" };
+      return { ok: true };
+    case "board_boat":
+      if (!state.boatBuilt) return { ok: false, error: "no boat" };
+      return { ok: true };
+    default:
+      return { ok: false, error: "unknown action type" };
+  }
+}
+
+export function applyAction(state, playerId, action) {
+  let s = { ...state };
+  const lv = LEVELS[s.level] || LEVELS[1];
+
+  if (action.type === "select_level") {
+    const nlv = LEVELS[action.level];
+    const nmap = MAPS[action.map];
+    s.level = action.level;
+    s.map = action.map;
+    s.levelLocked = true;
+    s.artifactsTotal = nmap.artifactsTotal;
+    s.artifactsFound = 0;
+    s.foundArtifactIds = [];
+    s.nextStormAt = s.clock + nlv.firstStorm;
+    s.message = "Landed in the " + nmap.name + " (" + nlv.name + "). Find " + nmap.artifactsTotal + " relics, or survive all 7 days.";
+    return s;
+  }
+
+  if (action.type === "tick") {
+    const dt = action.dt;
+    s.clock = s.clock + dt;
+    let time = s.time + dt / SEC_PER_DAY;
+    let day = s.day;
+    if (time >= 1) { time -= 1; day += 1; }
+    s.time = time;
+    s.day = day;
+    s.isNight = time >= 0.75 || time < 0.18;
+
+    if (s.weather === "clear" && s.clock >= s.nextStormAt - lv.warnLen) {
+      s.weather = "warning";
+      s.message = "Dark clouds gather on the horizon — a storm is coming. Take shelter!";
+    }
+    if (s.weather !== "storm" && s.clock >= s.nextStormAt) {
+      s.weather = "storm";
+      s.stormEndsAt = s.clock + lv.stormLen;
+      s.message = s.shelters.length > 0 ? "The storm hits — get to one of your shelters." : "The storm hits! Get to shelter!";
+    }
+    if (s.weather === "storm" && s.clock >= s.stormEndsAt) {
+      s.weather = "clear";
+      s.nextStormAt = s.clock + lv.stormInterval;
+      s.message = "The storm has passed.";
+    }
+
+    s.hunger = clamp(s.hunger - dt * (100 / 1200), 0, 100);
+    s.thirst = clamp(s.thirst - dt * (100 / 300), 0, 100);
+    let staminaDelta = action.sitting ? dt * 13 : action.resting ? dt * 7 : action.sprinting ? -dt * 16 : dt * 1;
+    s.stamina = clamp(s.stamina + staminaDelta, 0, 100);
+
+    let health = s.health;
+    if (s.hunger <= 0) health -= dt * 4;
+    if (s.thirst <= 0) health -= dt * 5;
+    if (s.weather === "storm" && !action.inShelter) health -= dt * 3.2;
+    if (action.sitting) health += dt * 0.35;
+    if (s.hunger > 65 && s.thirst > 65 && s.weather !== "storm" && !action.sitting) health += dt * 0.15;
+    s.health = clamp(health, 0, 100);
+
+    if (day > TOTAL_DAYS) {
+      if (s.level === 3) {
+        s.message = "Day " + day + ". Storm's Fury does not end — the island never lets go.";
+      } else {
+        s.gameOver = true; s.win = true;
+        s.message = "You survived all 7 days with " + s.artifactsFound + "/" + s.artifactsTotal + " relics found.";
+      }
+    } else if (s.health <= 0) {
+      s.gameOver = true; s.win = false; s.message = "You did not survive.";
+    }
+    return s;
+  }
+
+  if (action.type === "gather") {
+    s.stamina = clamp(s.stamina - GATHER_STAMINA_COST, 0, 100);
+    s[action.resource] = (s[action.resource] || 0) + GATHER_AMOUNT[action.resource];
+    s.message = "Gathered " + action.resource + ".";
+    return s;
+  }
+  if (action.type === "consume") {
+    const bonus = action.nearFire ? 1.5 : 1;
+    s[action.resource] = s[action.resource] - CONSUME_COST[action.resource];
+    const key = action.resource === "food" ? "hunger" : "thirst";
+    s[key] = clamp(s[key] + RESTORE[action.resource] * bonus, 0, 100);
+    s.message = action.nearFire ? "Enjoyed a meal by the fire." : "Consumed " + action.resource + ".";
+    return s;
+  }
+  if (action.type === "build_shelter") {
+    s.wood = s.wood - SHELTER_WOOD_COST;
+    s.shelters = [...s.shelters, action.spotId];
+    s.message = "Shelter built (" + s.shelters.length + " total).";
+    return s;
+  }
+  if (action.type === "take_damage") {
+    const amount = clamp(action.amount, 0, lv.maxHit);
+    s.health = clamp(s.health - amount, 0, 100);
+    s.lastHitAt = s.clock;
+    s.message = "A creature attacked you!";
+    if (s.health <= 0) { s.gameOver = true; s.win = false; s.message = "You did not survive the night."; }
+    return s;
+  }
+  if (action.type === "find_artifact") {
+    const nmap = MAPS[s.map] || MAPS.forest;
+    s.foundArtifactIds = [...s.foundArtifactIds, action.id];
+    s.artifactsFound = s.foundArtifactIds.length;
+    if (s.artifactsFound >= s.artifactsTotal) {
+      s.message = "All parts found! Get to the exit and construct your escape.";
+    } else {
+      s.message = "Found a " + nmap.partWord + " (" + s.artifactsFound + "/" + s.artifactsTotal + ").";
+    }
+    return s;
+  }
+  if (action.type === "pickup_gun") {
+    s.hasGun = true;
+    s.ammo = 10;
+    s.message = "Picked up a flare gun with 10 rounds. Find more ammo out there.";
+    return s;
+  }
+  if (action.type === "fire_gun") {
+    s.ammo = Math.max(0, s.ammo - 1);
+    return s;
+  }
+  if (action.type === "pickup_ammo") {
+    const amt = typeof action.amount === "number" ? action.amount : 5;
+    s.ammo = s.ammo + amt;
+    s.message = "Found " + amt + " rounds of ammo (" + s.ammo + " total).";
+    return s;
+  }
+  if (action.type === "craft_spear") {
+    s.wood = s.wood - SPEAR_WOOD_COST;
+    s.hasSpear = true;
+    s.message = "Crafted a spear. Get close and strike creatures down.";
+    return s;
+  }
+  if (action.type === "build_boat") {
+    s.boatBuilt = true;
+    s.message = "It's built. Board it when you are ready to leave.";
+    return s;
+  }
+  if (action.type === "board_boat") {
+    if (s.level === 3) {
+      s.message = "You climb aboard, but Storm's Fury tears the boat apart before you clear the reef.";
+      return s;
+    }
+    s.gameOver = true; s.win = true;
+    s.message = "You set sail and escaped Castaway Isle!";
+    return s;
+  }
+  return s;
+}
+
+export function isGameOver(state) {
+  if (!state.gameOver) return { over: false };
+  return { over: true, winner: state.win ? state.playerId : null };
+}
+
+export function viewFor(state, playerId) {
+  return state;
+}

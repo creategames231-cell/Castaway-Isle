@@ -1,0 +1,14 @@
+{
+  "name": "castaway-isle-local",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Castaway Isle, running entirely locally (no cloud dependency).",
+  "scripts": {
+    "start": "node server.js",
+    "fetch-models": "node fetch-models.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
