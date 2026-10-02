@@ -251,11 +251,12 @@ function attachCharacterModel(g, key) {
   g.add(tpl.scene);
   playerMixer = tpl.mixer;
   playerWalkAction = tpl.action;
-  const ud = { legL: null, legR: null, armL: null, armR: null, handR: null, handL: null };
+  const ud = { legL: null, legR: null, armL: null, armR: null, handR: null, handL: null, modelScale: tpl.scene.scale.x || 1 };
   tpl.scene.traverse((o) => {
     if (o.name === "RightHand") ud.handR = o;
     else if (o.name === "LeftHand") ud.handL = o;
   });
+  console.log("[character] attached", key, "handR:", ud.handR ? "FOUND" : "MISSING", "modelScale:", ud.modelScale);
   g.userData = ud;
   if (heldWeapon && heldWeapon.parent) heldWeapon.parent.remove(heldWeapon);
   heldWeapon = null; heldWeaponKind = null;
@@ -1052,14 +1053,14 @@ function addScar() {
   if (scars.length > 6) { const old = scars.shift(); player.remove(old); }
 }
 let lastStormPulseAt = 0;
-const SHELTER_DOOR_DIR = new THREE.Vector3(-0.32, 0, 1.32).normalize();
+const SHELTER_DOOR_OFFSET = new THREE.Vector3(-0.32, 0, 1.32);
+const SHELTER_DOOR_DIR = SHELTER_DOOR_OFFSET.clone().normalize();
 function isNearShelterEntrance(spot, radius) {
-  const toPlayer = new THREE.Vector3(player.position.x - spot.pos.x, 0, player.position.z - spot.pos.z);
-  const dist = toPlayer.length();
-  if (dist > radius) return false;
-  if (dist < 0.2) return true;
-  toPlayer.normalize();
-  return toPlayer.dot(SHELTER_DOOR_DIR) > 0.3;
+  const dx = (player.position.x - spot.pos.x) - SHELTER_DOOR_OFFSET.x;
+  const dz = (player.position.z - spot.pos.z) - SHELTER_DOOR_OFFSET.z;
+  const distFromDoor = Math.sqrt(dx * dx + dz * dz);
+  const doorRadius = radius <= 2 ? 1.3 : 2.4;
+  return distFromDoor < doorRadius;
 }
 function updateStormFeedback(exposed) {
   if (!exposed) return;
@@ -1339,6 +1340,12 @@ function updateCreatures(dt) {
 
 let heldWeapon = null, heldWeaponKind = null, heldWeaponBaseRotX = 0;
 let heldWeaponBaseRotZ = 0, weaponKickUntil = 0, weaponSwingUntil = 0;
+function makeHolster(weaponMesh, inHandScaleCompensation) {
+  const holster = new THREE.Group();
+  holster.scale.setScalar(inHandScaleCompensation);
+  holster.add(weaponMesh);
+  return holster;
+}
 function updateHeldWeapon(v) {
   if (!player) return;
   const desired = v.hasGun ? "gun" : v.hasSpear ? "spear" : null;
@@ -1350,16 +1357,26 @@ function updateHeldWeapon(v) {
   heldWeaponKind = desired;
   const h = MODEL_TARGET_HEIGHT;
   const k = h / 1.5;
-  const hand = (player.userData && player.userData.handR) || player;
+  const ud = player.userData || {};
+  const hand = ud.handR || player;
   const inHand = hand !== player;
+  const modelScale = ud.modelScale || 1;
+  const comp = inHand ? (1 / modelScale) * k : 1;
   if (desired === "gun") {
-    heldWeapon = createGunPickup();
+    const gun = createGunPickup();
+    gun.rotation.set(0, 0, 0);
+    gun.position.set(0, 0, 0);
     if (inHand) {
-      heldWeapon.scale.setScalar(0.9);
-      heldWeapon.position.set(0.015, 0.0, 0.02);
-      heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = Math.PI / 2;
-      heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
+      const inner = new THREE.Group();
+      inner.add(gun);
+      gun.position.set(0.12, -0.14, 0);
+      gun.rotation.set(0, 0, 0);
+      heldWeapon = makeHolster(inner, comp * 1.6);
+      heldWeapon.position.set(0, 0, 0);
+      heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
+      heldWeapon.rotation.set(heldWeaponBaseRotX, -Math.PI / 2, heldWeaponBaseRotZ);
     } else {
+      heldWeapon = gun;
       heldWeapon.scale.setScalar(1.6 * k);
       heldWeapon.position.set(0.22 * k, h * 0.58, 0.16 * k);
       heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
@@ -1367,19 +1384,27 @@ function updateHeldWeapon(v) {
     }
     hand.add(heldWeapon);
   } else if (desired === "spear") {
-    heldWeapon = createSpearIcon();
+    const spear = createSpearIcon();
+    spear.rotation.set(0, 0, 0);
+    spear.position.set(0, 0, 0);
     if (inHand) {
-      heldWeapon.scale.setScalar(0.7);
-      heldWeapon.position.set(0.015, 0.0, 0.0);
+      const inner = new THREE.Group();
+      inner.add(spear);
+      heldWeapon = makeHolster(inner, comp * 1.4);
+      heldWeapon.position.set(0, 0, 0);
       heldWeaponBaseRotX = Math.PI / 2; heldWeaponBaseRotZ = 0;
       heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
     } else {
+      heldWeapon = spear;
       heldWeapon.scale.setScalar(1.3 * k);
       heldWeapon.position.set(0.22 * k, h * 0.5, 0.12 * k);
       heldWeaponBaseRotX = 0.1; heldWeaponBaseRotZ = 0.2;
       heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
     }
     hand.add(heldWeapon);
+  }
+  if (heldWeapon) {
+    console.log("[weapon] equipped", desired, "parent:", hand === player ? "player-root" : "handR", "scale:", heldWeapon.scale.x.toFixed(3));
   }
 }
 function updateHeldWeaponAim() {
@@ -1996,6 +2021,7 @@ document.getElementById("begin").addEventListener("click", () => {
   deathSoundPlayed = false;
   G.level = selectedLevel;
   buildWorld(selectedMap);
+  send({ type: "reset" });
   send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap } });
   document.getElementById("overlay").classList.add("hidden");
   document.getElementById("app").classList.add("playing");
