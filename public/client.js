@@ -165,6 +165,13 @@ scene.add(ocean);
 
 let seed = 1337;
 function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
+// three.js recompiles every shader (~2s freeze) whenever the number of lights in the scene changes,
+// so objects that own a PointLight must never be hidden/removed/added mid-run. Zero the light instead.
+function softHide(obj) {
+  if (obj.userData.softHidden) return;
+  obj.userData.softHidden = true;
+  obj.traverse((o) => { if (o.isLight) o.intensity = 0; else if (o.isMesh) o.visible = false; });
+}
 function shadowify(g) { g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); return g; }
 
 let actx = null, masterGain = null, ambientGain = null, tensionGain = null, stormGain = null;
@@ -968,7 +975,11 @@ function buildWorld(mapId) {
     const pos = new THREE.Vector3(x, h, z);
     const flagMesh = createTentFlag(); flagMesh.position.copy(pos); scene.add(shadowify(flagMesh));
     const tentMesh = createTent(isRuins); tentMesh.position.copy(pos); tentMesh.visible = false; scene.add(shadowify(tentMesh));
-    campSpots.push({ id: i, pos, flag: flagMesh, tent: tentMesh, fire: null });
+    const fireLight = new THREE.PointLight(0xffab54, 0, 6.5, 2);
+    const lantern = tentMesh.userData.lanternGroup;
+    fireLight.position.copy(pos).add(lantern ? lantern.position : new THREE.Vector3(0.15, 1.05, -0.25));
+    scene.add(fireLight);
+    campSpots.push({ id: i, pos, flag: flagMesh, tent: tentMesh, fire: fireLight });
   }
 
   player = createPlayer();
@@ -1046,12 +1057,17 @@ function buildWorld(mapId) {
   const bBoat = vehicleFactory(); bBoat.position.copy(bPos); bBoat.visible = false; scene.add(shadowify(bBoat));
   const bBeacon = createBoatBeacon();
   bBeacon.position.set(bPos.x, bPos.y, bPos.z);
-  bBeacon.visible = false;
+  setBeaconShown(bBeacon, false);
   scene.add(bBeacon);
   boatSpot = { pos: bPos, frame: bFrame, boat: bBoat, beacon: bBeacon };
   buildScatter(mapId);
 }
 
+function setBeaconShown(beacon, show) {
+  const ud = beacon.userData;
+  ud.arrow.visible = ud.beam.visible = ud.halo.visible = show;
+  if (!show) ud.light.intensity = 0;
+}
 function createBoatBeacon() {
   const g = new THREE.Group();
   const color = 0xffcf6b;
@@ -1391,7 +1407,7 @@ function updateInteraction() {
   const foundIds = (G.view && G.view.foundArtifactIds) || [];
   let nearestArt = null, nad = Infinity;
   for (const a of artifacts) {
-    if (foundIds.includes(a.id)) { a.mesh.visible = false; continue; }
+    if (foundIds.includes(a.id)) { softHide(a.mesh); continue; }
     const dx = a.pos.x - player.position.x, dz = a.pos.z - player.position.z;
     const d = dx * dx + dz * dz;
     if (d < nad) { nad = d; nearestArt = a; }
@@ -1583,11 +1599,11 @@ function updateBoatWaypoint() {
   const hudEl = document.getElementById("boatWaypoint");
   if (!hudEl) return;
   const v = G.view;
-  if (!boatSpot || !player || !v) { hudEl.style.display = "none"; if (boatSpot && boatSpot.beacon) boatSpot.beacon.visible = false; return; }
+  if (!boatSpot || !player || !v) { hudEl.style.display = "none"; if (boatSpot && boatSpot.beacon) setBeaconShown(boatSpot.beacon, false); return; }
   const allParts = v.artifactsFound >= v.artifactsTotal;
   const show = allParts && !v.boatBuilt;
   if (boatSpot.beacon) {
-    boatSpot.beacon.visible = show;
+    setBeaconShown(boatSpot.beacon, show);
     if (show) {
       const t = performance.now() * 0.003;
       const ud = boatSpot.beacon.userData;
@@ -1920,12 +1936,6 @@ function updateSky(dt) {
     const built = builtIds.includes(spot.id);
     spot.tent.visible = built;
     if (built) {
-      if (!spot.fire) {
-        spot.fire = new THREE.PointLight(0xffab54, 0, 6.5, 2);
-        const lanternGroup = spot.tent.userData.lanternGroup;
-        spot.fire.position.copy(spot.pos).add(lanternGroup ? lanternGroup.position : new THREE.Vector3(0.15, 1.05, -0.25));
-        scene.add(spot.fire);
-      }
       const targetIntensity = isNightNow ? 1.1 + Math.sin(performance.now() / 110 + spot.id) * 0.18 + Math.random() * 0.05 : 0;
       spot.fire.intensity = THREE.MathUtils.lerp(spot.fire.intensity, targetIntensity, 0.06);
       const glowAmount = isNightNow ? 1.3 : 0;
@@ -1938,8 +1948,7 @@ function updateSky(dt) {
         doorPivot.rotation.y = THREE.MathUtils.lerp(doorPivot.rotation.y, targetAngle, 0.09);
       }
     } else if (spot.fire) {
-      scene.remove(spot.fire);
-      spot.fire = null;
+      spot.fire.intensity = 0;
     }
   }
   for (const a of artifacts) if (a.mesh.visible) a.mesh.rotation.y += dt * 0.6;
@@ -2044,7 +2053,7 @@ const EX_HINT_AFTER = 75; // seconds of play before we start pointing at unexplo
 const EX = {
   visited: new Uint8Array(EX_N * EX_N), land: new Uint8Array(EX_N * EX_N),
   landPerSector: new Array(8).fill(0), visitedPerSector: new Array(8).fill(0),
-  time: 0, lastCell: -1, scanAt: 0, knownWater: new Set(), foundIds: new Set(), foundParts: [],
+  time: 0, lastCell: -1, lastFound: -1, scanAt: 0, knownWater: new Set(), foundIds: new Set(), foundParts: [],
   target: null, sector: "",
 };
 function bearingOf(dx, dz) { return Math.atan2(dx, -dz); }
@@ -2078,6 +2087,7 @@ function updateExploration(dt) {
     }
   }
   const now = performance.now();
+  if (G.view.artifactsFound !== EX.lastFound) { EX.lastFound = G.view.artifactsFound; EX.scanAt = 0; } // re-evaluate straight away when a part is picked up
   if (now - EX.scanAt < 800) return;
   EX.scanAt = now;
   for (const n of nodes) {
@@ -2244,7 +2254,7 @@ function triggerInteract() {
     sfxPickup();
   } else if (G.nearAmmo) {
     send({ type: "action", action: { type: "pickup_ammo", amount: 5 } });
-    scene.remove(G.nearAmmo.mesh);
+    softHide(G.nearAmmo.mesh);
     G.nearAmmo.taken = true;
     G.nearAmmo = null;
     sfxPickup();
