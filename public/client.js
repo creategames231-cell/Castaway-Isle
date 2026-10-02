@@ -1264,9 +1264,9 @@ function updateStormFeedback(exposed) {
   triggerHitFeedback();
   sfxHurt();
 }
-function triggerHitFeedback() {
+function triggerHitFeedback(amount) {
   G.shakeUntil = performance.now() + 420;
-  G.shakeMag = 0.4;
+  G.shakeMag = 0.2 + Math.min(1, (amount || 12) / 20) * 0.35;
   const flash = document.getElementById("hitFlash");
   if (flash) {
     flash.style.transition = "none";
@@ -1277,6 +1277,8 @@ function triggerHitFeedback() {
 }
 
 function updateCamera() {
+  const targetFov = G.sprintingNow ? 67 : 62;
+  if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov += (targetFov - camera.fov) * 0.12; camera.updateProjectionMatrix(); }
   const distance = 3.5, height = 0.75;
   let camX = player.position.x - Math.sin(G.yaw) * Math.cos(G.pitch) * distance;
   let camZ = player.position.z - Math.cos(G.yaw) * Math.cos(G.pitch) * distance;
@@ -1461,7 +1463,7 @@ function sendDamage(kind) {
   const range = kind === "stalker" ? [6, 12] : [10, 20];
   const amount = range[0] + Math.random() * (range[1] - range[0]);
   send({ type: "action", action: { type: "take_damage", amount } });
-  triggerHitFeedback();
+  triggerHitFeedback(amount);
   sfxHurt();
 }
 function sfxCraft() {
@@ -1649,6 +1651,118 @@ function updateBoatWaypoint() {
   const distEl = hudEl.querySelector(".dist");
   if (distEl) distEl.textContent = Math.round(dist) + "m to Exit";
 }
+// ── Action feedback: particle bursts, ring flash, floating "+N" text ─────────
+// Particles live in one pooled Points object and rings in 3 pooled meshes (no per-event allocation,
+// and no lights, so the scene's light count never changes).
+const FX_MAX = 200;
+const fx = {
+  pos: new Float32Array(FX_MAX * 3), col: new Float32Array(FX_MAX * 3), base: new Float32Array(FX_MAX * 3), vel: new Float32Array(FX_MAX * 3),
+  life: new Float32Array(FX_MAX), max: new Float32Array(FX_MAX), next: 0, dirty: false,
+};
+const fxGeo = new THREE.BufferGeometry();
+fxGeo.setAttribute("position", new THREE.BufferAttribute(fx.pos, 3).setUsage(THREE.DynamicDrawUsage));
+fxGeo.setAttribute("color", new THREE.BufferAttribute(fx.col, 3).setUsage(THREE.DynamicDrawUsage));
+for (let i = 0; i < FX_MAX; i++) fx.pos[i * 3 + 1] = -999;
+function makeDotTexture() { // soft round glow instead of a hard square point
+  const c = document.createElement("canvas"); c.width = c.height = 32;
+  const g = c.getContext("2d"), gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.4, "rgba(255,255,255,0.55)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
+}
+const fxPoints = new THREE.Points(fxGeo, new THREE.PointsMaterial({ size: 0.26, map: makeDotTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+fxPoints.frustumCulled = false;
+scene.add(fxPoints);
+const _fxc = new THREE.Color();
+const FX_COLORS = { wood: 0xffb347, food: 0xff6b6b, water: 0x4bc3fa, part: 0xffe066, ammo: 0xffe066, gun: 0xdddddd, build: 0xc8fa4b };
+function burst(x, y, z, hex, n) {
+  n = scatter.low ? Math.ceil(n * 0.4) : n;
+  _fxc.setHex(hex);
+  for (let i = 0; i < n; i++) {
+    const k = fx.next; fx.next = (fx.next + 1) % FX_MAX;
+    const a = Math.random() * Math.PI * 2, sp = 0.8 + Math.random() * 1.8;
+    fx.pos[k * 3] = x; fx.pos[k * 3 + 1] = y + 0.25 + Math.random() * 0.3; fx.pos[k * 3 + 2] = z;
+    fx.vel[k * 3] = Math.cos(a) * sp; fx.vel[k * 3 + 1] = 1.6 + Math.random() * 2.2; fx.vel[k * 3 + 2] = Math.sin(a) * sp;
+    fx.base[k * 3] = _fxc.r; fx.base[k * 3 + 1] = _fxc.g; fx.base[k * 3 + 2] = _fxc.b;
+    fx.life[k] = fx.max[k] = 0.55 + Math.random() * 0.45;
+  }
+  fx.dirty = true;
+}
+const rings = [];
+for (let i = 0; i < 3; i++) {
+  const m = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.5, 28), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false }));
+  m.rotation.x = -Math.PI / 2; m.visible = false; m.userData.life = 0;
+  scene.add(m); rings.push(m);
+}
+let ringNext = 0;
+function pickupFx(x, y, z, hex) {
+  burst(x, y, z, hex, 16);
+  const m = rings[ringNext++ % rings.length];
+  m.position.set(x, y + 0.12, z); m.material.color.setHex(hex); m.userData.life = 0.5; m.visible = true;
+}
+function updateFx(dt) {
+  if (fx.dirty) {
+    let any = false;
+    for (let k = 0; k < FX_MAX; k++) {
+      if (fx.life[k] <= 0) continue;
+      fx.life[k] -= dt;
+      const i3 = k * 3;
+      if (fx.life[k] <= 0) { fx.pos[i3 + 1] = -999; fx.col[i3] = fx.col[i3 + 1] = fx.col[i3 + 2] = 0; continue; }
+      any = true;
+      fx.vel[i3 + 1] -= 5 * dt;
+      fx.pos[i3] += fx.vel[i3] * dt; fx.pos[i3 + 1] += fx.vel[i3 + 1] * dt; fx.pos[i3 + 2] += fx.vel[i3 + 2] * dt;
+      const f = fx.life[k] / fx.max[k];
+      fx.col[i3] = fx.base[i3] * f; fx.col[i3 + 1] = fx.base[i3 + 1] * f; fx.col[i3 + 2] = fx.base[i3 + 2] * f;
+    }
+    fxGeo.attributes.position.needsUpdate = true; fxGeo.attributes.color.needsUpdate = true;
+    fx.dirty = any;
+  }
+  for (const m of rings) {
+    if (m.userData.life <= 0) continue;
+    m.userData.life -= dt;
+    if (m.userData.life <= 0) { m.visible = false; continue; }
+    const t = 1 - m.userData.life / 0.5;
+    m.scale.setScalar(0.6 + t * 2.4); m.material.opacity = 0.8 * (1 - t);
+  }
+}
+// floating text: DOM pool anchored above the player's head at spawn time
+const floatersEl = document.getElementById("floaters");
+const floaters = [];
+for (let i = 0; i < 10; i++) { const el = document.createElement("div"); el.className = "floater"; floatersEl.appendChild(el); floaters.push(el); }
+let floatNext = 0, lastFloatAt = 0, floatStack = 0;
+const _fv = new THREE.Vector3();
+function floatText(text, color) {
+  if (!player) return;
+  const now = performance.now();
+  floatStack = now - lastFloatAt < 350 ? floatStack + 1 : 0; lastFloatAt = now;
+  _fv.set(player.position.x, player.position.y + 2.1, player.position.z).project(camera);
+  const el = floaters[floatNext++ % floaters.length];
+  el.textContent = text; el.style.color = color;
+  el.style.left = (_fv.x * 0.5 + 0.5) * innerWidth + "px";
+  el.style.top = (-_fv.y * 0.5 + 0.5) * innerHeight - floatStack * 26 + "px";
+  el.classList.remove("go"); void el.offsetWidth; el.classList.add("go");
+}
+// Server-confirmed gains only (a rejected action never shows a "+N").
+function trackGains() {
+  const v = G.view; if (!v) return;
+  const p = G.inv;
+  if (p) {
+    if (v.wood > p.wood) floatText("+" + (v.wood - p.wood) + " wood", "#ffb347");
+    if (v.food > p.food) floatText("+" + (v.food - p.food) + " food", "#ff8f8f");
+    if (v.water > p.water) floatText("+" + (v.water - p.water) + " water", "#6fd0ff");
+    if (v.ammo > p.ammo) floatText("+" + (v.ammo - p.ammo) + " ammo", "#ffe066");
+    if (v.artifactsFound > p.parts) floatText("+1 part (" + v.artifactsFound + "/" + v.artifactsTotal + ")", "#ffe066");
+    if (v.hasGun && !p.gun) floatText("Flare gun!", "#ffffff");
+    if (v.hasSpear && !p.spear) floatText("Spear crafted!", "#ffffff");
+    if (v.shelters.length > p.shelters) floatText("Shelter built!", "#c8fa4b");
+  }
+  G.inv = { wood: v.wood, food: v.food, water: v.water, ammo: v.ammo, parts: v.artifactsFound, gun: v.hasGun, spear: v.hasSpear, shelters: v.shelters.length };
+}
+// brief flash on the stamina bar when a sprint starts
+const staminaBarEl = document.getElementById("stamina");
+function flashStamina() { staminaBarEl.classList.remove("flash"); void staminaBarEl.offsetWidth; staminaBarEl.classList.add("flash"); }
+function sfxDenied() { playTone({ freq: 210, type: "square", duration: 0.12, gain: 0.12, slideTo: 150 }); }
+
 // ── Guided start / tutorial ──────────────────────────────────────────────
 // Client-side only: derives progress from the server view plus a few latched flags,
 // so the authoritative game logic (src/logic.js) is untouched.
@@ -2245,15 +2359,18 @@ function isNearAnyShelter() {
 function triggerInteract() {
   if (G.nearArtifact) {
     send({ type: "action", action: { type: "find_artifact", id: G.nearArtifact.id } });
+    pickupFx(G.nearArtifact.pos.x, G.nearArtifact.pos.y, G.nearArtifact.pos.z, FX_COLORS.part);
     sfxPickup();
   } else if (G.nearGun) {
     send({ type: "action", action: { type: "pickup_gun" } });
+    pickupFx(gunPickup.pos.x, gunPickup.pos.y, gunPickup.pos.z, FX_COLORS.gun);
     scene.remove(gunPickup.mesh);
     gunPickup = null;
     G.nearGun = null;
     sfxPickup();
   } else if (G.nearAmmo) {
     send({ type: "action", action: { type: "pickup_ammo", amount: 5 } });
+    pickupFx(G.nearAmmo.pos.x, G.nearAmmo.pos.y, G.nearAmmo.pos.z, FX_COLORS.ammo);
     softHide(G.nearAmmo.mesh);
     G.nearAmmo.taken = true;
     G.nearAmmo = null;
@@ -2263,8 +2380,10 @@ function triggerInteract() {
   } else if (G.nearNode) {
     const node = G.nearNode;
     const stamina = G.view ? G.view.stamina : 100;
+    if (stamina < GATHER_STAMINA_COST) { showHint("Too exhausted to gather — rest a moment"); sfxDenied(); return; }
     send({ type: "action", action: { type: "gather", resource: node.type } });
-    if (node.type !== "water" && stamina >= GATHER_STAMINA_COST) {
+    pickupFx(node.pos.x, node.pos.y, node.pos.z, FX_COLORS[node.type]);
+    if (node.type !== "water") {
       scene.remove(node.mesh);
       const idx = nodes.indexOf(node);
       if (idx !== -1) nodes.splice(idx, 1);
@@ -2275,23 +2394,30 @@ function triggerInteract() {
 }
 function triggerEat() {
   if (!G.view) return;
-  if (G.view.food < EAT_NEED) { showHint("Need " + EAT_NEED + " food in reserve (" + G.view.food + "/" + EAT_NEED + ")"); return; }
+  if (G.view.food < EAT_NEED) { showHint("Need " + EAT_NEED + " food in reserve (" + G.view.food + "/" + EAT_NEED + ")"); sfxDenied(); return; }
   send({ type: "action", action: { type: "consume", resource: "food", nearFire: isNearAnyShelter() } });
   sfxEat();
   T.ate = true;
 }
 function triggerDrink() {
   if (!G.view) return;
-  if (G.view.water < DRINK_NEED) { showHint("Need " + DRINK_NEED + " water in reserve (" + G.view.water + "/" + DRINK_NEED + ")"); return; }
+  if (G.view.water < DRINK_NEED) { showHint("Need " + DRINK_NEED + " water in reserve (" + G.view.water + "/" + DRINK_NEED + ")"); sfxDenied(); return; }
   send({ type: "action", action: { type: "consume", resource: "water", nearFire: isNearAnyShelter() } });
   sfxDrink();
   T.drank = true;
 }
 function triggerBuild() {
-  if (G.nearCampSpot) { send({ type: "action", action: { type: "build_shelter", spotId: G.nearCampSpot.id } }); sfxBuild(); return; }
+  if (G.nearCampSpot) {
+    const wood = G.view ? G.view.wood : 0;
+    if (wood < SHELTER_WOOD) { showHint("Need " + SHELTER_WOOD + " wood to build a shelter (" + wood + "/" + SHELTER_WOOD + ")"); sfxDenied(); return; }
+    send({ type: "action", action: { type: "build_shelter", spotId: G.nearCampSpot.id } });
+    pickupFx(G.nearCampSpot.pos.x, G.nearCampSpot.pos.y, G.nearCampSpot.pos.z, FX_COLORS.build);
+    sfxBuild();
+    return;
+  }
   if (G.nearBoatSpot) {
     const total = G.view ? G.view.artifactsTotal : 5, found = G.view ? G.view.artifactsFound : 0;
-    if (found < total) { showHint("Need all " + total + " parts before you can build (" + found + "/" + total + ")."); return; }
+    if (found < total) { showHint("Need all " + total + " parts before you can build (" + found + "/" + total + ")."); sfxDenied(); return; }
     send({ type: "action", action: { type: "build_boat" } });
     sfxBuild();
   }
@@ -2414,7 +2540,7 @@ function showHint(text) {
 function triggerCraftSpear() {
   if (!G.view) return;
   if (G.view.hasSpear) { showHint("You already have a spear."); return; }
-  if (G.view.wood < 15) { showHint("Need 15 wood to craft a spear (" + G.view.wood + "/15)."); return; }
+  if (G.view.wood < 15) { showHint("Need 15 wood to craft a spear (" + G.view.wood + "/15)."); sfxDenied(); return; }
   send({ type: "action", action: { type: "craft_spear" } });
   sfxCraft();
 }
@@ -2602,6 +2728,7 @@ document.getElementById("begin").addEventListener("click", () => {
   buildWorld(selectedMap);
   startTutorial();
   resetExploration();
+  G.inv = null; G.sprintingNow = false;
   send({ type: "reset" });
   send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap } });
   document.getElementById("overlay").classList.add("hidden");
@@ -2667,6 +2794,10 @@ function animate() {
   updateBoatWaypoint();
   updateTutorial(dt, now);
   checkWrongSideShelter(now);
+  trackGains();
+  updateFx(dt);
+  if (flags.sprinting && !G.sprintingNow) flashStamina();
+  G.sprintingNow = flags.sprinting;
   const builtIds = (G.view && G.view.shelters) || [];
   let hideChar = false, inShelterNow = false;
   for (const spot of campSpots) {
