@@ -251,7 +251,18 @@ function attachCharacterModel(g, key) {
   g.add(tpl.scene);
   playerMixer = tpl.mixer;
   playerWalkAction = tpl.action;
-  g.userData = { legL: null, legR: null, armL: null, armR: null };
+  const ud = { legL: null, legR: null, armL: null, armR: null, leftArm: null, leftForeArm: null, leftHand: null };
+  const armBoneNames = ["LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand"];
+  tpl.scene.traverse((o) => {
+    if (armBoneNames.indexOf(o.name) !== -1) {
+      if (!o.userData.restRot) o.userData.restRot = o.rotation.clone();
+      o.rotation.copy(o.userData.restRot);
+      if (o.name === "LeftArm") ud.leftArm = o;
+      else if (o.name === "LeftForeArm") ud.leftForeArm = o;
+      else if (o.name === "LeftHand") ud.leftHand = o;
+    }
+  });
+  g.userData = ud;
   if (heldWeapon && heldWeapon.parent) heldWeapon.parent.remove(heldWeapon);
   heldWeapon = null; heldWeaponKind = null;
   return true;
@@ -1361,15 +1372,15 @@ function updateHeldWeapon(v) {
   const k = h / 1.5;
   if (desired === "gun") {
     heldWeapon = createGunPickup();
-    heldWeapon.scale.setScalar(1.6 * k);
-    heldWeapon.position.set(0.22 * k, h * 0.58, 0.16 * k);
+    heldWeapon.scale.setScalar(0.9);
+    heldWeapon.position.set(0.35, 0.75, 0.85);
     heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
     heldWeapon.rotation.set(heldWeaponBaseRotX, -Math.PI / 2, heldWeaponBaseRotZ);
     player.add(heldWeapon);
   } else if (desired === "spear") {
     heldWeapon = createSpearIcon();
-    heldWeapon.scale.setScalar(1.3 * k);
-    heldWeapon.position.set(0.22 * k, h * 0.5, 0.12 * k);
+    heldWeapon.scale.setScalar(0.8);
+    heldWeapon.position.set(0.35, 1.1, 0.25);
     heldWeaponBaseRotX = 0.1; heldWeaponBaseRotZ = 0.2;
     heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
     player.add(heldWeapon);
@@ -1377,11 +1388,30 @@ function updateHeldWeapon(v) {
   if (heldWeapon) console.log("[weapon] equipped", desired, "scale:", heldWeapon.scale.x.toFixed(3));
 }
 function updateHeldWeaponAim() {
+  const ud = player && player.userData;
+  if (ud) {
+    if (heldWeaponKind === "gun") {
+      if (ud.leftArm) {
+        ud.leftArm.rotation.x = -0.75;
+        ud.leftArm.rotation.z = 0.35;
+        ud.leftArm.rotation.y = 0;
+      }
+      if (ud.leftForeArm) {
+        ud.leftForeArm.rotation.x = -0.6;
+        ud.leftForeArm.rotation.y = -0.9;
+        ud.leftForeArm.rotation.z = 0;
+      }
+    } else {
+      if (ud.leftArm && ud.leftArm.userData.restRot) ud.leftArm.rotation.copy(ud.leftArm.userData.restRot);
+      if (ud.leftForeArm && ud.leftForeArm.userData.restRot) ud.leftForeArm.rotation.copy(ud.leftForeArm.userData.restRot);
+      if (ud.leftHand && ud.leftHand.userData.restRot) ud.leftHand.rotation.copy(ud.leftHand.userData.restRot);
+    }
+  }
   if (!heldWeapon) return;
   const now = performance.now();
   const kick = now < weaponKickUntil ? -0.5 : 0;
   const swing = now < weaponSwingUntil ? 1.1 : 0;
-  heldWeapon.rotation.x = heldWeaponBaseRotX - G.pitch * 0.6 + kick;
+  heldWeapon.rotation.x = heldWeaponBaseRotX - G.pitch + kick;
   heldWeapon.rotation.z = heldWeaponBaseRotZ + swing;
 }
 function kickWeapon() { weaponKickUntil = performance.now() + 100; }
