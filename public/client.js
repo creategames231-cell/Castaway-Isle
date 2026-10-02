@@ -4,6 +4,7 @@ import { EffectComposer } from "https://unpkg.com/three@0.160.0/examples/jsm/pos
 import { RenderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/OutputPass.js";
+import { clone as skeletonClone } from "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
 const LEVEL_COUNT = { 1: 2, 2: 3, 3: 6 };
@@ -2820,6 +2821,7 @@ document.addEventListener("mousemove", (e) => {
 });
 
 function showScreen(id) {
+  setMenuMode(MENU_SCREENS.has(id));
   document.querySelectorAll("#overlay > .screen").forEach((el) => el.classList.add("hidden"));
   const el = document.getElementById(id);
   if (el) el.classList.remove("hidden");
@@ -2922,6 +2924,7 @@ document.getElementById("begin").addEventListener("click", () => {
   deathSoundPlayed = false;
   G.level = selectedLevel;
   buildWorld(selectedMap);
+  setMenuMode(false);
   startTutorial();
   resetExploration();
   G.inv = null; G.sprintingNow = false;
@@ -2961,11 +2964,180 @@ function connect() {
 function send(msg) { if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg)); }
 setInterval(() => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(PING); }, 30000);
 
+// ── Main menu scene: sunset beach with the two castaways ─────────────────────
+// A separate Scene rendered with the same renderer while a menu screen is showing (before the first run and
+// after quitting to the menu). Nothing here touches the game scene, its lights or its RNG.
+const MENU_SCREENS = new Set(["screen-menu", "screen-newgame", "screen-instructions", "screen-story", "screen-settings"]);
+const menu = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(36, 1, 0.1, 600), t: 0, chars: [], water: null, waterBase: null, glitter: null, dust: null, trees: 0, ready: false };
+const MENU_CHAR_HEIGHT = 2.8;
+function menuGradientTexture(inner, outer) {
+  const c = document.createElement("canvas"); c.width = 128; c.height = 128;
+  const g = c.getContext("2d"), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, inner); gr.addColorStop(1, outer);
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+function buildMenuScene() {
+  const sc = menu.scene;
+  sc.fog = new THREE.FogExp2(0xe9a27a, 0.012);
+  // gradient sky with a setting sun
+  const sunDir = new THREE.Vector3(-0.42, 0.12, -1).normalize();
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 20), new THREE.ShaderMaterial({
+    uniforms: {
+      top: { value: new THREE.Color(0x1d2c5e) }, mid: { value: new THREE.Color(0x7a4a8c) }, horizon: { value: new THREE.Color(0xff9a5c) },
+      sea: { value: new THREE.Color(0x2a4a6a) }, sunCol: { value: new THREE.Color(0xffd9a0) }, sunDir: { value: sunDir },
+    },
+    vertexShader: "varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: "uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 sea; uniform vec3 sunCol; uniform vec3 sunDir; varying vec3 vDir;" +
+      "void main(){ float h = clamp(vDir.y, -0.2, 1.0); vec3 col = mix(horizon, mid, smoothstep(0.0, 0.22, h)); col = mix(col, top, smoothstep(0.18, 0.75, h));" +
+      "float s = max(dot(normalize(vDir), sunDir), 0.0); col += sunCol * (pow(s, 900.0) * 3.0 + pow(s, 40.0) * 0.55 + pow(s, 6.0) * 0.18);" +
+      "col = mix(col, sea, smoothstep(0.0, -0.06, vDir.y)); gl_FragColor = vec4(col, 1.0);\n" +
+      "#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}",
+    side: THREE.BackSide, depthWrite: false, fog: false,
+  }));
+  sky.renderOrder = -10; sc.add(sky);
+  // light: warm low sun from behind-left, soft blue sky fill, warm key from the camera side
+  sc.add(new THREE.HemisphereLight(0xffc9a0, 0x1b3550, 0.85));
+  const rim = new THREE.DirectionalLight(0xff9a55, 2.4); rim.position.set(-14, 6, -20); sc.add(rim);
+  const key = new THREE.DirectionalLight(0xffe0c0, 1.5); key.position.set(4, 5, 10); key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024); key.shadow.camera.left = -8; key.shadow.camera.right = 8; key.shadow.camera.top = 6; key.shadow.camera.bottom = -4; key.shadow.camera.far = 40; key.shadow.bias = -0.0008;
+  sc.add(key);
+  // sea (gently animated) + sun glitter
+  const wg = new THREE.PlaneGeometry(240, 240, 72, 72); wg.rotateX(-Math.PI / 2);
+  menu.waterBase = Float32Array.from(wg.attributes.position.array);
+  menu.water = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ color: 0x174f72, roughness: 0.28, metalness: 0.25, flatShading: true }));
+  menu.water.position.y = -0.55; menu.water.receiveShadow = true; sc.add(menu.water);
+  menu.glitter = new THREE.Mesh(new THREE.PlaneGeometry(26, 150), new THREE.MeshBasicMaterial({ map: menuGradientTexture("rgba(255,214,150,0.9)", "rgba(255,170,90,0)"), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0.8 }));
+  menu.glitter.rotation.x = -Math.PI / 2; menu.glitter.position.set(sunDir.x * 70, -0.5, -75); sc.add(menu.glitter);
+  // beach
+  const sand = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 11.5, 1.0, 56), new THREE.MeshStandardMaterial({ color: 0xe9cf98, roughness: 1 }));
+  sand.position.set(0, -0.5, -1.2); sand.scale.set(1.3, 1, 0.62); sand.receiveShadow = true; sc.add(sand);
+  const wet = new THREE.Mesh(new THREE.RingGeometry(9.4, 10.6, 56), new THREE.MeshBasicMaterial({ color: 0xffe8c8, transparent: true, opacity: 0.35, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+  wet.rotation.x = -Math.PI / 2; wet.position.set(0, -0.04, -1.2); wet.scale.set(1.3, 0.62, 1); sc.add(wet);
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x6f6a66, roughness: 0.95, flatShading: true });
+  for (const [x, z, s] of [[-6.2, 1.6, 0.7], [6.8, 2.2, 0.9], [-3.4, 4.2, 0.4], [3.9, 4.6, 0.5], [-7.8, -2.5, 1.1], [8.2, -2, 1.0]]) {
+    const r = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), rockMat); r.position.set(x, s * 0.25, z); r.rotation.set(x, z, 0); r.scale.y = 0.65; r.castShadow = r.receiveShadow = true; sc.add(r);
+  }
+  // fireflies / dust motes
+  const N = 140, pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) { pos[i * 3] = (Math.random() - 0.5) * 20; pos[i * 3 + 1] = Math.random() * 6; pos[i * 3 + 2] = -6 + Math.random() * 12; }
+  const dg = new THREE.BufferGeometry(); dg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  menu.dust = new THREE.Points(dg, new THREE.PointsMaterial({ size: 0.16, map: makeDotTexture(), color: 0xffd79a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  sc.add(menu.dust);
+  menu.cam.position.set(0, 1.7, 10);
+  menu.ready = true;
+}
+// the two castaways: clones of the already-loaded game templates (no extra download)
+function addMenuCharacters() {
+  if (menu.chars.length >= 2) return;
+  for (const [key, side] of [["castaway2", -1], ["castaway", 1]]) {
+    const tpl = characterTemplates[key];
+    if (!tpl || menu.chars.some((c) => c.userData.key === key)) continue;
+    const model = skeletonClone(tpl.scene);
+    const wrap = new THREE.Group();
+    wrap.add(model);
+    model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
+    // skinned meshes: the plain bounding box ignores the skeleton, so measure the real (precise) posed size
+    wrap.updateMatrixWorld(true);
+    const size0 = new THREE.Box3().setFromObject(wrap, true).getSize(new THREE.Vector3());
+    model.scale.multiplyScalar(MENU_CHAR_HEIGHT / Math.max(size0.y, 0.0001));
+    wrap.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(wrap, true), ctr = box.getCenter(new THREE.Vector3());
+    wrap.position.set(-ctr.x, -box.min.y, -ctr.z);
+    const holder = new THREE.Group(); holder.add(wrap);
+    holder.userData = { side, key, mixer: null, phase: Math.random() * 6 };
+    if (tpl.action) {
+      const m = new THREE.AnimationMixer(model), a = m.clipAction(tpl.action.getClip());
+      a.play(); a.paused = true; a.time = 0; m.update(0);
+      holder.userData.mixer = m;
+    }
+    menu.scene.add(holder);
+    menu.chars.push(holder);
+  }
+  layoutMenu();
+}
+function addMenuTrees() {
+  if (menu.trees || !propTemplates.tree) return;
+  menu.trees = 1;
+  for (const [x, z, s] of [[-8.5, -5.5, 0.9], [7.8, -6.5, 1.0], [-12, -3.5, 0.8], [12.5, -4, 0.85], [-4.8, -9, 1.2], [4.2, -10, 1.25]]) {
+    const t = propTemplates.tree.clone(true);
+    t.position.set(x, 0, z); t.rotation.y = x; t.scale.multiplyScalar(s);
+    t.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    menu.scene.add(t);
+  }
+}
+// responsive: characters flank the menu on wide screens, stand low behind it on narrow ones
+function layoutMenu() {
+  const w = innerWidth, h = innerHeight, aspect = w / h;
+  menu.cam.aspect = aspect; menu.cam.updateProjectionMatrix();
+  const portrait = aspect < 1;
+  const halfW = Math.tan((menu.cam.fov * Math.PI) / 360) * 10 * aspect;
+  const xOff = portrait ? Math.max(0.9, halfW * 0.5) : Math.min(4.4, Math.max(1.6, halfW * 0.62));
+  const s = portrait ? Math.min(1, aspect * 1.7) : 1;
+  for (const c of menu.chars) {
+    c.userData.baseX = c.userData.side * xOff;
+    c.scale.setScalar(s);
+    c.position.set(c.userData.baseX, 0, portrait ? 1.5 : 0);
+    c.rotation.y = -c.userData.side * 0.42;
+  }
+  menu.camY = portrait ? 2.9 : 2.0;
+  menu.camLookY = portrait ? 2.6 : 1.55;
+}
+function menuFrame(dt) {
+  if (!menu.ready) return;
+  menu.t += dt;
+  const t = menu.t;
+  addMenuCharacters(); addMenuTrees();
+  // waves
+  const pa = menu.water.geometry.attributes.position, base = menu.waterBase;
+  for (let i = 0; i < pa.count; i++) {
+    const x = base[i * 3], z = base[i * 3 + 2];
+    pa.array[i * 3 + 1] = Math.sin(x * 0.18 + t * 0.9) * 0.18 + Math.cos(z * 0.23 + t * 0.7) * 0.15 + Math.sin((x + z) * 0.08 + t * 0.4) * 0.25;
+  }
+  pa.needsUpdate = true; menu.water.geometry.computeVertexNormals();
+  menu.glitter.material.opacity = 0.65 + Math.sin(t * 1.7) * 0.15;
+  // fireflies drift
+  const dp = menu.dust.geometry.attributes.position;
+  for (let i = 0; i < dp.count; i++) {
+    dp.array[i * 3] += Math.sin(t * 0.5 + i) * dt * 0.25;
+    dp.array[i * 3 + 1] += (0.12 + (i % 5) * 0.03) * dt;
+    if (dp.array[i * 3 + 1] > 6) dp.array[i * 3 + 1] = 0;
+  }
+  dp.needsUpdate = true;
+  // characters breathe + sway a little
+  for (const c of menu.chars) {
+    const u = c.userData, b = Math.sin(t * 1.6 + u.phase);
+    c.scale.y = (c.scale.x) * (1 + b * 0.006);
+    c.rotation.z = Math.sin(t * 0.7 + u.phase) * 0.012;
+    c.position.y = 0;
+    if (u.mixer) u.mixer.update(0);
+  }
+  // camera drifts slowly
+  menu.cam.position.set(Math.sin(t * 0.12) * 0.9, menu.camY + Math.sin(t * 0.17) * 0.12, 10);
+  menu.cam.lookAt(0, menu.camLookY, 0);
+  renderer.render(menu.scene, menu.cam);
+}
+function setMenuMode(on) {
+  G.menuMode = on;
+  app.classList.toggle("menu-bg", on);
+}
+buildMenuScene();
+window.addEventListener("resize", layoutMenu);
+layoutMenu();
+let menuLast = performance.now();
+function menuLoop() { // runs until the first game starts; animate() takes over afterwards
+  if (started) return;
+  requestAnimationFrame(menuLoop);
+  const now = performance.now(), dt = Math.min((now - menuLast) / 1000, 0.1);
+  menuLast = now;
+  if (G.menuMode) menuFrame(dt);
+}
 function animate() {
   requestAnimationFrame(animate);
   const now = performance.now();
   const dt = Math.min((now - G.lastFrame) / 1000, 0.1);
   G.lastFrame = now;
+  if (G.menuMode) { menuFrame(dt); return; } // menu screens show the beach scene instead of the game world
   if (pendingCharacterKey && player && characterTemplates[pendingCharacterKey]) {
     attachCharacterModel(player, pendingCharacterKey);
     pendingCharacterKey = null;
@@ -3022,3 +3194,5 @@ function animate() {
 }
 
 connect();
+showScreen("screen-menu");
+menuLoop();
