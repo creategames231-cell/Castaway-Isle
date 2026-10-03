@@ -2295,12 +2295,12 @@ function checkWrongSideShelter(now) {
   }
 }
 
-// Crosshair: only while the flare gun is equipped; flashes on a hit.
+// Crosshair: white centre dot always; with the flare gun equipped it becomes a cross, and flashes red on a hit.
 const crosshairEl = document.getElementById("crosshair");
 let crosshairShown = null, crosshairHitUntil = 0;
 function updateCrosshair() {
   const show = !!(G.view && G.view.hasGun);
-  if (show !== crosshairShown) { crosshairShown = show; crosshairEl.style.display = show ? "block" : "none"; }
+  if (show !== crosshairShown) { crosshairShown = show; crosshairEl.classList.toggle("gun", show); } // the white dot is always there; the gun adds the cross
   crosshairEl.classList.toggle("hit", performance.now() < crosshairHitUntil);
 }
 function flashCrosshair() { crosshairHitUntil = performance.now() + 180; }
