@@ -1,3 +1,5 @@
+import { BALANCE as B } from "../public/balance.js";
+
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
 
 const SEC_PER_DAY = 180;
@@ -19,7 +21,7 @@ const WALK_REGEN = 2;
 const STORM_SURVIVE_SECS = 8;
 
 const LEVELS = {
-  1: { name: "Calm Shores", maxHit: 20, firstStorm: 180, stormInterval: 170, warnLen: 16, stormLen: 35 },
+  1: { name: "Calm Shores", maxHit: 20, firstStorm: B.calmShores.firstStorm, stormInterval: 170, warnLen: 16, stormLen: 35 },
   2: { name: "Restless Isle", maxHit: 26, firstStorm: 110, stormInterval: 130, warnLen: 12, stormLen: 45 },
   3: { name: "Storm's Fury", maxHit: 45, firstStorm: 30, stormInterval: 15, warnLen: 5, stormLen: 75 },
 };
@@ -30,10 +32,26 @@ const MAPS = {
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
+// Day 1 has a long daylight stretch (B.time.day1DaylightSecs) so a new player can finish the tutorial and a shelter before the first dusk.
+// Returns how many seconds one whole "day" of the clock takes at this moment.
+function secPerDayNow(day, time) {
+  if (day === 1 && time < B.time.nightStart) return B.time.day1DaylightSecs / (B.time.nightStart - B.time.startTime);
+  return SEC_PER_DAY;
+}
+// Seconds until the next dusk (0 while it is night). The client uses it for the "night is coming" warning.
+function nightInSecs(day, time) {
+  if (time >= B.time.nightStart || time < 0.18) return 0;
+  return Math.max(0, (B.time.nightStart - time) * secPerDayNow(day, time));
+}
+function isFirstNight(s) {
+  if (s.level !== B.firstNight.level) return false;
+  return (s.day === 1 && s.time >= B.time.nightStart) || (s.day === 2 && s.time < B.firstNight.endsAtTime);
+}
+
 export function setup(players) {
   return {
     playerId: players[0],
-    day: 1, time: 0.3, isNight: false,
+    day: 1, time: B.time.startTime, isNight: false, nightIn: nightInSecs(1, B.time.startTime),
     health: 100, stamina: 100, hunger: 100, thirst: 100,
     wood: 0, food: 0, water: 0, shelters: [], hasGun: false, hasSpear: false, boatBuilt: false, ammo: 0,
     clock: 0, lastHitAt: -999, shelterSurviveFor: 0,
@@ -128,12 +146,13 @@ export function applyAction(state, playerId, action) {
   if (action.type === "tick") {
     const dt = action.dt;
     s.clock = s.clock + dt;
-    let time = s.time + dt / SEC_PER_DAY;
+    let time = s.time + dt / secPerDayNow(s.day, s.time);
     let day = s.day;
     if (time >= 1) { time -= 1; day += 1; }
     s.time = time;
     s.day = day;
     s.isNight = time >= 0.75 || time < 0.18;
+    s.nightIn = nightInSecs(day, time);
 
     if (s.weather === "clear" && s.clock >= s.nextStormAt - lv.warnLen) {
       s.weather = "warning";
@@ -212,6 +231,7 @@ export function applyAction(state, playerId, action) {
   if (action.type === "take_damage") {
     const amount = clamp(action.amount, 0, lv.maxHit);
     s.health = clamp(s.health - amount, 0, 100);
+    if (isFirstNight(s)) s.health = Math.max(s.health, Math.min(state.health, B.firstNight.minHealth)); // night 1 on Calm Shores: harass and drain, never kill
     s.lastHitAt = s.clock;
     s.message = "A creature attacked you!";
     if (s.health <= 0) { s.gameOver = true; s.win = false; s.message = "You did not survive the night."; }

@@ -4,6 +4,7 @@ import { EffectComposer } from "https://unpkg.com/three@0.160.0/examples/jsm/pos
 import { RenderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/OutputPass.js";
+import { BALANCE as B } from "/balance.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
 const LEVEL_COUNT = { 1: 2, 2: 3, 3: 6 };
@@ -275,6 +276,19 @@ function sfxGrowl(intensity) {
   playNoiseBurst({ duration: 0.5, filterType: "lowpass", freq: 220 + Math.random() * 80, q: 0.5, gain: 0.18 * intensity });
   playTone({ freq: 90 + Math.random() * 20, type: "sawtooth", duration: 0.5, gain: 0.12 * intensity, slideTo: 60 });
 }
+function sfxDusk() { // low warning horn
+  playTone({ freq: 196, type: "sawtooth", duration: 0.9, gain: 0.16, slideTo: 130 });
+  setTimeout(() => playTone({ freq: 147, type: "sawtooth", duration: 1.1, gain: 0.16, slideTo: 98 }), 650);
+}
+function sfxGrowlAt(c, intensity) { // growl panned to where the creature actually is
+  if (!actx || !player) return sfxGrowl(intensity);
+  const dx = c.position.x - player.position.x, dz = c.position.z - player.position.z, d = Math.hypot(dx, dz) || 1;
+  const rel = Math.atan2(dx * Math.cos(G.yaw) - dz * Math.sin(G.yaw), dx * Math.sin(G.yaw) + dz * Math.cos(G.yaw)); // 0 = ahead, +ve = right
+  const pn = actx.createStereoPanner(); pn.pan.value = Math.max(-1, Math.min(1, Math.sin(rel) * 0.95)); pn.connect(masterGain);
+  const vol = intensity * Math.max(0.35, 1 - d / 40);
+  playNoiseBurst({ duration: 0.5, filterType: "lowpass", freq: 220 + Math.random() * 80, q: 0.5, gain: 0.2 * vol, destination: pn });
+  playTone({ freq: 90 + Math.random() * 20, type: "sawtooth", duration: 0.5, gain: 0.13 * vol, slideTo: 60, destination: pn });
+}
 function sfxDeath() { playTone({ freq: 220, type: "sawtooth", duration: 2.2, gain: 0.35, slideTo: 40 }); playNoiseBurst({ duration: 2.2, filterType: "lowpass", freq: 300, q: 0.4, gain: 0.25 }); }
 function sfxVictory() { playTone({ freq: 523, type: "triangle", duration: 0.5, gain: 0.3, slideTo: 784 }); setTimeout(() => playTone({ freq: 784, type: "triangle", duration: 0.7, gain: 0.28, slideTo: 1046 }), 200); }
 document.addEventListener("click", () => initAudioGraph(), { once: true });
@@ -540,6 +554,25 @@ function createCreaturePrimitive() {
   g.userData.eyeMat = eyeMat; g.userData.eyes = [eyeL, eyeR];
   return shadowify(g);
 }
+// Soft red glow around a creature's eyes so it can be spotted in the dark from afar. One shared material (opacity set per frame).
+let creatureGlowMat = null;
+function getCreatureGlowMat() {
+  if (!creatureGlowMat) {
+    const c = document.createElement("canvas"); c.width = c.height = 64;
+    const g = c.getContext("2d"), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, "rgba(255,70,50,1)"); gr.addColorStop(0.3, "rgba(255,30,20,0.55)"); gr.addColorStop(1, "rgba(255,0,0,0)");
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    creatureGlowMat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  }
+  return creatureGlowMat;
+}
+function addCreatureGlow(parent, x, y, z) {
+  const s = new THREE.Sprite(getCreatureGlowMat());
+  s.position.set(x, y, z); s.renderOrder = 3;
+  s.raycast = () => {}; // the glow is only decoration: gun shots must ignore it (and Sprite.raycast throws without raycaster.camera)
+  parent.add(s);
+  return s;
+}
 function createCreature(kind) {
   const k = kind || "brute";
   const wrapper = new THREE.Group();
@@ -562,6 +595,7 @@ function createCreature(kind) {
   wrapper.add(visual);
   if (visual.userData.eyeMat) { // primitive fallback already has eyes
     wrapper.userData.eyeMat = visual.userData.eyeMat; wrapper.userData.eyes = visual.userData.eyes;
+    wrapper.userData.glow = addCreatureGlow(visual, 0, 0.62, 1.15);
   } else { // GLB creature: glowing eyes at the head (model faces +z, head is low and forward)
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b, fog: false });
     // eyes live on a rig in wrapper space (the GLB's own scale would distort them); the rig copies the visual's pose each frame
@@ -570,6 +604,7 @@ function createCreature(kind) {
     const eyeL = new THREE.Mesh(EYE_GEO, eyeMat), eyeR = new THREE.Mesh(EYE_GEO, eyeMat);
     eyeL.position.set(-0.07 * sc, 0.34 * sc, 0.42 * sc); eyeR.position.set(0.07 * sc, 0.34 * sc, 0.42 * sc);
     rig.add(eyeL, eyeR); wrapper.add(rig);
+    wrapper.userData.glow = addCreatureGlow(rig, 0, 0.34 * sc, 0.42 * sc);
     wrapper.userData.eyeMat = eyeMat; wrapper.userData.eyes = [eyeL, eyeR]; wrapper.userData.eyeRig = rig; wrapper.userData.eyeBase = sc;
   }
   const isStalker2 = k === "stalker";
@@ -604,6 +639,7 @@ function animateCreatureBob(c, dt, moving) {
     ud.eyeMat.color.setRGB(glow, glow * 0.04, glow * 0.03);
     const s = (1 + flare * 0.7) * (ud.eyeBase || 1);
     for (const e of ud.eyes) e.scale.setScalar(s);
+    if (ud.glow) { const gs = (G.view && G.view.isNight ? B.creatureGlow.nightSize : B.creatureGlow.daySize) * (1 + flare * 0.9) * (ud.eyeBase || 1); ud.glow.scale.set(gs, gs, 1); }
     if (ud.eyeRig) { ud.eyeRig.position.copy(visual.position); ud.eyeRig.rotation.x = visual.rotation.x; ud.eyeRig.rotation.z = visual.rotation.z; }
   }
 }
@@ -625,7 +661,7 @@ function tickAttack(c, dist, playerInShelter, now) {
   }
   if (dist < 2.3 && !playerInShelter && now >= (ud.nextAttackAt || 0)) {
     ud.windupAt = now;
-    sfxGrowl(1);
+    sfxGrowlAt(c, 1);
   }
 }
 
@@ -952,7 +988,7 @@ function placeNode(type, radiusMin, radiusMax, factory) {
     const mesh = factory();
     mesh.position.set(x, h, z);
     scene.add(mesh);
-    nodes.push({ mesh, type, pos: new THREE.Vector3(x, h, z) });
+    nodes.push({ mesh, type, pos: new THREE.Vector3(x, h, z), charges: type === "wood" ? B.wood.chargesPerTree : 1 });
     return;
   }
 }
@@ -1106,7 +1142,7 @@ function buildWorld(mapId) {
   gunPickup = null;
   for (const ab of ammoBoxes) scene.remove(ab.mesh);
   ammoBoxes.length = 0;
-  if (boatSpot) { scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); if (boatSpot.beacon) scene.remove(boatSpot.beacon); }
+  if (boatSpot) { scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); if (boatSpot.beacon) scene.remove(boatSpot.beacon); if (boatSpot.pillar) scene.remove(boatSpot.pillar); }
   boatSpot = null;
 
   const seg = 100, size = 150;
@@ -1228,7 +1264,8 @@ function buildWorld(mapId) {
   bBeacon.position.set(bPos.x, bPos.y, bPos.z);
   setBeaconShown(bBeacon, false);
   scene.add(bBeacon);
-  boatSpot = { pos: bPos, frame: bFrame, boat: bBoat, beacon: bBeacon };
+  const bPillar = createExitPillar(); bPillar.position.copy(bPos); scene.add(bPillar);
+  boatSpot = { pos: bPos, frame: bFrame, boat: bBoat, beacon: bBeacon, pillar: bPillar };
   buildScatter(mapId);
 }
 
@@ -1247,6 +1284,14 @@ function animatePickupBeam(mesh, t) {
   const gem = mesh.userData.pickupGem; if (!gem) return;
   gem.position.y = 1.7 + Math.sin(t * 2.4) * 0.15; gem.rotation.y = t * 2;
   mesh.userData.pickupBeam.material.opacity = 0.26 + Math.sin(t * 3) * 0.08;
+}
+// A very tall, faint pillar of light on the exit: visible from anywhere on the island, brighter once every part is found.
+function createExitPillar() {
+  const geo = new THREE.CylinderGeometry(B.exit.pillarRadius, B.exit.pillarRadius * 1.6, B.exit.pillarHeight, 16, 1, true);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: B.exit.pillarOpacityIdle, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }));
+  m.position.y = B.exit.pillarHeight / 2; m.renderOrder = 1; m.frustumCulled = false;
+  const g = new THREE.Group(); g.add(m); g.userData.shaft = m;
+  return g;
 }
 function setBeaconShown(beacon, show) {
   const ud = beacon.userData;
@@ -1463,6 +1508,7 @@ function triggerHitFeedback(amount) {
   addScar();
 }
 
+const AIM_SHOULDER = 0.75, AIM_RISE = 0.45, AIM_LOOK_UP = 0.5; // metres
 function updateCamera() {
   const targetFov = G.sprintingNow ? 70 : 62;
   const nowF = performance.now(), dtF = Math.min(0.1, (nowF - (G.fovT || nowF)) / 1000); G.fovT = nowF;
@@ -1479,8 +1525,13 @@ function updateCamera() {
     camY += (Math.random() - 0.5) * mag;
     camZ += (Math.random() - 0.5) * mag;
   }
-  camera.position.set(camX, camY, camZ);
-  camera.lookAt(player.position.x, player.position.y + 1.3, player.position.z);
+  // Aim view: with the flare gun equipped the camera slides over the right shoulder and rises a little, so the character is no
+  // longer under the crosshair and the view past it stays clear for shooting. Eased in/out.
+  const aimTarget = G.view && G.view.hasGun ? 1 : 0;
+  G.aimBlend = (G.aimBlend || 0) + (aimTarget - (G.aimBlend || 0)) * (1 - Math.exp(-6 * dtF));
+  const ab = G.aimBlend, offX = -Math.cos(G.yaw) * AIM_SHOULDER * ab, offZ = Math.sin(G.yaw) * AIM_SHOULDER * ab;
+  camera.position.set(camX + offX, camY + AIM_RISE * ab, camZ + offZ);
+  camera.lookAt(player.position.x + offX, player.position.y + 1.3 + AIM_LOOK_UP * ab, player.position.z + offZ);
   player.rotation.y = G.yaw + (G.relYaw || 0);
 }
 
@@ -1503,6 +1554,8 @@ function updateFacing(dt, vel) {
   G.relYaw = wrapPi(cur + diff * (1 - Math.exp(-TURN_RATE * dt)));
 }
 function updateMovement(dt) {
+  if (G.keys["q"]) G.yaw += B.camera.keyTurnRate * dt; // keyboard look fallback
+  if (G.keys["r"]) G.yaw -= B.camera.keyTurnRate * dt;
   if (G.sitting) {
     if (G.vel) G.vel.x = G.vel.z = 0;
     updateFacing(dt, { x: 0, z: 0 });
@@ -1661,10 +1714,11 @@ function updateInteraction() {
     promptEl.style.display = "block";
   } else if (G.nearNode) {
     const label = { wood: "Gather Wood", food: "Gather Food", water: "Collect Water" }[G.nearNode.type];
-    promptEl.textContent = "[E] " + label;
+    const nd = G.nearNode;
+    promptEl.textContent = "[E] " + label + (nd.type === "wood" ? " (" + nd.charges + " left) \u00b7 wood " + ((G.view && G.view.wood) || 0) + "/" + SHELTER_WOOD : "");
     promptEl.style.display = "block";
   } else if (G.nearCampSpot && G.view) {
-    promptEl.textContent = "[B] Build Shelter Here (" + (G.view.wood || 0) + "/18 wood)";
+    promptEl.textContent = "[B] Build Shelter Here (wood " + (G.view.wood || 0) + "/" + SHELTER_WOOD + ")";
     promptEl.style.display = "block";
   } else if (G.nearBoatSpot && G.view) {
     const found = G.view.artifactsFound, total = G.view.artifactsTotal;
@@ -1730,11 +1784,13 @@ function updateCreatures(dt) {
   for (const spot of builtSpots) if (player.position.distanceTo(spot.pos) < SAFE_RADIUS) { playerInShelter = true; break; }
   const speedMult = LEVEL_SPEED[G.level] || 1;
   const now = performance.now();
+  getCreatureGlowMat().opacity = isNight ? B.creatureGlow.nightOpacity : B.creatureGlow.dayOpacity;
   for (let i = creatures.length - 1; i >= 0; i--) {
     const c = creatures[i];
     const toPlayer = new THREE.Vector3().subVectors(player.position, c.position); toPlayer.y = 0;
     const dist = toPlayer.length();
     nearestThreatDist = Math.min(nearestThreatDist, dist);
+    if (!c.userData.warned && dist < B.radar.warnGrowlRange) { c.userData.warned = true; sfxGrowlAt(c, 0.85); } // short warning before it ever strikes
     if (c.userData.retreatUntil && now < c.userData.retreatUntil) {
       const away = toPlayer.clone().negate();
       if (away.lengthSq() > 0.001) { away.normalize(); c.position.addScaledVector(away, (c.userData.speed || 2) * 1.8 * dt); }
@@ -1975,6 +2031,7 @@ function removePendingNode() {
   const node = G.pendingNode;
   G.pendingNode = null;
   if (!node) return;
+  if (node.type === "wood" && --node.charges > 0) { node.mesh.scale.multiplyScalar(B.wood.shrinkPerGather); return; } // the tree stays until its last gather
   scene.remove(node.mesh);
   const idx = nodes.indexOf(node);
   if (idx !== -1) nodes.splice(idx, 1);
@@ -2094,7 +2151,7 @@ function updateThreat(dt, now) {
   const px = player.position.x, pz = player.position.z;
   const consider = (c) => {
     const dx = c.position.x - px, dz = c.position.z - pz, d = Math.hypot(dx, dz);
-    const i = c.userData.windupAt ? 1 : d < 9 ? (1 - d / 9) * 0.65 : 0;
+    const i = c.userData.windupAt ? 1 : d < B.radar.range ? (0.25 + (1 - d / B.radar.range) * 0.5) : 0;
     if (i > best) { best = i; bdx = dx; bdz = dz; }
   };
   for (const c of creatures) consider(c);
@@ -2295,10 +2352,11 @@ function checkWrongSideShelter(now) {
   }
 }
 
-// Crosshair: the thin white centre dot (always on). It flashes red on a gun hit.
+// Crosshair: a thin white dot; a + while the flare gun is equipped. Flashes red on a gun hit.
 const crosshairEl = document.getElementById("crosshair");
 let crosshairHitUntil = 0;
 function updateCrosshair() {
+  crosshairEl.classList.toggle("gun", !!(G.view && G.view.hasGun)); // + while the flare gun is equipped, otherwise the dot
   crosshairEl.classList.toggle("hit", performance.now() < crosshairHitUntil);
 }
 function flashCrosshair() { crosshairHitUntil = performance.now() + 180; }
@@ -2331,10 +2389,16 @@ function fireGun() {
   const targets = creatures.concat(guards);
   const hits = raycaster.intersectObjects(targets, true);
   let landed = false;
+  let target = null;
   if (hits.length) {
     let obj = hits[0].object;
     while (obj.parent && targets.indexOf(obj) === -1) obj = obj.parent;
-    if (targets.indexOf(obj) !== -1) {
+    if (targets.indexOf(obj) !== -1) target = obj;
+  }
+  if (!target) target = aimAssistTarget(dir, targets); // creatures are low and small: the thin mesh ray often passes over them
+  {
+    const obj = target;
+    if (obj) {
       landed = true;
       flashCrosshair(); sfxHit(); floatText("Hit!", "#ffd24a", obj.position);
       obj.userData.health = (obj.userData.health || 1) - 1;
@@ -2355,6 +2419,22 @@ function fireGun() {
     flash.style.opacity = "0.9";
     requestAnimationFrame(() => { flash.style.transition = "opacity 0.15s ease"; flash.style.opacity = "0"; });
   }
+}
+// Aim assist: the creature counts as hit when the crosshair ray passes within a generous sphere around its body
+// (radius grows slightly with distance), so a shot that visibly lines up with a monster actually lands.
+const AIM_RANGE = 26;
+const _aimV = new THREE.Vector3();
+function aimAssistTarget(dir, targets) {
+  let best = null, bestT = Infinity;
+  for (const c of targets) {
+    _aimV.set(c.position.x, c.position.y + 0.6, c.position.z).sub(camera.position);
+    const along = _aimV.dot(dir);
+    if (along < 1 || along > AIM_RANGE) continue;
+    const perp = Math.sqrt(Math.max(0, _aimV.lengthSq() - along * along));
+    const radius = Math.min(2.2, 0.85 + along * 0.05);
+    if (perp <= radius && along < bestT) { bestT = along; best = c; }
+  }
+  return best;
 }
 let lastMeleeAt = 0;
 function meleeAttack() {
@@ -2544,18 +2624,31 @@ function updateHud() {
   document.getElementById("inv-wood").textContent = v.wood;
   document.getElementById("inv-food").textContent = v.food;
   document.getElementById("inv-water").textContent = v.water;
-  document.getElementById("relics").textContent = "Parts " + v.artifactsFound + "/" + v.artifactsTotal;
+  let exitLine = "";
+  if (boatSpot && player) {
+    const ex = boatSpot.pos.x - player.position.x, ez = boatSpot.pos.z - player.position.z;
+    exitLine = "  \u00b7  \u{1F6A9} Exit: " + Math.round(Math.hypot(ex, ez)) + " m " + EX_SECTORS[sectorOf(bearingOf(ex, ez))];
+  }
+  document.getElementById("relics").textContent = "Parts " + v.artifactsFound + "/" + v.artifactsTotal + exitLine;
   updateHeldWeapon(v);
   updateWeaponPanel(v);
   if (isTouch) document.getElementById("btnFire").classList.toggle("hidden", !(v.hasGun || v.hasSpear));
-  if (boatSpot) { boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt; }
+  if (boatSpot) {
+    boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt;
+    if (boatSpot.pillar) { const ready = v.artifactsFound >= v.artifactsTotal; boatSpot.pillar.userData.shaft.material.opacity = (ready ? B.exit.pillarOpacityReady : B.exit.pillarOpacityIdle) * (0.85 + 0.15 * Math.sin(performance.now() * 0.003)); }
+  }
   const phase = v.isNight ? "Night" : v.time < 0.3 ? "Morning" : v.time < 0.6 ? "Midday" : "Evening";
   document.getElementById("daynight").textContent = "Day " + v.day + " / 7 — " + phase;
-  if (performance.now() >= (G.hintUntil || 0)) document.getElementById("message").textContent = v.message || "";
+  updateToasts(v);
 
   const banner = document.getElementById("weatherBanner");
   if (v.weather === "warning") { banner.textContent = "⚠ Storm approaching — take shelter!"; banner.className = "hud warn"; banner.style.display = "block"; }
   else if (v.weather === "storm") { banner.textContent = "⛈ Storm raging!"; banner.className = "hud storm"; banner.style.display = "block"; }
+  else if (!v.isNight && v.nightIn > 0 && v.nightIn <= B.time.duskWarnSecs) {
+    banner.textContent = "\u{1F305} Night falls in " + Math.ceil(v.nightIn) + "s \u2014 " + (v.shelters.length ? "get to your shelter!" : "build a shelter!");
+    banner.className = "hud warn"; banner.style.display = "block";
+    if (G.duskWarnDay !== v.day) { G.duskWarnDay = v.day; sfxDusk(); showHint("Dusk is coming \u2014 night falls in " + Math.ceil(v.nightIn) + "s"); }
+  }
   else { banner.style.display = "none"; }
 
   const overlay = document.getElementById("overlay");
@@ -2730,7 +2823,15 @@ function drawCompass() {
   for (const p of EX.foundParts) icon("part", p.x, p.z, false);
   if (gunPickup && !(v && v.hasGun)) icon("gun", gunPickup.pos.x, gunPickup.pos.z, false);
   for (const ab of ammoBoxes) if (!ab.taken) icon("ammo", ab.pos.x, ab.pos.z, false);
-  if (boatSpot) icon("exit", boatSpot.pos.x, boatSpot.pos.z, true);
+  if (boatSpot) { // big, glowing exit marker
+    const ex = compassX(bearingOf(boatSpot.pos.x - px, boatSpot.pos.z - pz), heading, true);
+    if (ex !== null) {
+      const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.005);
+      ctx.fillStyle = "rgba(255,159,67," + (0.25 + 0.2 * pulse).toFixed(2) + ")";
+      ctx.beginPath(); ctx.arc(ex, 24, B.exit.compassIconSize + 5 + pulse * 3, 0, Math.PI * 2); ctx.fill();
+      drawIcon(ctx, "exit", ex, 24, B.exit.compassIconSize);
+    }
+  }
   ctx.fillStyle = "#c8fa4b";
   ctx.beginPath(); ctx.moveTo(CMP_W / 2 - 8, 0); ctx.lineTo(CMP_W / 2 + 8, 0); ctx.lineTo(CMP_W / 2, 11); ctx.closePath(); ctx.fill();
 }
@@ -2768,7 +2869,19 @@ function updateMinimap() {
   for (const p of EX.foundParts) plot("part", p.x, p.z, 5, false);
   if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
   for (const ab of ammoBoxes) if (!ab.taken) plot("ammo", ab.pos.x, ab.pos.z, 4.5, true);
-  if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, 6, true);
+  if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true);
+  { // danger radar: any creature inside B.radar.range is a pulsing red dot; nothing beyond it
+    const pulse = 0.5 + 0.5 * Math.sin((performance.now() / 1000) * Math.PI * 2 * B.radar.dotPulseHz);
+    for (const c of creatures.concat(guards)) {
+      const wx = c.position.x - px, wz = c.position.z - pz;
+      if (Math.hypot(wx, wz) > B.radar.range) continue;
+      const cx = 80 + wx * scale, cy = 80 + wz * scale;
+      ctx.fillStyle = "rgba(255,40,40," + (0.2 + 0.25 * pulse).toFixed(2) + ")";
+      ctx.beginPath(); ctx.arc(cx, cy, 5 + pulse * 3.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "rgba(255,70,60," + (0.75 + 0.25 * pulse).toFixed(2) + ")";
+      ctx.beginPath(); ctx.arc(cx, cy, 3, 0, Math.PI * 2); ctx.fill();
+    }
+  }
   ctx.restore();
   ctx.strokeStyle = "rgba(255,255,255,0.25)";
   ctx.lineWidth = 2;
@@ -2959,14 +3072,39 @@ function updateEscapeSequence() {
     }
   }
 }
-function showHint(text) {
-  const el = document.getElementById("message");
-  if (!el) return;
-  el.textContent = text;
-  G.hintUntil = performance.now() + 2200;
-  clearTimeout(G.hintTimeout);
-  G.hintTimeout = setTimeout(() => { el.textContent = (G.view && G.view.message) || ""; }, 2200);
+// Toasts: every on-screen message (server messages and local hints) goes through one queue. None stays longer than B.toast.maxSecs,
+// repeats are merged into "text x N", and an urgent hint replaces whatever is showing.
+const toastEl = document.getElementById("message");
+const TOAST = { queue: [], cur: null, until: 0, key: undefined };
+function renderToast() {
+  const c = TOAST.cur;
+  const s = c ? c.text + (c.n > 1 ? "  \u00d7" + c.n : "") : "";
+  if (toastEl.textContent !== s) toastEl.textContent = s;
+  toastEl.style.visibility = c ? "visible" : "hidden";
 }
+function pushToast(text, urgent) {
+  if (!text) return;
+  const now = performance.now(), ms = B.toast.maxSecs * 1000;
+  if (TOAST.cur && TOAST.cur.text === text) { TOAST.cur.n++; TOAST.until = now + ms; renderToast(); return; }
+  const queued = TOAST.queue.find((q) => q.text === text);
+  if (queued) { queued.n++; return; }
+  const item = { text, n: 1 };
+  if (urgent || !TOAST.cur) { TOAST.cur = item; TOAST.until = now + ms; renderToast(); return; }
+  TOAST.queue.push(item);
+  while (TOAST.queue.length > B.toast.queueMax) TOAST.queue.shift();
+}
+function updateToasts(v) {
+  const now = performance.now();
+  // the server keeps one "message" until it changes; a creature hit re-sends the same text, so key it on the hit time as well
+  const key = (v.message || "") + (v.message === "A creature attacked you!" ? "|" + v.lastHitAt : "");
+  if (key !== TOAST.key) { TOAST.key = key; pushToast(v.message); }
+  if (TOAST.cur && now >= TOAST.until) {
+    TOAST.cur = TOAST.queue.shift() || null;
+    if (TOAST.cur) TOAST.until = now + B.toast.maxSecs * 1000;
+    renderToast();
+  }
+}
+function showHint(text) { pushToast(text, true); }
 function triggerCraftSpear() {
   if (!G.view) return;
   if (G.view.hasSpear) { showHint("You already have a spear."); return; }
@@ -3073,10 +3211,19 @@ if (isTouch) {
 }
 document.addEventListener("pointerlockchange", () => { G.pointerLocked = document.pointerLockElement === renderer.domElement; });
 document.addEventListener("mousemove", (e) => {
-  if (!G.pointerLocked) return;
+  if (!G.pointerLocked) {
+    if (G.mouseDrag && app.classList.contains("playing") && !G.paused) { // fallback look: hold a mouse button and drag when pointer lock is refused
+      G.yaw -= e.movementX * B.camera.dragSensitivity * G.sensitivity;
+      G.pitch = THREE.MathUtils.clamp(G.pitch - e.movementY * B.camera.dragSensitivity * G.sensitivity, -0.5, 0.9);
+    }
+    return;
+  }
   G.yaw -= e.movementX * 0.0022 * G.sensitivity;
   G.pitch = THREE.MathUtils.clamp(G.pitch - e.movementY * 0.0022 * G.sensitivity, -0.5, 0.9);
 });
+renderer.domElement.addEventListener("mousedown", (e) => { if (e.button === 2 || e.button === 0) G.mouseDrag = true; });
+window.addEventListener("mouseup", () => { G.mouseDrag = false; });
+renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
 
 function showScreen(id) {
   setMenuMode(MENU_SCREENS.has(id));

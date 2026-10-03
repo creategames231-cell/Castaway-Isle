@@ -66,6 +66,12 @@
       #message { bottom:10%; left:50%; transform:translateX(-50%); background:rgba(0,0,0,.4); padding:5px 14px; border-radius:8px; font-size:12px; opacity:.9; }
       #crosshair { top:50%; left:50%; transform:translate(-50%,-50%); width:3px; height:3px; border-radius:50%; background:rgba(255,255,255,.8); transition:background .08s, transform .08s; }
       #crosshair.hit { background:#ff4a4a; transform:translate(-50%,-50%) scale(2.6); }
+      /* with the flare gun equipped the dot becomes a thin + */
+      #crosshair.gun { width:16px; height:16px; border-radius:0; background:none; --ch:rgba(255,255,255,.9); }
+      #crosshair.gun::before, #crosshair.gun::after { content:""; position:absolute; background:var(--ch); box-shadow:0 0 2px rgba(0,0,0,.85); transition:background .08s; }
+      #crosshair.gun::before { left:50%; top:0; width:2px; height:100%; transform:translateX(-50%); }
+      #crosshair.gun::after { top:50%; left:0; height:2px; width:100%; transform:translateY(-50%); }
+      #crosshair.gun.hit { background:none; --ch:#ff4a4a; transform:translate(-50%,-50%) scale(1.5); }
       #gunFlash { position:absolute; inset:0; pointer-events:none; opacity:0; z-index:6; background:rgba(255,255,255,.55); }
       #gunIndicator { bottom:60px; right:14px; max-width:min(320px, 74vw); text-align:right; background:rgba(0,0,0,.5); border:1px solid rgba(255,255,255,.18); padding:6px 12px; border-radius:10px; font-size:13px; font-weight:700; text-shadow:0 1px 3px rgba(0,0,0,.9); }
       #gunIndicator.none { font-weight:600; font-size:12px; opacity:.9; border-color:rgba(255,255,255,.12); }
@@ -301,6 +307,7 @@
                 <div><span><kbd>V</kbd></span><em>Craft spear</em></div>
                 <div><span><kbd>F</kbd> / <kbd>Space</kbd> / <kbd>Click</kbd></span><em>Attack (needs a weapon)</em></div>
             <div><span><kbd>Ctrl</kbd> / <kbd>Alt</kbd></span><em>Dodge dash (15 stamina, 1.2s cooldown)</em></div>
+            <div><span>Drag mouse / <kbd>Q</kbd> <kbd>R</kbd></span><em>Look around if mouse lock does not work</em></div>
                 <div><span><kbd>T</kbd></span><em>Skip the tutorial</em></div>
                 <div><span><kbd>Esc</kbd> / <kbd>☰ Menu</kbd></span><em>Pause menu</em></div>
               </div>
