@@ -1086,6 +1086,7 @@ function buildWorld(mapId) {
     if (h < 0.15) continue;
     const mesh = createGunPickup();
     mesh.position.set(x, h, z);
+    addPickupBeam(mesh, 0xff9f43);
     scene.add(mesh);
     gunPickup = { mesh, pos: new THREE.Vector3(x, h, z) };
     break;
@@ -1094,6 +1095,7 @@ function buildWorld(mapId) {
     const fx = 14, fz = 20, fh = islandHeight(fx, fz);
     const mesh = createGunPickup();
     mesh.position.set(fx, fh, fz);
+    addPickupBeam(mesh, 0xff9f43);
     scene.add(mesh);
     gunPickup = { mesh, pos: new THREE.Vector3(fx, fh, fz) };
   }
@@ -1106,6 +1108,7 @@ function buildWorld(mapId) {
       if (h < 0.15) continue;
       const mesh = createAmmoBox();
       mesh.position.set(x, h, z);
+      addPickupBeam(mesh, 0x7dff6b);
       scene.add(mesh);
       ammoBoxes.push({ mesh, pos: new THREE.Vector3(x, h, z), taken: false });
       break;
@@ -1133,6 +1136,22 @@ function buildWorld(mapId) {
   buildScatter(mapId);
 }
 
+// Glowing beam + floating diamond on weapon pickups, visible from far away. Child of the pickup mesh, so it goes when the pickup does.
+const PICKUP_BEAM_GEO = new THREE.CylinderGeometry(0.22, 0.22, 16, 10, 1, true);
+const PICKUP_GEM_GEO = new THREE.OctahedronGeometry(0.28);
+function addPickupBeam(mesh, color) {
+  const beam = new THREE.Mesh(PICKUP_BEAM_GEO, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  beam.position.y = 8; beam.renderOrder = 2;
+  const gem = new THREE.Mesh(PICKUP_GEM_GEO, new THREE.MeshBasicMaterial({ color, fog: false }));
+  gem.position.y = 1.7;
+  mesh.add(beam, gem);
+  mesh.userData.pickupGem = gem; mesh.userData.pickupBeam = beam;
+}
+function animatePickupBeam(mesh, t) {
+  const gem = mesh.userData.pickupGem; if (!gem) return;
+  gem.position.y = 1.7 + Math.sin(t * 2.4) * 0.15; gem.rotation.y = t * 2;
+  mesh.userData.pickupBeam.material.opacity = 0.26 + Math.sin(t * 3) * 0.08;
+}
 function setBeaconShown(beacon, show) {
   const ud = beacon.userData;
   ud.arrow.visible = ud.beam.visible = ud.halo.visible = show;
@@ -1349,8 +1368,9 @@ function triggerHitFeedback(amount) {
 }
 
 function updateCamera() {
-  const targetFov = G.sprintingNow ? 67 : 62;
-  if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov += (targetFov - camera.fov) * 0.12; camera.updateProjectionMatrix(); }
+  const targetFov = G.sprintingNow ? 70 : 62;
+  const nowF = performance.now(), dtF = Math.min(0.1, (nowF - (G.fovT || nowF)) / 1000); G.fovT = nowF;
+  if (Math.abs(camera.fov - targetFov) > 0.02) { camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-5 * dtF)); camera.updateProjectionMatrix(); }
   const distance = 3.5, height = 0.75;
   let camX = player.position.x - Math.sin(G.yaw) * Math.cos(G.pitch) * distance;
   let camZ = player.position.z - Math.cos(G.yaw) * Math.cos(G.pitch) * distance;
@@ -1375,8 +1395,10 @@ function createSitSeat() {
   log.position.y = 0.2;
   return shadowify(log);
 }
+const WALK_SPEED = 4.0, SPRINT_SPEED = 7.5, MOVE_ACCEL = 12, MOVE_DECEL = 16;
 function updateMovement(dt) {
   if (G.sitting) {
+    if (G.vel) G.vel.x = G.vel.z = 0;
     player.scale.y = THREE.MathUtils.lerp(player.scale.y, 0.82, 0.18);
     player.rotation.x = THREE.MathUtils.lerp(player.rotation.x, 0.26, 0.18);
     if (!sitSeat) {
@@ -1410,8 +1432,17 @@ function updateMovement(dt) {
   const weak = Math.min(hunger, thirst);
   const weaknessMult = weak < 15 ? 0.45 : weak < 35 ? 0.72 : 1;
   const canSprint = G.sprint && stamina > 1 && moving && weak > 10;
-  const speed = (canSprint ? 6.5 : 3.4) * weaknessMult;
-  player.position.addScaledVector(move, speed * dt);
+  const speed = (canSprint ? SPRINT_SPEED : WALK_SPEED) * weaknessMult;
+  // accelerate / decelerate toward the wanted velocity instead of snapping to it
+  const vel = G.vel || (G.vel = { x: 0, z: 0 });
+  const wantX = moving ? move.x * speed : 0, wantZ = moving ? move.z * speed : 0;
+  const dvx = wantX - vel.x, dvz = wantZ - vel.z, dv = Math.hypot(dvx, dvz);
+  if (dv > 1e-6) {
+    const braking = Math.hypot(wantX, wantZ) < Math.hypot(vel.x, vel.z);
+    const step = Math.min(dv, (braking ? MOVE_DECEL : MOVE_ACCEL) * dt);
+    vel.x += (dvx / dv) * step; vel.z += (dvz / dv) * step;
+  }
+  player.position.x += vel.x * dt; player.position.z += vel.z * dt;
   if (performance.now() < (G.lungeUntil || 0)) {
     const lx = player.position.x + forward.x * 6 * dt, lz = player.position.z + forward.z * 6 * dt;
     if (islandHeight(lx, lz) > -0.4) { player.position.x = lx; player.position.z = lz; }
@@ -2311,6 +2342,7 @@ function updateSky(dt) {
   }
   for (const a of artifacts) if (a.mesh.visible) a.mesh.rotation.y += dt * 0.6;
   if (gunPickup) gunPickup.mesh.rotation.y += dt * 0.8;
+  { const t = performance.now() / 1000; if (gunPickup) animatePickupBeam(gunPickup.mesh, t); for (const ab of ammoBoxes) if (!ab.taken) animatePickupBeam(ab.mesh, t + 1.3); }
 }
 
 function updateAudio(dt) {
@@ -2526,7 +2558,7 @@ function updateExploreHint() {
   if (!exHintShown) { exploreHintEl.style.display = "block"; exHintShown = true; }
 }
 
-const MARK = { exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066" };
+const MARK = { exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b" };
 function drawIcon(ctx, kind, x, y, s) {
   ctx.fillStyle = MARK[kind]; ctx.strokeStyle = "rgba(0,0,0,0.7)"; ctx.lineWidth = Math.max(1, s * 0.18);
   ctx.beginPath();
@@ -2536,6 +2568,10 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.moveTo(x - s, y + s * 0.8); ctx.lineTo(x - s, y - s * 0.1); ctx.lineTo(x, y - s); ctx.lineTo(x + s, y - s * 0.1); ctx.lineTo(x + s, y + s * 0.8);
   } else if (kind === "water") { // drop
     ctx.moveTo(x, y - s); ctx.quadraticCurveTo(x + s, y + s * 0.2, x, y + s); ctx.quadraticCurveTo(x - s, y + s * 0.2, x, y - s);
+  } else if (kind === "gun") { // triangle
+    ctx.moveTo(x, y - s); ctx.lineTo(x + s, y + s * 0.8); ctx.lineTo(x - s, y + s * 0.8);
+  } else if (kind === "ammo") { // square
+    ctx.rect(x - s * 0.7, y - s * 0.7, s * 1.4, s * 1.4);
   } else { // part: diamond
     ctx.moveTo(x, y - s); ctx.lineTo(x + s * 0.8, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s * 0.8, y);
   }
@@ -2579,6 +2615,8 @@ function drawCompass() {
   const built = (v && v.shelters) || [];
   for (const s of campSpots) if (built.includes(s.id)) icon("shelter", s.pos.x, s.pos.z, false);
   for (const p of EX.foundParts) icon("part", p.x, p.z, false);
+  if (gunPickup && !(v && v.hasGun)) icon("gun", gunPickup.pos.x, gunPickup.pos.z, false);
+  for (const ab of ammoBoxes) if (!ab.taken) icon("ammo", ab.pos.x, ab.pos.z, false);
   if (boatSpot) icon("exit", boatSpot.pos.x, boatSpot.pos.z, true);
   ctx.fillStyle = "#c8fa4b";
   ctx.beginPath(); ctx.moveTo(CMP_W / 2 - 8, 0); ctx.lineTo(CMP_W / 2 + 8, 0); ctx.lineTo(CMP_W / 2, 11); ctx.closePath(); ctx.fill();
@@ -2615,6 +2653,8 @@ function updateMinimap() {
     }
   }
   for (const p of EX.foundParts) plot("part", p.x, p.z, 5, false);
+  if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
+  for (const ab of ammoBoxes) if (!ab.taken) plot("ammo", ab.pos.x, ab.pos.z, 4.5, true);
   if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, 6, true);
   ctx.restore();
   ctx.strokeStyle = "rgba(255,255,255,0.25)";
@@ -3011,7 +3051,7 @@ document.getElementById("begin").addEventListener("click", () => {
   setMenuMode(false);
   startTutorial();
   resetExploration();
-  G.inv = null; G.sprintingNow = false;
+  G.inv = null; G.sprintingNow = false; G.vel = null;
   resetRunStats();
   send({ type: "reset" });
   send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap } });
