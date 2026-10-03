@@ -1836,8 +1836,8 @@ function trackGains() {
     if (v.water > p.water) { floatText("+" + (v.water - p.water) + " water", "#6fd0ff"); addGain("water", v.water - p.water); }
     if (v.ammo > p.ammo) floatText("+" + (v.ammo - p.ammo) + " ammo", "#ffe066");
     if (v.artifactsFound > p.parts) floatText("+1 part (" + v.artifactsFound + "/" + v.artifactsTotal + ")", "#ffe066");
-    if (v.hasGun && !p.gun) floatText("Flare gun!", "#ffffff");
-    if (v.hasSpear && !p.spear) floatText("Spear crafted!", "#ffffff");
+    if (v.hasGun && !p.gun) { floatText("Flare gun!", "#ffffff"); G.wpnHintUntil = performance.now() + 4000; }
+    if (v.hasSpear && !p.spear) { floatText("Spear crafted!", "#ffffff"); G.wpnHintUntil = performance.now() + 4000; }
     if (v.shelters.length > p.shelters) { floatText("Shelter built!", "#c8fa4b"); RUN.shelters++; }
   }
   G.inv = { wood: v.wood, food: v.food, water: v.water, ammo: v.ammo, parts: v.artifactsFound, gun: v.hasGun, spear: v.hasSpear, shelters: v.shelters.length };
@@ -2308,6 +2308,33 @@ function updateAudio(dt) {
     G.lastHealth = v.health;
   }
 }
+// Weapon panel: current weapon + rounds, red at 0, craft hint when unarmed, and a 4s "how to attack" line on pickup.
+const wpnPanel = document.getElementById("gunIndicator");
+const wpnMain = document.getElementById("wpnMain");
+const wpnHint = document.getElementById("wpnHint");
+const wpnCache = { text: "", empty: false, none: false, hint: false };
+function updateWeaponPanel(v) {
+  let text, empty = false, none = false;
+  if (v.hasGun) {
+    text = "🔫 Flare Gun " + v.ammo + "/∞" + (v.hasSpear ? "  ·  🗡 Spear" : "");
+    empty = v.ammo <= 0;
+  } else if (v.hasSpear) {
+    text = "🗡 Spear (unlimited)";
+  } else {
+    text = !isTouch ? "No weapon — press V to craft spear (15 wood)" : (innerWidth <= 700 && innerHeight <= 700) ? "No weapon — 🔨 craft spear (15 wood)" : "No weapon — tap 🔨 to craft a spear (15 wood)";
+    none = true;
+  }
+  if (text !== wpnCache.text) { wpnCache.text = text; wpnMain.textContent = text; }
+  if (empty !== wpnCache.empty) { wpnCache.empty = empty; wpnPanel.classList.toggle("empty", empty); }
+  if (none !== wpnCache.none) { wpnCache.none = none; wpnPanel.classList.toggle("none", none); }
+  const showHint = performance.now() < (G.wpnHintUntil || 0);
+  if (showHint !== wpnCache.hint) {
+    wpnCache.hint = showHint;
+    wpnHint.style.display = showHint ? "block" : "none";
+    wpnPanel.classList.toggle("fresh", showHint);
+    if (showHint) wpnHint.textContent = isTouch ? "Tap the 🔫 button = Attack" : "[F] or [Space] = Attack";
+  }
+}
 const LOW_STAT = 25;
 const statRows = ["health", "stamina", "hunger", "thirst"].map((stat) => ({ stat, el: document.querySelector('.bar-row[data-stat="' + stat + '"]'), low: false }));
 const spectatorEl = document.getElementById("spectatorBanner");
@@ -2332,10 +2359,7 @@ function updateHud() {
   document.getElementById("inv-water").textContent = v.water;
   document.getElementById("relics").textContent = "Parts " + v.artifactsFound + "/" + v.artifactsTotal;
   updateHeldWeapon(v);
-  const gunInd = document.getElementById("gunIndicator");
-  if (v.hasGun) { gunInd.textContent = "🔫 Flare Gun — Ammo " + v.ammo; gunInd.classList.remove("hidden"); }
-  else if (v.hasSpear) { gunInd.textContent = "🗡 Spear equipped"; gunInd.classList.remove("hidden"); }
-  else { gunInd.classList.add("hidden"); }
+  updateWeaponPanel(v);
   if (isTouch) document.getElementById("btnFire").classList.toggle("hidden", !(v.hasGun || v.hasSpear));
   if (boatSpot) { boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt; }
   const phase = v.isNight ? "Night" : v.time < 0.3 ? "Morning" : v.time < 0.6 ? "Midday" : "Evening";
@@ -2756,8 +2780,10 @@ function triggerCraftSpear() {
   sfxCraft();
 }
 function triggerAttack() {
-  if (G.view && G.view.hasGun) fireGun();
-  else if (G.view && G.view.hasSpear) meleeAttack();
+  const v = G.view;
+  if (!v) return;
+  if (v.hasGun && (v.ammo > 0 || !v.hasSpear)) fireGun(); // empty gun + spear: fall through to the spear
+  else if (v.hasSpear) meleeAttack();
 }
 window.addEventListener("keydown", (e) => {
   G.keys[e.key.toLowerCase()] = true;
