@@ -315,7 +315,7 @@ function loadCharacterTemplate(name, path) {
       model.rotation.y = MODEL_YAW_OFFSET;
       model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       const tpl = { scene: model, mixer: null, action: null, acts: null, state: "idle", lean: 0, spine: null };
-      model.traverse((o) => { if (!tpl.spine && /spine$/i.test(o.name)) tpl.spine = o; });
+      model.traverse((o) => { if (!tpl.spine && /spine$/i.test(o.name)) tpl.spine = o; if (!tpl.head && /head$/i.test(o.name)) tpl.head = o; });
       if (gltf.animations && gltf.animations.length) buildLocomotion(tpl, gltf.animations[0]);
       characterTemplates[name] = tpl;
       addRunClips();
@@ -387,16 +387,36 @@ function setLocomotion(tpl, want, speed) {
   if (acts.run) acts.run.setEffectiveTimeScale(THREE.MathUtils.clamp(speed / 7, 0.7, 1.25));
   tpl.sprintFx = sprintFx;
 }
+const STRETCH_SECS = 2.2;
+// The mixer only rewrites a bone when its animated value changes, so a held idle pose is never reset for us: an extra rotation has to
+// be removed explicitly (unless the mixer has already overwritten the bone, which we detect by comparing quaternions).
+function setBoneOffset(bone, ox, oz) {
+  const u = bone.userData.off || (bone.userData.off = { x: 0, z: 0, q: new THREE.Quaternion() });
+  if (u.x || u.z) {
+    if (bone.quaternion.equals(u.q)) { bone.rotation.x -= u.x; bone.rotation.z -= u.z; }
+    u.x = u.z = 0;
+  }
+  if (ox || oz) { bone.rotation.x += ox; bone.rotation.z += oz; u.x = ox; u.z = oz; }
+  u.q.copy(bone.quaternion);
+}
 function updateLocomotionFx(tpl, dt) {
   if (!tpl.acts) return;
   const target = tpl.sprintFx ? 0.12 : 0;
   tpl.lean += (target - tpl.lean) * (1 - Math.exp(-8 * dt));
   tpl.scene.rotation.x = tpl.lean;
-  const t = performance.now() / 1000, idleW = tpl.acts.idle.getEffectiveWeight();
-  if (tpl.spine && idleW > 0.01) { // breathing
-    tpl.spine.rotation.x += Math.sin(t * 1.9) * 0.014 * idleW;
-    tpl.spine.rotation.z += Math.sin(t * 0.95) * 0.008 * idleW;
+  // Standing still is a still pose. After a few idle seconds the character stretches once, then goes still again.
+  const idleW = tpl.acts.idle.getEffectiveWeight(), t = performance.now() / 1000;
+  if (tpl.state === "idle" && idleW > 0.99) tpl.idleT = (tpl.idleT || 0) + dt; else { tpl.idleT = 0; tpl.stretchT = -1; }
+  if (!(tpl.stretchT >= 0) && tpl.idleT > (tpl.nextStretch || (tpl.nextStretch = 6 + Math.random() * 5))) { tpl.stretchT = 0; tpl.idleT = 0; tpl.nextStretch = 8 + Math.random() * 6; }
+  let bell = 0, twist = 0;
+  if (tpl.stretchT >= 0) {
+    tpl.stretchT += dt;
+    const u = tpl.stretchT / STRETCH_SECS;
+    if (u >= 1) tpl.stretchT = -1;
+    else { bell = Math.pow(Math.sin(Math.PI * u), 2) * idleW; twist = Math.sin(u * Math.PI * 2); } // eases in and out, ends exactly at the idle pose
   }
+  if (tpl.spine) setBoneOffset(tpl.spine, -bell * 0.3, bell * twist * 0.08);
+  if (tpl.head) setBoneOffset(tpl.head, -bell * 0.25, 0);
   if (tpl.armSwing) tpl.armSwing(tpl.lean / 0.12, t);
 }
 let pendingCharacterKey = null;
