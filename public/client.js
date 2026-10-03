@@ -1412,6 +1412,10 @@ function updateMovement(dt) {
   const canSprint = G.sprint && stamina > 1 && moving && weak > 10;
   const speed = (canSprint ? 6.5 : 3.4) * weaknessMult;
   player.position.addScaledVector(move, speed * dt);
+  if (performance.now() < (G.lungeUntil || 0)) {
+    const lx = player.position.x + forward.x * 6 * dt, lz = player.position.z + forward.z * 6 * dt;
+    if (islandHeight(lx, lz) > -0.4) { player.position.x = lx; player.position.z = lz; }
+  }
   const h = islandHeight(player.position.x, player.position.z);
   if (h < -1.1) player.position.multiplyScalar(0.985);
   player.position.y = islandHeight(player.position.x, player.position.z);
@@ -1550,9 +1554,13 @@ function sfxGunFire() {
   playTone({ freq: 130, type: "sine", duration: 0.12, gain: 0.35, slideTo: 42 });
   playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 450, q: 0.4, gain: 0.12 });
 }
-function sfxEmptyGun() {
-  playNoiseBurst({ duration: 0.04, filterType: "highpass", freq: 1800, q: 2, gain: 0.2 });
+function sfxEmptyGun() { // dry "click-click"
+  playNoiseBurst({ duration: 0.04, filterType: "highpass", freq: 2200, q: 2, gain: 0.45 });
+  playTone({ freq: 900, type: "square", duration: 0.04, gain: 0.18, slideTo: 600 });
+  setTimeout(() => { playNoiseBurst({ duration: 0.04, filterType: "highpass", freq: 2200, q: 2, gain: 0.45 }); playTone({ freq: 700, type: "square", duration: 0.05, gain: 0.18, slideTo: 450 }); }, 110);
 }
+function sfxMiss() { playTone({ freq: 520, type: "triangle", duration: 0.16, gain: 0.2, slideTo: 260 }); }
+function sfxHit() { playTone({ freq: 880, type: "square", duration: 0.07, gain: 0.2, slideTo: 1320 }); }
 function sfxMelee() {
   playNoiseBurst({ duration: 0.1, filterType: "highpass", freq: 1200, q: 0.6, gain: 0.35 });
   playTone({ freq: 300, type: "sawtooth", duration: 0.12, gain: 0.2, slideTo: 150 });
@@ -1804,11 +1812,12 @@ const floaters = [];
 for (let i = 0; i < 10; i++) { const el = document.createElement("div"); el.className = "floater"; floatersEl.appendChild(el); floaters.push(el); }
 let floatNext = 0, lastFloatAt = 0, floatStack = 0;
 const _fv = new THREE.Vector3();
-function floatText(text, color) {
+function floatText(text, color, at) {
   if (!player) return;
   const now = performance.now();
   floatStack = now - lastFloatAt < 350 ? floatStack + 1 : 0; lastFloatAt = now;
-  _fv.set(player.position.x, player.position.y + 2.1, player.position.z).project(camera);
+  if (at) _fv.set(at.x, at.y + 1.8, at.z); else _fv.set(player.position.x, player.position.y + 2.1, player.position.z);
+  _fv.project(camera);
   const el = floaters[floatNext++ % floaters.length];
   el.textContent = text; el.style.color = color;
   el.style.left = (_fv.x * 0.5 + 0.5) * innerWidth + "px";
@@ -2140,12 +2149,33 @@ function checkWrongSideShelter(now) {
   }
 }
 
+// Crosshair: only while the flare gun is equipped; flashes on a hit.
+const crosshairEl = document.getElementById("crosshair");
+let crosshairShown = null, crosshairHitUntil = 0;
+function updateCrosshair() {
+  const show = !!(G.view && G.view.hasGun);
+  if (show !== crosshairShown) { crosshairShown = show; crosshairEl.style.display = show ? "block" : "none"; }
+  crosshairEl.classList.toggle("hit", performance.now() < crosshairHitUntil);
+}
+function flashCrosshair() { crosshairHitUntil = performance.now() + 180; }
+// Creatures killed by the spear get shoved back for a moment before they vanish.
+const knockbacks = [];
+function updateKnockbacks(dt) {
+  const now = performance.now();
+  for (let i = knockbacks.length - 1; i >= 0; i--) {
+    const k = knockbacks[i], left = (k.until - now) / 250;
+    if (left <= 0) { scene.remove(k.obj); knockbacks.splice(i, 1); continue; }
+    k.obj.position.x += k.vx * dt * left; k.obj.position.z += k.vz * dt * left;
+    k.obj.scale.setScalar(Math.max(0.05, k.s * (0.55 + 0.45 * left)));
+  }
+}
+const MELEE_RANGE = 3.2;
 const raycaster = new THREE.Raycaster();
 let lastShotAt = 0;
 function fireGun() {
   const now = performance.now();
   if (now - lastShotAt < 600) return;
-  if (!G.view || G.view.ammo <= 0) { sfxEmptyGun(); showHint("Out of ammo — find more."); return; }
+  if (!G.view || G.view.ammo <= 0) { sfxEmptyGun(); showHint("Out of ammo — find more!"); G.wpnHintUntil = 0; return; }
   lastShotAt = now;
   sfxGunFire();
   kickWeapon();
@@ -2156,10 +2186,13 @@ function fireGun() {
   raycaster.far = 26;
   const targets = creatures.concat(guards);
   const hits = raycaster.intersectObjects(targets, true);
+  let landed = false;
   if (hits.length) {
     let obj = hits[0].object;
     while (obj.parent && targets.indexOf(obj) === -1) obj = obj.parent;
     if (targets.indexOf(obj) !== -1) {
+      landed = true;
+      flashCrosshair(); sfxHit(); floatText("Hit!", "#ffd24a", obj.position);
       obj.userData.health = (obj.userData.health || 1) - 1;
       if (obj.userData.health <= 0) {
         let idx = creatures.indexOf(obj);
@@ -2171,6 +2204,7 @@ function fireGun() {
       }
     }
   }
+  if (!landed) { sfxMiss(); showHint("Missed!"); }
   const flash = document.getElementById("gunFlash");
   if (flash) {
     flash.style.transition = "none";
@@ -2185,7 +2219,7 @@ function meleeAttack() {
   lastMeleeAt = now;
   const forward = new THREE.Vector3(Math.sin(G.yaw), 0, Math.cos(G.yaw));
   const targets = creatures.concat(guards);
-  let hit = null, bestD = 2.6;
+  let hit = null, bestD = MELEE_RANGE;
   for (const t of targets) {
     const toT = new THREE.Vector3(t.position.x - player.position.x, 0, t.position.z - player.position.z);
     const d = toT.length();
@@ -2195,12 +2229,20 @@ function meleeAttack() {
     }
   }
   if (hit) {
-    let idx = creatures.indexOf(hit);
-    if (idx !== -1) { scene.remove(hit); creatures.splice(idx, 1); registerKill(); }
+    let idx = creatures.indexOf(hit), gone = false;
+    if (idx !== -1) { creatures.splice(idx, 1); gone = true; }
     else {
       idx = guards.indexOf(hit);
-      if (idx !== -1) { scene.remove(hit); guards.splice(idx, 1); registerKill(); }
+      if (idx !== -1) { guards.splice(idx, 1); gone = true; }
     }
+    if (gone) {
+      registerKill();
+      const dx = hit.position.x - player.position.x, dz = hit.position.z - player.position.z, l = Math.hypot(dx, dz) || 1;
+      knockbacks.push({ obj: hit, vx: dx / l * 14, vz: dz / l * 14, until: now + 250, s: hit.scale.x || 1 });
+    }
+    sfxHit();
+    floatText("-1 HP", "#ff8a4a", hit.position);
+    G.lungeUntil = now + 250; // step into the strike
   }
   sfxMelee();
   swingWeapon();
@@ -3201,6 +3243,8 @@ function animate() {
   updateInteraction();
   nearestThreatDist = Infinity;
   updateCreatures(dt);
+  updateKnockbacks(dt);
+  updateCrosshair();
   updateGuards(dt);
   updateFear(dt);
   updateAudio(dt);
