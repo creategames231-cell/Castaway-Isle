@@ -314,14 +314,11 @@ function loadCharacterTemplate(name, path) {
       model.position.y -= box2.min.y;
       model.rotation.y = MODEL_YAW_OFFSET;
       model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-      const tpl = { scene: model, mixer: null, action: null };
-      if (gltf.animations && gltf.animations.length) {
-        tpl.mixer = new THREE.AnimationMixer(model);
-        tpl.action = tpl.mixer.clipAction(gltf.animations[0]);
-        tpl.action.play();
-        tpl.action.paused = true;
-      }
+      const tpl = { scene: model, mixer: null, action: null, acts: null, state: "idle", lean: 0, spine: null };
+      model.traverse((o) => { if (!tpl.spine && /spine$/i.test(o.name)) tpl.spine = o; });
+      if (gltf.animations && gltf.animations.length) buildLocomotion(tpl, gltf.animations[0]);
       characterTemplates[name] = tpl;
+      addRunClips();
     },
     undefined,
     (err) => console.warn(name + " character failed to preload, using placeholder", err)
@@ -329,7 +326,79 @@ function loadCharacterTemplate(name, path) {
 }
 loadCharacterTemplate("castaway", "/models/castaway.glb");
 loadCharacterTemplate("castaway2", "/models/castaway2.glb");
-loadCharacterTemplate("castaway-running", "/models/castaway-running.glb");
+// The male run cycle lives in castaway-running.glb. It shares the castaway skeleton, so the clip is bound straight onto the
+// castaway model: no model swap while sprinting (no flicker, the held weapon stays attached).
+let maleRunClip = null;
+gltfLoader.load("/models/castaway-running.glb", (gltf) => {
+  maleRunClip = gltf.animations.find((a) => /run/i.test(a.name)) || null;
+  addRunClips();
+}, undefined, (err) => console.warn("run animation failed to load", err));
+function addRunClips() {
+  const tpl = characterTemplates["castaway"];
+  if (!maleRunClip || !tpl || !tpl.acts || tpl.acts.run) return;
+  const run = tpl.mixer.clipAction(maleRunClip);
+  run.play(); run.enabled = false;
+  tpl.acts.run = run;
+}
+// Idle = the walk clip frozen at its legs-together "passing" frame. Idle / walk / run are cross-faded (0.2s) instead of pausing the walk.
+function buildLocomotion(tpl, walkClip) {
+  const mixer = tpl.mixer = new THREE.AnimationMixer(tpl.scene);
+  const walk = mixer.clipAction(walkClip);
+  walk.play();
+  let footL = null, footR = null, handL = null, handR = null, hips = null;
+  tpl.scene.traverse((o) => {
+    if (/LeftFoot$/.test(o.name)) footL = o; else if (/RightFoot$/.test(o.name)) footR = o;
+    else if (/LeftHand$/.test(o.name)) handL = o; else if (/RightHand$/.test(o.name)) handR = o;
+    else if (/Hips$/.test(o.name)) hips = o;
+  });
+  let tPass = 0;
+  if (footL && footR) {
+    let best = Infinity; const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hp = new THREE.Vector3();
+    for (let i = 0; i < 48; i++) {
+      const t = (i / 48) * walkClip.duration;
+      mixer.setTime(t); tpl.scene.updateMatrixWorld(true);
+      footL.getWorldPosition(a); footR.getWorldPosition(b);
+      let d = a.distanceTo(b); // legs together...
+      if (handL && handR && hips) { hips.getWorldPosition(hp); handL.getWorldPosition(c); d += hp.distanceTo(c); handR.getWorldPosition(c); d += hp.distanceTo(c); } // ...and arms by the body
+      if (d < best) { best = d; tPass = t; }
+    }
+  }
+  const idle = mixer.clipAction(walkClip.clone());
+  idle.play();
+  mixer.setTime(0);
+  idle.time = tPass; idle.paused = true;
+  // actions keep weight 1; crossFadeTo ramps their influence. Inactive ones are simply disabled.
+  walk.enabled = false; idle.enabled = true;
+  tpl.action = walk;
+  tpl.acts = { idle, walk, run: null };
+  tpl.state = "idle";
+}
+// state: "idle" | "walk" | "run". Without a run clip (female) run = fast walk + forward lean + bigger arm swing.
+function setLocomotion(tpl, want, speed) {
+  const acts = tpl.acts; if (!acts) return;
+  const sprintFx = want === "run" && !acts.run;
+  const state = sprintFx ? "walk" : want;
+  if (state !== tpl.state) {
+    const from = acts[tpl.state], to = acts[state];
+    if (from && to) { to.enabled = true; from.crossFadeTo(to, 0.2, false); }
+    tpl.state = state;
+  }
+  if (acts.walk) acts.walk.setEffectiveTimeScale(sprintFx ? 1.7 : THREE.MathUtils.clamp(speed / 3.6, 0.55, 1.4));
+  if (acts.run) acts.run.setEffectiveTimeScale(THREE.MathUtils.clamp(speed / 7, 0.7, 1.25));
+  tpl.sprintFx = sprintFx;
+}
+function updateLocomotionFx(tpl, dt) {
+  if (!tpl.acts) return;
+  const target = tpl.sprintFx ? 0.12 : 0;
+  tpl.lean += (target - tpl.lean) * (1 - Math.exp(-8 * dt));
+  tpl.scene.rotation.x = tpl.lean;
+  const t = performance.now() / 1000, idleW = tpl.acts.idle.getEffectiveWeight();
+  if (tpl.spine && idleW > 0.01) { // breathing
+    tpl.spine.rotation.x += Math.sin(t * 1.9) * 0.014 * idleW;
+    tpl.spine.rotation.z += Math.sin(t * 0.95) * 0.008 * idleW;
+  }
+  if (tpl.armSwing) tpl.armSwing(tpl.lean / 0.12, t);
+}
 let pendingCharacterKey = null;
 let attachedCharacterKey = null;
 function attachCharacterModel(g, key) {
@@ -339,6 +408,13 @@ function attachCharacterModel(g, key) {
   g.add(tpl.scene);
   playerMixer = tpl.mixer;
   playerWalkAction = tpl.action;
+  if (tpl.acts) { // start every (re)attach from a clean idle pose
+    tpl.state = "idle";
+    for (const k of ["idle", "walk", "run"]) {
+      const a = tpl.acts[k]; if (!a) continue;
+      a.stopFading(); a.weight = 1; a.enabled = k === "idle";
+    }
+  }
   const ud = { legL: null, legR: null, armL: null, armR: null, leftArm: null, leftForeArm: null, leftHand: null };
   const armBoneNames = ["LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand"];
   tpl.scene.traverse((o) => {
@@ -1407,7 +1483,8 @@ function updateMovement(dt) {
       sitSeat.rotation.y = G.yaw;
       scene.add(sitSeat);
     }
-    if (playerMixer && playerWalkAction) playerWalkAction.paused = true;
+    const sitTpl = characterTemplates[attachedCharacterKey];
+    if (sitTpl && sitTpl.acts) { setLocomotion(sitTpl, "idle", 0); playerMixer.update(dt); updateLocomotionFx(sitTpl, dt); }
     return { sprinting: false, resting: false, sitting: true };
   }
   if (sitSeat) { scene.remove(sitSeat); sitSeat = null; }
@@ -1466,18 +1543,14 @@ function updateMovement(dt) {
     player.userData.legL.rotation.x = swing; player.userData.legR.rotation.x = -swing;
     player.userData.armL.rotation.x = -swing; player.userData.armR.rotation.x = swing;
   }
-  if (G.character === "castaway" && characterTemplates["castaway-running"] && attachedCharacterKey) {
-    const desiredKey = canSprint ? "castaway-running" : "castaway";
-    if (desiredKey !== attachedCharacterKey) {
-      attachCharacterModel(player, desiredKey);
-      if (G.view) updateHeldWeapon(G.view);
-    }
-  }
-  if (playerMixer) {
-    if (playerWalkAction) {
-      playerWalkAction.paused = !moving;
-      playerMixer.timeScale = (canSprint && attachedCharacterKey !== "castaway-running") ? 1.7 : 1.0;
-    }
+  const curTpl = characterTemplates[attachedCharacterKey];
+  if (playerMixer && curTpl && curTpl.acts) {
+    const spd = Math.hypot(vel.x, vel.z);
+    const want = canSprint && spd > 4.2 ? "run" : (moving || spd > 0.9) ? "walk" : "idle";
+    setLocomotion(curTpl, want, spd);
+    playerMixer.update(dt);
+    updateLocomotionFx(curTpl, dt);
+  } else if (playerMixer) {
     playerMixer.update(dt);
   }
   if (moving) {
