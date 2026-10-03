@@ -4,6 +4,28 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Castaway Isle</title>
+    <!-- the import map must come BEFORE any modulepreload, or the preloaded modules cannot resolve "three" (breaks on reload) -->
+    <script type="importmap">
+      { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+    <!-- start fetching everything the menu needs in parallel, before any script runs -->
+    <link rel="preconnect" href="https://unpkg.com" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/build/three.module.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/utils/BufferGeometryUtils.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/shaders/CopyShader.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/Pass.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/MaskPass.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/RenderPass.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/shaders/LuminosityHighPassShader.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/OutputPass.js" crossorigin />
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/examples/jsm/shaders/OutputShader.js" crossorigin />
+    <link rel="modulepreload" href="/client.js" />
+    <link rel="preload" href="/models/menu-castaway2.glb" as="fetch" crossorigin />
+    <link rel="preload" href="/models/menu-castaway.glb" as="fetch" crossorigin />
     <meta property="og:title" content="Castaway Isle" />
     <meta property="og:description" content="Survive 7 days across two very different islands, recover the relics you need to escape, and ride out the storms and the nights." />
     <style>
@@ -203,6 +225,8 @@
       .touch #btnPauseMenu { left:calc(24px + env(safe-area-inset-left)) !important; bottom:calc(154px + env(safe-area-inset-bottom)) !important; }
       @media (max-height: 500px) { .touch #btnPauseMenu { bottom:calc(134px + env(safe-area-inset-bottom)) !important; } }
       /* main menu: the beach scene shows through, so the panels get a soft glass backing for legibility */
+      /* instant first paint: a CSS sunset that matches the 3D scene, shown until the WebGL canvas fades in over it */
+      #app.menu-bg { background:radial-gradient(circle at 26% 61%, rgba(255,226,180,.95) 0%, rgba(255,190,120,.45) 7%, rgba(255,160,100,0) 24%), linear-gradient(180deg, #1c2b5c 0%, #5f4082 24%, #b4739a 44%, #ff9a5c 61%, #20405e 62%, #14425f 70%, #e2c28c 74%, #b9894f 100%); }
       .menu-bg #overlay { background:linear-gradient(180deg, rgba(6,8,14,.2) 0%, rgba(6,8,14,.05) 45%, rgba(6,8,14,.5) 100%); }
       .menu-bg .screen { background:rgba(8,10,16,.52); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); border:1px solid rgba(255,255,255,.1); border-radius:20px; box-shadow:0 10px 40px rgba(0,0,0,.4); }
       .menu-bg #screen-menu h1 { font-size:46px; letter-spacing:.05em; text-shadow:0 2px 18px rgba(255,150,80,.6), 0 2px 4px rgba(0,0,0,.7); }
@@ -211,7 +235,7 @@
     </style>
   </head>
   <body>
-    <div id="app">
+    <div id="app" class="menu-bg">
       <div id="overlay">
         <div class="screen" id="screen-menu">
           <h1>Castaway Isle</h1>
@@ -429,9 +453,6 @@
       <div class="hud" id="help">WASD/Arrows move · Shift sprint · E interact · 1 eat · 2 drink · B build shelter/boat · C sit · V craft spear · Click/F attack · Esc pause menu</div>
       <button class="hud" id="btnPauseMenu" style="pointer-events:auto; bottom:14px; left:14px; background:rgba(0,0,0,.45); border:1px solid rgba(255,255,255,.3); color:#f4f4f5; border-radius:8px; padding:8px 12px; font-size:12px; cursor:pointer;">☰ Menu</button>
     </div>
-    <script type="importmap">
-      { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
-    </script>
     <script type="module" src="/client.js"></script>
   </body>
 </html>

@@ -4,7 +4,6 @@ import { EffectComposer } from "https://unpkg.com/three@0.160.0/examples/jsm/pos
 import { RenderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/OutputPass.js";
-import { clone as skeletonClone } from "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
 const LEVEL_COUNT = { 1: 2, 2: 3, 3: 6 };
@@ -282,6 +281,22 @@ document.addEventListener("click", () => initAudioGraph(), { once: true });
 
 let nearestThreatDist = Infinity;
 const gltfLoader = new GLTFLoader();
+// Game models (~45 MB) are queued until the menu characters are on screen (or 3s pass / New Game is opened),
+// so the first paint is never stuck behind them.
+const deferredGameLoads = [];
+let gameAssetsReleased = false;
+const _gltfLoad = gltfLoader.load.bind(gltfLoader);
+gltfLoader.load = (url, ...rest) => {
+  if (gameAssetsReleased || url.indexOf("/menu-") !== -1) return _gltfLoad(url, ...rest);
+  deferredGameLoads.push(() => _gltfLoad(url, ...rest));
+};
+function releaseGameAssets() {
+  if (gameAssetsReleased) return;
+  gameAssetsReleased = true;
+  for (const run of deferredGameLoads) run();
+  deferredGameLoads.length = 0;
+}
+setTimeout(releaseGameAssets, 3000);
 let playerMixer = null, playerWalkAction = null;
 
 const characterTemplates = {};
@@ -2822,6 +2837,7 @@ document.addEventListener("mousemove", (e) => {
 
 function showScreen(id) {
   setMenuMode(MENU_SCREENS.has(id));
+  if (id === "screen-newgame") releaseGameAssets(); // the player is about to start: make sure the game models are on their way
   document.querySelectorAll("#overlay > .screen").forEach((el) => el.classList.add("hidden"));
   const el = document.getElementById(id);
   if (el) el.classList.remove("hidden");
@@ -3027,34 +3043,36 @@ function buildMenuScene() {
   menu.cam.position.set(0, 1.7, 10);
   menu.ready = true;
 }
-// the two castaways: clones of the already-loaded game templates (no extra download)
-function addMenuCharacters() {
-  if (menu.chars.length >= 2) return;
-  for (const [key, side] of [["castaway2", -1], ["castaway", 1]]) {
-    const tpl = characterTemplates[key];
-    if (!tpl || menu.chars.some((c) => c.userData.key === key)) continue;
-    const model = skeletonClone(tpl.scene);
-    const wrap = new THREE.Group();
-    wrap.add(model);
-    model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
-    // skinned meshes: the plain bounding box ignores the skeleton, so measure the real (precise) posed size
-    wrap.updateMatrixWorld(true);
-    const size0 = new THREE.Box3().setFromObject(wrap, true).getSize(new THREE.Vector3());
-    model.scale.multiplyScalar(MENU_CHAR_HEIGHT / Math.max(size0.y, 0.0001));
-    wrap.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(wrap, true), ctr = box.getCenter(new THREE.Vector3());
-    wrap.position.set(-ctr.x, -box.min.y, -ctr.z);
-    const holder = new THREE.Group(); holder.add(wrap);
-    holder.userData = { side, key, mixer: null, phase: Math.random() * 6 };
-    if (tpl.action) {
-      const m = new THREE.AnimationMixer(model), a = m.clipAction(tpl.action.getClip());
-      a.play(); a.paused = true; a.time = 0; m.update(0);
-      holder.userData.mixer = m;
-    }
-    menu.scene.add(holder);
-    menu.chars.push(holder);
+// the two castaways: small (~1-2 MB) menu copies of the game models, loaded first and popped in when ready
+const MENU_MODELS = [["castaway2", -1, "/models/menu-castaway2.glb"], ["castaway", 1, "/models/menu-castaway.glb"]];
+function addMenuCharacter(gltf, key, side) {
+  const model = gltf.scene, wrap = new THREE.Group();
+  wrap.add(model);
+  model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
+  if (gltf.animations && gltf.animations.length) { // hold the first frame of the clip as a relaxed standing pose
+    const m = new THREE.AnimationMixer(model), a = m.clipAction(gltf.animations[0]);
+    a.play(); a.paused = true; a.time = 0; m.update(0);
   }
+  // skinned meshes: the plain bounding box ignores the skeleton, so measure the real (precise) posed size
+  wrap.updateMatrixWorld(true);
+  const size0 = new THREE.Box3().setFromObject(wrap, true).getSize(new THREE.Vector3());
+  model.scale.multiplyScalar(MENU_CHAR_HEIGHT / Math.max(size0.y, 0.0001));
+  wrap.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(wrap, true), ctr = box.getCenter(new THREE.Vector3());
+  wrap.position.set(-ctr.x, -box.min.y, -ctr.z);
+  const holder = new THREE.Group();
+  holder.add(wrap);
+  holder.userData = { side, key, s: 1, appear: 0, phase: Math.random() * 6 };
+  holder.scale.setScalar(0.001);
+  menu.scene.add(holder);
+  menu.chars.push(holder);
   layoutMenu();
+  if (menu.chars.length >= 2) releaseGameAssets();
+}
+function loadMenuCharacters() {
+  for (const [key, side, url] of MENU_MODELS) {
+    gltfLoader.load(url, (gltf) => addMenuCharacter(gltf, key, side), undefined, (err) => { console.warn(key + " menu model failed to load", err); releaseGameAssets(); });
+  }
 }
 function addMenuTrees() {
   if (menu.trees || !propTemplates.tree) return;
@@ -3076,7 +3094,7 @@ function layoutMenu() {
   const s = portrait ? Math.min(1, aspect * 1.7) : 1;
   for (const c of menu.chars) {
     c.userData.baseX = c.userData.side * xOff;
-    c.scale.setScalar(s);
+    c.userData.s = s;
     c.position.set(c.userData.baseX, 0, portrait ? 1.5 : 0);
     c.rotation.y = -c.userData.side * 0.42;
   }
@@ -3087,7 +3105,8 @@ function menuFrame(dt) {
   if (!menu.ready) return;
   menu.t += dt;
   const t = menu.t;
-  addMenuCharacters(); addMenuTrees();
+  addMenuTrees();
+  if (!menu.shown) { menu.shown = true; renderer.domElement.style.opacity = "1"; } // fade the 3D scene in over the CSS sunset
   // waves
   const pa = menu.water.geometry.attributes.position, base = menu.waterBase;
   for (let i = 0; i < pa.count; i++) {
@@ -3104,13 +3123,13 @@ function menuFrame(dt) {
     if (dp.array[i * 3 + 1] > 6) dp.array[i * 3 + 1] = 0;
   }
   dp.needsUpdate = true;
-  // characters breathe + sway a little
+  // characters pop in, then breathe + sway a little
   for (const c of menu.chars) {
     const u = c.userData, b = Math.sin(t * 1.6 + u.phase);
-    c.scale.y = (c.scale.x) * (1 + b * 0.006);
+    u.appear = Math.min(1, u.appear + dt / 0.8);
+    const e = 1 - Math.pow(1 - u.appear, 3), sc = u.s * (0.55 + 0.45 * e) * Math.max(e, 0.001);
+    c.scale.set(sc, sc * (1 + b * 0.006), sc);
     c.rotation.z = Math.sin(t * 0.7 + u.phase) * 0.012;
-    c.position.y = 0;
-    if (u.mixer) u.mixer.update(0);
   }
   // camera drifts slowly
   menu.cam.position.set(Math.sin(t * 0.12) * 0.9, menu.camY + Math.sin(t * 0.17) * 0.12, 10);
@@ -3120,7 +3139,10 @@ function menuFrame(dt) {
 function setMenuMode(on) {
   G.menuMode = on;
   app.classList.toggle("menu-bg", on);
+  if (!on) renderer.domElement.style.opacity = "1";
 }
+renderer.domElement.style.opacity = "0"; // no black WebGL flash: the CSS sunset shows until the first menu frame
+renderer.domElement.style.transition = "opacity .7s ease";
 buildMenuScene();
 window.addEventListener("resize", layoutMenu);
 layoutMenu();
@@ -3196,3 +3218,4 @@ function animate() {
 connect();
 showScreen("screen-menu");
 menuLoop();
+loadMenuCharacters();
