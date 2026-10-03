@@ -9,6 +9,7 @@ const SHELTER_WOOD_COST = 18;
 const RESTORE = { food: 28, water: 32 };
 const CONSUME_COST = { food: 3, water: 8 };
 const SPEAR_WOOD_COST = 15;
+const DODGE_STAMINA_COST = 15;
 const HIT_COOLDOWN = 2;
 // Survival pacing (game seconds). Was 1200 / 300 / 16 / 1, which emptied thirst in 5 minutes and stamina in 6s of sprinting.
 const HUNGER_EMPTY_SECS = 1800;
@@ -86,6 +87,9 @@ export function validateAction(state, playerId, action) {
       if (state.ammo <= 0) return { ok: false, error: "no ammo" };
       return { ok: true };
     case "pickup_ammo":
+      return { ok: true };
+    case "dodge":
+      if (state.stamina < DODGE_STAMINA_COST) return { ok: false, error: "too exhausted" };
       return { ok: true };
     case "craft_spear":
       if (state.hasSpear) return { ok: false, error: "already have spear" };
@@ -232,6 +236,10 @@ export function applyAction(state, playerId, action) {
   }
   if (action.type === "fire_gun") {
     s.ammo = Math.max(0, s.ammo - 1);
+    return s;
+  }
+  if (action.type === "dodge") {
+    s.stamina = clamp(s.stamina - DODGE_STAMINA_COST, 0, 100);
     return s;
   }
   if (action.type === "pickup_ammo") {

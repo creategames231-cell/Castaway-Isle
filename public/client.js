@@ -1442,6 +1442,15 @@ function updateMovement(dt) {
     const step = Math.min(dv, (braking ? MOVE_DECEL : MOVE_ACCEL) * dt);
     vel.x += (dvx / dv) * step; vel.z += (dvz / dv) * step;
   }
+  if (performance.now() < (G.dodgeUntil || 0) && G.dodgeDir) {
+    const nx = player.position.x + G.dodgeDir.x * DODGE_SPEED * dt, nz = player.position.z + G.dodgeDir.z * DODGE_SPEED * dt;
+    if (islandHeight(nx, nz) > -0.4) { vel.x = G.dodgeDir.x * DODGE_SPEED; vel.z = G.dodgeDir.z * DODGE_SPEED; }
+    else { vel.x = vel.z = 0; G.dodgeUntil = 0; }
+  } else if (G.dodgeDir) { // dash over: drop back to normal speed so it doesn't slide on
+    G.dodgeDir = null;
+    const sp = Math.hypot(vel.x, vel.z);
+    if (sp > speed * 0.5) { vel.x *= speed * 0.5 / sp; vel.z *= speed * 0.5 / sp; }
+  }
   player.position.x += vel.x * dt; player.position.z += vel.z * dt;
   if (performance.now() < (G.lungeUntil || 0)) {
     const lx = player.position.x + forward.x * 6 * dt, lz = player.position.z + forward.z * 6 * dt;
@@ -1565,6 +1574,7 @@ function updateInteraction() {
 let lastDamageSent = 0;
 function sendDamage(kind, from) {
   const now = performance.now();
+  if (now < (G.dodgeSafeUntil || 0)) { floatText("Dodged!", "#9be7ff"); return; }
   if (now - lastDamageSent < 2000) return;
   lastDamageSent = now;
   if (from) { G.hitX = from.x; G.hitZ = from.z; G.hitUntil = now + 1400; }
@@ -2206,7 +2216,7 @@ let lastShotAt = 0;
 function fireGun() {
   const now = performance.now();
   if (now - lastShotAt < 600) return;
-  if (!G.view || G.view.ammo <= 0) { sfxEmptyGun(); showHint("Out of ammo — find more!"); G.wpnHintUntil = 0; return; }
+  if (!G.view || !(G.view.ammo > 0)) { sfxEmptyGun(); showHint("Out of ammo — find more!"); G.wpnHintUntil = 0; return; }
   lastShotAt = now;
   sfxGunFire();
   kickWeapon();
@@ -2861,6 +2871,27 @@ function triggerCraftSpear() {
   send({ type: "action", action: { type: "craft_spear" } });
   sfxCraft();
 }
+// Dodge: 0.3s forward dash, costs 15 stamina (server-checked), 1.2s cooldown, no damage while dashing.
+const DODGE_MS = 300, DODGE_COOLDOWN_MS = 1200, DODGE_STAMINA = 15, DODGE_SPEED = 13;
+function sfxDodge() { playNoiseBurst({ duration: 0.22, filterType: "bandpass", freq: 700, q: 0.8, gain: 0.3 }); playTone({ freq: 400, type: "sine", duration: 0.18, gain: 0.12, slideTo: 200 }); }
+function triggerDodge() {
+  const now = performance.now(), v = G.view;
+  if (!v || !player || G.paused || G.sitting || G.escaping || v.gameOver) return;
+  if (now - (G.lastDodgeAt || -1e9) < DODGE_COOLDOWN_MS) return;
+  if (v.stamina < DODGE_STAMINA) { sfxDenied(); showHint("Too tired to dodge"); return; }
+  G.lastDodgeAt = now; G.dodgeUntil = now + DODGE_MS; G.dodgeSafeUntil = now + DODGE_MS + 120; // small grace so a laggy frame can't eat the i-frames
+  const f = new THREE.Vector3(Math.sin(G.yaw), 0, Math.cos(G.yaw)), r = new THREE.Vector3(-f.z, 0, f.x), m = new THREE.Vector3();
+  if (G.keys["w"] || G.keys["arrowup"]) m.add(f);
+  if (G.keys["s"] || G.keys["arrowdown"]) m.sub(f);
+  if (G.keys["d"] || G.keys["arrowright"]) m.add(r);
+  if (G.keys["a"] || G.keys["arrowleft"]) m.sub(r);
+  if (isTouch) { m.addScaledVector(f, -joystickVec.y); m.addScaledVector(r, joystickVec.x); }
+  m.y = 0;
+  if (m.lengthSq() < 0.04) m.copy(f); else m.normalize();
+  G.dodgeDir = { x: m.x, z: m.z };
+  send({ type: "action", action: { type: "dodge" } });
+  sfxDodge();
+}
 function triggerAttack() {
   const v = G.view;
   if (!v) return;
@@ -2878,6 +2909,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "v") triggerCraftSpear();
   if (e.key.toLowerCase() === "t" && T.active && !G.paused) endTutorial(true);
   if ((e.key.toLowerCase() === "f" || e.key === " ") && G.view && (G.view.hasGun || G.view.hasSpear)) { e.preventDefault(); triggerAttack(); }
+  if ((e.key === "Control" || e.key === "Alt") && !e.repeat && started) { e.preventDefault(); triggerDodge(); }
   if (e.key === "Escape" && started && !G.escaping) { togglePauseMenu(); }
 });
 window.addEventListener("keyup", (e) => { G.keys[e.key.toLowerCase()] = false; if (e.key === "Shift") G.sprint = false; });
