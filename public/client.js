@@ -1461,7 +1461,7 @@ function updateCamera() {
   }
   camera.position.set(camX, camY, camZ);
   camera.lookAt(player.position.x, player.position.y + 1.3, player.position.z);
-  player.rotation.y = G.yaw;
+  player.rotation.y = G.yaw + (G.relYaw || 0);
 }
 
 let sitSeat = null;
@@ -1471,10 +1471,21 @@ function createSitSeat() {
   log.position.y = 0.2;
   return shadowify(log);
 }
-const WALK_SPEED = 4.0, SPRINT_SPEED = 7.5, MOVE_ACCEL = 12, MOVE_DECEL = 16;
+const WALK_SPEED = 4.0, SPRINT_SPEED = 7.5, MOVE_ACCEL = 12, MOVE_DECEL = 16, TURN_RATE = 12;
+// The body turns toward where it is actually travelling (relative to the camera yaw) at TURN_RATE, instead of always facing the camera.
+// While idle, or just after an attack, it eases back to facing the camera so aiming and the held weapon stay lined up.
+function updateFacing(dt, vel) {
+  const spd = Math.hypot(vel.x, vel.z), now = performance.now();
+  const attacking = now < (weaponSwingUntil + 350) || now < (weaponKickUntil + 350);
+  let target = 0;
+  if (spd > 0.6 && !attacking) target = wrapPi(Math.atan2(vel.x, vel.z) - G.yaw);
+  const cur = G.relYaw || 0, diff = wrapPi(target - cur);
+  G.relYaw = wrapPi(cur + diff * (1 - Math.exp(-TURN_RATE * dt)));
+}
 function updateMovement(dt) {
   if (G.sitting) {
     if (G.vel) G.vel.x = G.vel.z = 0;
+    updateFacing(dt, { x: 0, z: 0 });
     player.scale.y = THREE.MathUtils.lerp(player.scale.y, 0.82, 0.18);
     player.rotation.x = THREE.MathUtils.lerp(player.rotation.x, 0.26, 0.18);
     if (!sitSeat) {
@@ -1543,6 +1554,7 @@ function updateMovement(dt) {
     player.userData.legL.rotation.x = swing; player.userData.legR.rotation.x = -swing;
     player.userData.armL.rotation.x = -swing; player.userData.armR.rotation.x = swing;
   }
+  updateFacing(dt, vel);
   const curTpl = characterTemplates[attachedCharacterKey];
   if (playerMixer && curTpl && curTpl.acts) {
     const spd = Math.hypot(vel.x, vel.z);
@@ -3156,7 +3168,7 @@ document.getElementById("begin").addEventListener("click", () => {
   setMenuMode(false);
   startTutorial();
   resetExploration();
-  G.inv = null; G.sprintingNow = false; G.vel = null;
+  G.inv = null; G.sprintingNow = false; G.vel = null; G.relYaw = 0;
   resetRunStats();
   send({ type: "reset" });
   send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap } });
