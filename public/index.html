@@ -243,6 +243,24 @@
       .menu-bg #screen-menu h1 { font-size:46px; letter-spacing:.05em; text-shadow:0 2px 18px rgba(255,150,80,.6), 0 2px 4px rgba(0,0,0,.7); }
       @media (max-aspect-ratio: 1/1) { .menu-bg #overlay { align-items:flex-start; padding-top:4vh; } .menu-bg #screen-menu h1 { font-size:36px; } }
       .hidden { display:none !important; }
+    
+      /* ── UI polish ── */
+      .screen:not(.hidden) { animation: screenIn .38s cubic-bezier(.2,.8,.2,1) both; }
+      @keyframes screenIn { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+      #overlay h1 { font-size:34px; font-weight:800; background:linear-gradient(180deg,#fff 30%,#b9c9a0); -webkit-background-clip:text; background-clip:text; color:transparent; text-shadow:none; filter:drop-shadow(0 2px 12px rgba(200,250,75,.18)); }
+      .menu-btn, .pick-btn, #begin, #tutSkip { transition:transform .14s ease, border-color .14s ease, background .14s ease, box-shadow .14s ease, filter .14s ease; }
+      .menu-btn:hover { box-shadow:0 6px 18px rgba(0,0,0,.45), 0 0 0 1px rgba(200,250,75,.25); }
+      .menu-btn.primary:hover, #begin:not(:disabled):hover { filter:brightness(1.08); transform:translateY(-1px); box-shadow:0 6px 22px rgba(200,250,75,.28); }
+      .menu-btn:active, .pick-btn:active, #begin:active { transform:translateY(1px) scale(.98); }
+      .pick-btn.selected { box-shadow:0 0 0 1px var(--accent), 0 6px 20px rgba(200,250,75,.15); }
+      button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+      .bar { position:relative; box-shadow:inset 0 1px 2px rgba(0,0,0,.5); }
+      .bar::after { content:""; position:absolute; left:0; right:0; top:0; height:50%; background:linear-gradient(rgba(255,255,255,.3), rgba(255,255,255,0)); border-radius:7px 7px 0 0; pointer-events:none; }
+      #stats, #inventory, #objective, #daynight, #relics { box-shadow:0 4px 16px rgba(0,0,0,.28); }
+      #prompt { animation: promptIn .16s ease-out; box-shadow:0 3px 14px rgba(0,0,0,.4); border:1px solid rgba(255,255,255,.14); }
+      @keyframes promptIn { from { opacity:0; transform:translateX(-50%) translateY(6px) scale(.96); } to { opacity:1; transform:translateX(-50%); } }
+      .screen { scrollbar-width:thin; scrollbar-color:#2a2f36 transparent; }
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; } }
     </style>
   </head>
   <body>
@@ -305,7 +323,9 @@
                 <div><span><kbd>B</kbd></span><em>Build shelter / vehicle</em></div>
                 <div><span><kbd>C</kbd></span><em>Sit and rest</em></div>
                 <div><span><kbd>V</kbd></span><em>Craft spear</em></div>
-                <div><span><kbd>F</kbd> / <kbd>Space</kbd> / <kbd>Click</kbd></span><em>Attack (needs a weapon)</em></div>
+                <div><span><kbd>F</kbd> / <kbd>Click</kbd></span><em>Attack (needs a weapon)</em></div>
+                <div><span><kbd>X</kbd></span><em>Switch weapon (flare gun / spear)</em></div>
+                <div><span><kbd>Space</kbd></span><em>Jump</em></div>
             <div><span><kbd>Ctrl</kbd> / <kbd>Alt</kbd></span><em>Dodge dash (15 stamina, 1.2s cooldown)</em></div>
             <div><span>Drag mouse / <kbd>Q</kbd> <kbd>R</kbd></span><em>Look around if mouse lock does not work</em></div>
                 <div><span><kbd>T</kbd></span><em>Skip the tutorial</em></div>
@@ -341,7 +361,7 @@
                 <li><strong>🔫 Flare gun</strong> — pick it up with <kbd>E</kbd>. It starts with 10 rounds and every shot uses 1. Ammo boxes (+5 each) are scattered around the island.</li>
                 <li><strong>Ammo count</strong> — the weapon panel (bottom-right) shows your weapon and rounds, like <em>Flare Gun 5/∞</em>. It turns <span style="color:#ff7a7a">red</span> at 0 rounds.</li>
                 <li><strong>🗡 Spear</strong> — press <kbd>V</kbd> with 15 wood to craft it. Unlimited use and a one-hit kill in melee range, but you must get dangerously close. If your flare gun is empty, attacking uses the spear.</li>
-                <li><strong>Attack</strong> — <kbd>F</kbd>, <kbd>Space</kbd> or left click (on mobile, the 🔫 button). With no weapon the panel reminds you to craft a spear.</li>
+                <li><strong>Attack</strong> — <kbd>F</kbd> or left click (on mobile, the 🔫 button). With no weapon the panel reminds you to craft a spear.</li>
                 <li><strong>Relic parts</strong> — find all 5 to unlock building your escape vehicle.</li>
               </ul>
             </section>
@@ -387,7 +407,7 @@
           <div class="settings-row"><label>Music / SFX Volume</label><input type="range" id="volSlider" min="0" max="100" value="100"></div>
           <div class="settings-row"><label>Look Sensitivity</label><input type="range" id="sensSlider" min="50" max="200" value="100"></div>
           <div class="settings-row"><label>Graphics Quality</label>
-            <div class="row"><button class="menu-btn" id="qualHigh">High</button><button class="menu-btn" id="qualLow">Low</button></div>
+            <div class="row"><button class="menu-btn" id="qualHigh">High</button><button class="menu-btn" id="qualMedium">Medium</button><button class="menu-btn" id="qualLow">Low</button></div>
           </div>
           <div class="settings-row"><label>Tutorial Hints</label>
             <div class="row"><button class="menu-btn selected" id="tutOn">On</button><button class="menu-btn" id="tutOff">Off</button></div>

@@ -5,6 +5,9 @@ import { RenderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postpro
 import { UnrealBloomPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/OutputPass.js";
 import { BALANCE as B } from "/balance.js";
+import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
+import { enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight } from "/terrain-visuals.js";
+import { initWarden, updateWarden, resetWarden, hitWarden, createBaneHeld } from "/warden.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
 const LEVEL_COUNT = { 1: 2, 2: 3, 3: 6 };
@@ -77,14 +80,7 @@ function forestHeight(x, z) {
   if (d > 66) h -= (d - 66) * 0.6;
   return Math.max(h, -1.6);
 }
-function ruinsHeight(x, z) {
-  const d = Math.sqrt(x * x + z * z);
-  let h = Math.max(0, 8 - d * 0.09);
-  h = Math.floor(h * 1.4) / 1.4;
-  h += Math.sin(x * 0.06) * Math.cos(z * 0.06) * 0.8 + Math.sin(x * 0.13) * Math.cos(z * 0.13) * 0.3;
-  if (d > 64) h -= (d - 64) * 0.6;
-  return Math.max(h, -1.6);
-}
+function ruinsHeight(x, z) { return ruinsTerraceHeight(x, z); } // stepped terraces, stairs and walls: see terrain-visuals.js
 function islandHeight(x, z) { return G.map === "ruins" ? ruinsHeight(x, z) : forestHeight(x, z); }
 // Deterministic value noise (does NOT touch the seeded rnd() used for object placement,
 // so adding terrain variety never shifts where trees/water/parts spawn).
@@ -266,6 +262,8 @@ function initAudioGraph() {
   startTensionLoop();
   startStormLoop();
 }
+const footsteps = makeFootsteps({ THREE, scene, getAudio: () => ({ actx, master: masterGain }), islandHeight, pathFactor });
+function sfxJump() { playNoiseBurst({ duration: 0.12, filterType: "bandpass", freq: 700, q: 0.8, gain: 0.12 }); playTone({ freq: 260, type: "sine", duration: 0.14, gain: 0.08, slideTo: 430 }); }
 function sfxFootstep(sprinting) { playNoiseBurst({ duration: 0.08, filterType: "bandpass", freq: sprinting ? 500 : 350, q: 1.2, gain: sprinting ? 0.22 : 0.16 }); }
 function sfxDrink() { playTone({ freq: 500, duration: 0.18, gain: 0.25, slideTo: 700 }); playTone({ freq: 350, duration: 0.22, gain: 0.15, slideTo: 550 }); }
 function sfxEat() { playNoiseBurst({ duration: 0.09, filterType: "highpass", freq: 1800, q: 0.7, gain: 0.3 }); playNoiseBurst({ duration: 0.09, filterType: "highpass", freq: 2200, q: 0.7, gain: 0.25 }); }
@@ -329,6 +327,7 @@ function loadCharacterTemplate(name, path) {
       model.rotation.y = MODEL_YAW_OFFSET;
       model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       const tpl = { scene: model, mixer: null, action: null, acts: null, state: "idle", lean: 0, spine: null };
+      tpl.rest = snapshotRestPose(model); // untouched bind pose, used to retarget the male run cycle onto this rig
       model.traverse((o) => { if (!tpl.spine && /spine$/i.test(o.name)) tpl.spine = o; if (!tpl.head && /head$/i.test(o.name)) tpl.head = o; });
       if (gltf.animations && gltf.animations.length) buildLocomotion(tpl, gltf.animations[0]);
       characterTemplates[name] = tpl;
@@ -342,12 +341,116 @@ loadCharacterTemplate("castaway", "/models/castaway.glb");
 loadCharacterTemplate("castaway2", "/models/castaway2.glb");
 // The male run cycle lives in castaway-running.glb. It shares the castaway skeleton, so the clip is bound straight onto the
 // castaway model: no model swap while sprinting (no flicker, the held weapon stays attached).
-let maleRunClip = null;
+let maleRunClip = null, maleRunScene = null;
 gltfLoader.load("/models/castaway-running.glb", (gltf) => {
   maleRunClip = gltf.animations.find((a) => /run/i.test(a.name)) || null;
+  maleRunScene = gltf.scene;
   addRunClips();
 }, undefined, (err) => console.warn("run animation failed to load", err));
+// ── Female run cycle ──────────────────────────────────────────────────────────────────────────────────
+// castaway2 has no run clip of her own. The male run (castaway-running.glb) is retargeted onto her skeleton once, at load time:
+//  * limbs follow the male's limb DIRECTIONS (so arms and legs end up in the same running pose even though the rigs have different rest poses),
+//  * hips, spine, neck and head copy the male's world-space rotation change,
+//  * the hips bob is copied and scaled to her proportions.
+// The result is a normal AnimationClip, played through the same cross-fade as the male's run.
+function snapshotRestPose(root) {
+  const m = new Map();
+  root.traverse((o) => m.set(o, { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() }));
+  return m;
+}
+function retargetRunClip(srcRoot, srcClip, dstRoot, dstRest) {
+  const KEY = (n) => n.replace(/^mixamorig:?/, ""), RENAME = { Spine1: "Spine01", Spine2: "Spine02", Neck: "neck" };
+  const dname = (n) => RENAME[KEY(n)] || KEY(n);
+  const LIMB = {
+    LeftUpLeg: "LeftLeg", LeftLeg: "LeftFoot", LeftFoot: "LeftToeBase", RightUpLeg: "RightLeg", RightLeg: "RightFoot", RightFoot: "RightToeBase",
+    LeftArm: "LeftForeArm", LeftForeArm: "LeftHand", RightArm: "RightForeArm", RightForeArm: "RightHand"
+  };
+  const sb = new Map(); srcRoot.traverse((o) => { if (o.isBone) sb.set(dname(o.name), o); });
+  const db = new Map(); dstRoot.traverse((o) => { if (o.isBone) db.set(o.name, o); });
+  for (const k of ["Hips", "LeftUpLeg", "RightUpLeg", "Head", "LeftFoot"]) if (!sb.has(k) || !db.has(k)) return null;
+  // world rotations / positions relative to each root (so the model's own scale, yaw and parent never matter)
+  const snap = (root) => {
+    root.updateMatrixWorld(true);
+    const inv = root.getWorldQuaternion(new THREE.Quaternion()).invert(), q = new Map(), p = new Map();
+    root.traverse((o) => { q.set(o, o.getWorldQuaternion(new THREE.Quaternion()).premultiply(inv)); p.set(o, root.worldToLocal(o.getWorldPosition(new THREE.Vector3()))); });
+    return { q, p };
+  };
+  const s0 = snap(srcRoot);
+  // destination at its rest pose
+  const keep = new Map(); dstRoot.traverse((o) => keep.set(o, { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() }));
+  dstRoot.traverse((o) => { const r = dstRest.get(o); if (r) { o.position.copy(r.p); o.quaternion.copy(r.q); o.scale.copy(r.s); } });
+  const d0 = snap(dstRoot);
+  const hipsParentRel = new THREE.Matrix4().copy(dstRoot.matrixWorld).invert().multiply(db.get("Hips").parent.matrixWorld);
+  dstRoot.traverse((o) => { const r = keep.get(o); o.position.copy(r.p); o.quaternion.copy(r.q); o.scale.copy(r.s); });
+  dstRoot.updateMatrixWorld(true);
+  // alignment between the two rigs' body frames (lateral axis and up axis)
+  const basis = (pm, bones) => {
+    const x = new THREE.Vector3().subVectors(pm.get(bones.get("RightUpLeg")), pm.get(bones.get("LeftUpLeg"))).normalize();
+    const up = new THREE.Vector3().subVectors(pm.get(bones.get("Head")), pm.get(bones.get("Hips"))).normalize();
+    const z = new THREE.Vector3().crossVectors(x, up).normalize(), y = new THREE.Vector3().crossVectors(z, x).normalize();
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+  };
+  const A = basis(d0.p, db).multiply(basis(s0.p, sb).invert()), Ainv = A.clone().invert();
+  const height = (pm, bones) => Math.abs(pm.get(bones.get("Hips")).y - pm.get(bones.get("LeftFoot")).y);
+  const scaleRatio = height(d0.p, db) / Math.max(1e-6, height(s0.p, sb));
+  // sample the source run
+  const FPS = 30, N = Math.max(8, Math.round(srcClip.duration * FPS)), mixer = new THREE.AnimationMixer(srcRoot), act = mixer.clipAction(srcClip); act.play();
+  const times = [], frames = [];
+  for (let i = 0; i <= N; i++) { const t = srcClip.duration * i / N; mixer.setTime(t); frames.push(snap(srcRoot)); times.push(t); }
+  mixer.stopAllAction();
+  const hipsS = sb.get("Hips"), hipMean = new THREE.Vector3();
+  for (const f of frames) hipMean.add(f.p.get(hipsS)); hipMean.multiplyScalar(1 / frames.length);
+  // walk the destination hierarchy (parents first) for every frame
+  const objs = []; dstRoot.traverse((o) => objs.push(o));
+  const qTrack = new Map(), posVals = [], prev = new Map();
+  for (const f of frames) {
+    const Wa = new Map();
+    for (const o of objs) {
+      const Wp = o.parent && Wa.get(o.parent) ? Wa.get(o.parent) : new THREE.Quaternion();
+      const src = o.isBone ? sb.get(o.name) : null;
+      if (!src) { Wa.set(o, Wp.clone().multiply(dstRest.get(o).q)); continue; }
+      let Wt;
+      const child = LIMB[o.name];
+      if (child && sb.has(child) && db.has(child)) {
+        const want = new THREE.Vector3().subVectors(f.p.get(sb.get(child)), f.p.get(src)).normalize().applyQuaternion(A);
+        const was = new THREE.Vector3().subVectors(d0.p.get(db.get(child)), d0.p.get(o)).normalize();
+        Wt = new THREE.Quaternion().setFromUnitVectors(was, want).multiply(d0.q.get(o));
+      } else {
+        const ds = f.q.get(src).clone().multiply(s0.q.get(src).clone().invert());
+        Wt = A.clone().multiply(ds).multiply(Ainv).multiply(d0.q.get(o));
+      }
+      const local = Wp.clone().invert().multiply(Wt);
+      const pq = prev.get(o); if (pq && pq.dot(local) < 0) { local.x = -local.x; local.y = -local.y; local.z = -local.z; local.w = -local.w; } // keep slerp on the short way round
+      prev.set(o, local.clone());
+      if (!qTrack.has(o)) qTrack.set(o, []);
+      qTrack.get(o).push(local.x, local.y, local.z, local.w);
+      Wa.set(o, Wt);
+    }
+    // hips bob, in the destination's own units
+    const disp = new THREE.Vector3().subVectors(f.p.get(hipsS), hipMean).multiplyScalar(scaleRatio).applyQuaternion(A);
+    const inv = hipsParentRel.clone().invert(), a = disp.clone().applyMatrix4(inv), b = new THREE.Vector3().applyMatrix4(inv);
+    const hr = dstRest.get(db.get("Hips")).p;
+    posVals.push(hr.x + a.x - b.x, hr.y + a.y - b.y, hr.z + a.z - b.z);
+  }
+  const tracks = [];
+  for (const [o, vals] of qTrack) tracks.push(new THREE.QuaternionKeyframeTrack(o.name + ".quaternion", times, vals));
+  tracks.push(new THREE.VectorKeyframeTrack(db.get("Hips").name + ".position", times, posVals));
+  return new THREE.AnimationClip("run_retargeted", srcClip.duration, tracks);
+}
+function addFemaleRunClip() {
+  const tpl = characterTemplates["castaway2"];
+  if (!maleRunClip || !maleRunScene || !tpl || !tpl.acts || tpl.acts.run || tpl.runTried || !tpl.rest) return;
+  tpl.runTried = true;
+  try {
+    const clip = retargetRunClip(maleRunScene, maleRunClip, tpl.scene, tpl.rest);
+    if (!clip) return;
+    const run = tpl.mixer.clipAction(clip);
+    run.play(); run.enabled = false;
+    tpl.acts.run = run;
+  } catch (err) { console.warn("female run retarget failed, keeping the sprint fallback", err); }
+}
 function addRunClips() {
+  addFemaleRunClip();
   const tpl = characterTemplates["castaway"];
   if (!maleRunClip || !tpl || !tpl.acts || tpl.acts.run) return;
   const run = tpl.mixer.clipAction(maleRunClip);
@@ -432,6 +535,70 @@ function updateLocomotionFx(tpl, dt) {
   if (tpl.spine) setBoneOffset(tpl.spine, -bell * 0.3, bell * twist * 0.08);
   if (tpl.head) setBoneOffset(tpl.head, -bell * 0.25, 0);
   if (tpl.armSwing) tpl.armSwing(tpl.lean / 0.12, t);
+}
+// Jump pose, layered on top of whatever the mixer left on the bones: knees up and bent, arms thrown up while airborne,
+// then a quick knees-bent crouch on landing. Offsets are removed again as soon as the pose ends (same trick as setBoneOffset).
+const _jqE = new THREE.Euler(), _jqQ = new THREE.Quaternion();
+function setBoneRot(bone, x, y, z) {
+  const u = bone.userData.jq || (bone.userData.jq = { off: new THREE.Quaternion(), out: new THREE.Quaternion(), has: false });
+  if (u.has && bone.quaternion.equals(u.out)) bone.quaternion.multiply(_jqQ.copy(u.off).invert()); // the mixer did not overwrite it: take our last offset off first
+  u.has = false;
+  if (x || y || z) { u.off.setFromEuler(_jqE.set(x, y, z)); bone.quaternion.multiply(u.off); u.out.copy(bone.quaternion); u.has = true; }
+}
+// Per-rig tweaks: the two survivors use different skeletons, so every axis sign / strength can be set per character.
+const JUMP_RIGS = {
+  castaway: { thigh: 1, knee: -1, ankle: 1, spine: 1, arm: 1, armSide: 0.4, lean: 1 },
+  castaway2: { thigh: 1, knee: -1, ankle: 1, spine: 1, arm: 1, armSide: 0.4, lean: 1 },
+};
+const jEase = (x) => x * x * (3 - 2 * x);
+const jStep = (x, a, b) => jEase(Math.min(1, Math.max(0, (x - a) / (b - a))));
+function applyJumpPose(tpl, dt) {
+  if (!tpl.jb) {
+    const jb = tpl.jb = {};
+    const names = { uL: /LeftUpLeg$/, uR: /RightUpLeg$/, kL: /LeftLeg$/, kR: /RightLeg$/, fL: /LeftFoot$/, fR: /RightFoot$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, sp: /Spine$/, nk: /(Neck|neck)$/ };
+    tpl.scene.traverse((o) => { for (const k in names) if (!jb[k] && names[k].test(o.name)) jb[k] = o; });
+    tpl.baseY = tpl.scene.position.y;
+  }
+  const jb = tpl.jb, rig = JUMP_RIGS[attachedCharacterKey] || JUMP_RIGS.castaway;
+  // channels, 0..1: crouch (knees bent, hips low), tuck (knees drawn up in the air), reach (legs stretching toward the ground),
+  // lean (torso forward), armsBack / armsUp (arm swing)
+  let crouch = 0, tuck = 0, point = 0, reach = 0, lean = 0, armsBack = 0, armsUp = 0, armsOut = 0, brace = 0;
+  if (G.jumpWind > 0) {                                   // A. take-off crouch
+    const u = jEase(1 - G.jumpWind / WIND_SECS);
+    crouch = u; lean = 0.9 * u; armsBack = u; brace = 0;
+  } else if (G.jumpY > 0) {                               // B. airborne
+    const a = G.jumpAir || 0, p = Math.min(1, a / AIR_SECS);
+    const fromCrouch = 1 - jStep(a, 0, 0.09);             // the crouch springs open at take-off
+    crouch = fromCrouch; armsBack = fromCrouch * 0.8;
+    point = (1 - jStep(a, 0.05, 0.2)) * jStep(a, 0, 0.04); // toes point as the legs push off
+    tuck = jStep(a, 0.05, 0.26) * (1 - 0.7 * jStep(p, 0.55, 1)); // knees come up, stay bent at the top, then straighten on the way down
+    reach = jStep(p, 0.6, 1);                              // legs stretch toward the ground, feet flex ready to land
+    lean = 0.6 + 0.2 * Math.sin(Math.PI * p);
+    armsUp = jStep(a, 0.02, 0.2) * (1 - 0.65 * jStep(p, 0.45, 1));
+    armsOut = jStep(a, 0.15, 0.35) * (1 - jStep(p, 0.7, 1)) * 0.8;
+  } else if (G.landT > 0) {                               // C. landing: absorb the impact, then recover
+    G.landT = Math.max(0, G.landT - dt);
+    const u = 1 - G.landT / LAND_SECS, s = Math.sin(Math.PI * Math.pow(u, 0.7));
+    crouch = s * 1.05; lean = s; armsUp = s * 0.45; brace = s;
+  }
+  const R_ = rig;
+  const thighL = 0.8 * crouch + 1.05 * tuck - 0.25 * reach;
+  const thighR = 0.8 * crouch + 0.7 * tuck - 0.25 * reach;
+  const kneeL = 1.3 * crouch + 1.55 * tuck + 0.1 * point, kneeR = 1.3 * crouch + 1.1 * tuck + 0.1 * point;
+  const ankle = (0.45 * crouch - 0.6 * point + 0.35 * tuck + 0.45 * reach + 0.25 * brace);
+  if (jb.uL) setBoneRot(jb.uL, R_.thigh * thighL, 0, 0);
+  if (jb.uR) setBoneRot(jb.uR, R_.thigh * thighR, 0, 0);
+  if (jb.kL) setBoneRot(jb.kL, R_.knee * kneeL, 0, 0);
+  if (jb.kR) setBoneRot(jb.kR, R_.knee * kneeR, 0, 0);
+  if (jb.fL) setBoneRot(jb.fL, R_.ankle * ankle, 0, 0);
+  if (jb.fR) setBoneRot(jb.fR, R_.ankle * ankle, 0, 0);
+  if (jb.sp) setBoneRot(jb.sp, R_.spine * R_.lean * 0.3 * lean, 0, 0);
+  const armX = R_.arm * (1.7 * armsUp - 0.9 * armsBack);
+  if (jb.aL) setBoneRot(jb.aL, armX, 0, -R_.armSide * 0.55 * armsOut);
+  if (jb.aR) setBoneRot(jb.aR, armX, 0, R_.armSide * 0.55 * armsOut);
+  if (jb.eL) setBoneRot(jb.eL, -0.5 * armsUp - 0.2 * crouch, 0, 0);
+  if (jb.eR) setBoneRot(jb.eR, -0.5 * armsUp - 0.2 * crouch, 0, 0);
+  tpl.scene.position.y = tpl.baseY - 0.28 * crouch;       // the hips sink with the crouch
 }
 let pendingCharacterKey = null;
 let attachedCharacterKey = null;
@@ -569,7 +736,7 @@ function getCreatureGlowMat() {
 function addCreatureGlow(parent, x, y, z) {
   const s = new THREE.Sprite(getCreatureGlowMat());
   s.position.set(x, y, z); s.renderOrder = 3;
-  s.raycast = () => {}; // the glow is only decoration: gun shots must ignore it (and Sprite.raycast throws without raycaster.camera)
+  s.raycast = () => { }; // the glow is only decoration: gun shots must ignore it (and Sprite.raycast throws without raycaster.camera)
   parent.add(s);
   return s;
 }
@@ -976,6 +1143,7 @@ function createScarMark() {
 }
 
 const nodes = [], artifacts = [], creatures = [], decor = [], campSpots = [], guards = [];
+let pillarSpots = [];
 let island = null, player = null, gunPickup = null, boatSpot = null;
 const ammoBoxes = [];
 
@@ -1135,6 +1303,7 @@ function buildWorld(mapId) {
   campSpots.length = 0;
   for (const gd of guards) scene.remove(gd);
   guards.length = 0;
+  resetWarden();
   scars.length = 0;
   if (island) scene.remove(island);
   if (player) scene.remove(player);
@@ -1145,7 +1314,7 @@ function buildWorld(mapId) {
   if (boatSpot) { scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); if (boatSpot.beacon) scene.remove(boatSpot.beacon); if (boatSpot.pillar) scene.remove(boatSpot.pillar); }
   boatSpot = null;
 
-  const seg = 100, size = 150;
+  const seg = 180, size = 150; // finer mesh = smoother slopes (heights unchanged)
   const geo = new THREE.PlaneGeometry(size, size, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const posAttr = geo.attributes.position;
@@ -1192,7 +1361,12 @@ function buildWorld(mapId) {
   const woodFactory = isRuins ? createRubble : createTreeReal;
   const foodFactory = isRuins ? createVineCluster : createBush;
   const waterFactory = isRuins ? createFountain : createWaterMarker;
-  for (let i = 0; i < (isRuins ? 34 : 46); i++) placeNode("wood", 5, 70, woodFactory);
+  for (let i = 0; i < (isRuins ? 34 : 46); i++) {
+    const before = nodes.length;
+    placeNode("wood", 5, 70, woodFactory);
+    // Whispering Forest: only a few living trees give wood (the rest stay as scenery); the main wood comes from fallen logs
+    if (!isRuins && i >= 4 && nodes.length > before) decor.push(nodes.pop().mesh);
+  }
   for (let i = 0; i < (isRuins ? 24 : 28); i++) placeNode("food", 4, 62, foodFactory);
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + 0.4, r = 55;
@@ -1202,7 +1376,10 @@ function buildWorld(mapId) {
   }
   spawnGuards();
   if (isRuins) {
+    const decor0 = decor.length;
     for (let i = 0; i < 22; i++) placeDecor(5, 70, createPillarReal);
+    // the plain pillars are swapped for modular, damaged ones (same spots, same random sequence)
+    pillarSpots = decor.splice(decor0).map((m) => { scene.remove(m); return m.position.clone(); });
     for (let i = 0; i < 13; i++) placeDecor(6, 65, createStatue);
     for (let i = 0; i < 20; i++) placeDecor(5, 68, createWallChunk);
   } else {
@@ -1240,7 +1417,7 @@ function buildWorld(mapId) {
       if (h < 0.15) continue;
       const mesh = createAmmoBox();
       mesh.position.set(x, h, z);
-      addPickupBeam(mesh, 0x7dff6b);
+      addPickupBeam(mesh, 0x7dff6b, true);
       scene.add(mesh);
       ammoBoxes.push({ mesh, pos: new THREE.Vector3(x, h, z), taken: false });
       break;
@@ -1267,14 +1444,19 @@ function buildWorld(mapId) {
   const bPillar = createExitPillar(); bPillar.position.copy(bPos); scene.add(bPillar);
   boatSpot = { pos: bPos, frame: bFrame, boat: bBoat, beacon: bBeacon, pillar: bPillar };
   buildScatter(mapId);
+  enhanceTerrain({
+    THREE, scene, island, islandHeight, pathFactor, fbm, smooth01, mapId, scatter, sun, hemi, camera, ocean, nodes, pillarSpots, woodCharges: B.wood.chargesPerTree, artifacts, campSpots,
+    extraClear: [gunPickup && gunPickup.pos, ...ammoBoxes.map((a) => a.pos), boatSpot && boatSpot.pos].filter(Boolean)
+  });
 }
 
 // Glowing beam + floating diamond on weapon pickups, visible from far away. Child of the pickup mesh, so it goes when the pickup does.
-const PICKUP_BEAM_GEO = new THREE.CylinderGeometry(0.22, 0.22, 16, 10, 1, true);
+const PICKUP_BEAM_GEO = new THREE.CylinderGeometry(0.22, 0.22, 60, 10, 1, true); // tall: flare gun only
+const AMMO_BEAM_GEO = new THREE.CylinderGeometry(0.12, 0.12, 4, 8, 1, true);
 const PICKUP_GEM_GEO = new THREE.OctahedronGeometry(0.28);
-function addPickupBeam(mesh, color) {
-  const beam = new THREE.Mesh(PICKUP_BEAM_GEO, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-  beam.position.y = 8; beam.renderOrder = 2;
+function addPickupBeam(mesh, color, short) {
+  const beam = new THREE.Mesh(short ? AMMO_BEAM_GEO : PICKUP_BEAM_GEO, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  beam.position.y = short ? 2 : 30; beam.renderOrder = 2;
   const gem = new THREE.Mesh(PICKUP_GEM_GEO, new THREE.MeshBasicMaterial({ color, fog: false }));
   gem.position.y = 1.7;
   mesh.add(beam, gem);
@@ -1455,6 +1637,17 @@ function updateGuards(dt) {
   }
 }
 
+// Day 7 Hollow Warden (public/warden.js). radarExtra holds the Warden only while it is awake; the minimap and threat arrow read it like guards[].
+// Getters because player / boatSpot / gunPickup are re-assigned on every world rebuild.
+const radarExtra = [];
+initWarden({
+  THREE, scene, G, SAFE_RADIUS, islandHeight, campSpots, ammoBoxes, artifacts, radar: radarExtra,
+  get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
+  sendDamage, sfxGrowlAt, playTone, playNoiseBurst, pushToast, isInShelter: isNearAnyShelter,
+  threat: (d) => { nearestThreatDist = Math.min(nearestThreatDist, d); },
+  floatText, registerKill,
+});
+
 const RAIN_COUNT = 700;
 const rainPos = new Float32Array(RAIN_COUNT * 3);
 for (let i = 0; i < RAIN_COUNT; i++) {
@@ -1468,8 +1661,11 @@ const rain = new THREE.Points(rainGeo, new THREE.PointsMaterial({ color: 0xaad4f
 rain.visible = false;
 scene.add(rain);
 
+// The red claw-mark decals used to be stuck to the player group, so they floated in mid-air and swung around the legs whenever the
+// body turned. The hit flash, screen shake and vignette already show damage, so the floating marks are switched off.
+const SHOW_SCARS = false;
 function addScar() {
-  if (!player) return;
+  if (!player || !SHOW_SCARS) return;
   const scar = createScarMark();
   const h = MODEL_TARGET_HEIGHT;
   scar.position.set((Math.random() - 0.5) * 0.22, h * 0.32 + Math.random() * h * 0.4, 0.13);
@@ -1516,7 +1712,7 @@ function updateCamera() {
   const distance = 3.5, height = 0.75;
   let camX = player.position.x - Math.sin(G.yaw) * Math.cos(G.pitch) * distance;
   let camZ = player.position.z - Math.cos(G.yaw) * Math.cos(G.pitch) * distance;
-  let camY = player.position.y + height + Math.sin(G.pitch) * distance * 0.6 + 1.2;
+  let camY = player.position.y - (G.jumpY || 0) * 0.6 + height + Math.sin(G.pitch) * distance * 0.6 + 1.2;
   const now = performance.now();
   if (G.shakeUntil && now < G.shakeUntil) {
     const remain = (G.shakeUntil - now) / 420;
@@ -1527,11 +1723,11 @@ function updateCamera() {
   }
   // Aim view: with the flare gun equipped the camera slides over the right shoulder and rises a little, so the character is no
   // longer under the crosshair and the view past it stays clear for shooting. Eased in/out.
-  const aimTarget = G.view && G.view.hasGun ? 1 : 0;
+  const aimTarget = activeWeapon(G.view) === "gun" ? 1 : 0;
   G.aimBlend = (G.aimBlend || 0) + (aimTarget - (G.aimBlend || 0)) * (1 - Math.exp(-6 * dtF));
   const ab = G.aimBlend, offX = -Math.cos(G.yaw) * AIM_SHOULDER * ab, offZ = Math.sin(G.yaw) * AIM_SHOULDER * ab;
   camera.position.set(camX + offX, camY + AIM_RISE * ab, camZ + offZ);
-  camera.lookAt(player.position.x + offX, player.position.y + 1.3 + AIM_LOOK_UP * ab, player.position.z + offZ);
+  camera.lookAt(player.position.x + offX, player.position.y - (G.jumpY || 0) * 0.6 + 1.3 + AIM_LOOK_UP * ab, player.position.z + offZ);
   player.rotation.y = G.yaw + (G.relYaw || 0);
 }
 
@@ -1542,6 +1738,7 @@ function createSitSeat() {
   log.position.y = 0.2;
   return shadowify(log);
 }
+const JUMP_SPEED = 6.2, JUMP_GRAVITY = 18, LAND_SECS = 0.26, AIR_SECS = 2 * 6.2 / 18, WIND_SECS = 0.11;
 const WALK_SPEED = 4.0, SPRINT_SPEED = 7.5, MOVE_ACCEL = 12, MOVE_DECEL = 16, TURN_RATE = 12;
 // The body turns toward where it is actually travelling (relative to the camera yaw) at TURN_RATE, instead of always facing the camera.
 // While idle, or just after an attack, it eases back to facing the camera so aiming and the held weapon stay lined up.
@@ -1617,9 +1814,26 @@ function updateMovement(dt) {
     const lx = player.position.x + forward.x * 6 * dt, lz = player.position.z + forward.z * 6 * dt;
     if (islandHeight(lx, lz) > -0.4) { player.position.x = lx; player.position.z = lz; }
   }
+  shoreLimit(player.position, vel, islandHeight, dt); // soft push-back at the waterline
   const h = islandHeight(player.position.x, player.position.z);
   if (h < -1.1) player.position.multiplyScalar(0.985);
-  player.position.y = islandHeight(player.position.x, player.position.z);
+  // jump: simple ballistic arc on top of the ground height (about 1 m high, 0.7 s in the air)
+  {
+    const ground = islandHeight(player.position.x, player.position.z);
+    const dead = G.view && G.view.gameOver;
+    // A. wind-up: a short crouch before take-off (the jump itself, height and air time, is unchanged)
+    if (G.jumpReq && !(G.jumpY > 0) && !(G.jumpWind > 0) && !dead && ground > -0.6) { G.jumpWind = WIND_SECS; G.landT = 0; }
+    G.jumpReq = false;
+    if (G.jumpWind > 0) {
+      G.jumpWind -= dt;
+      if (G.jumpWind <= 0) { G.jumpWind = 0; G.jumpVy = JUMP_SPEED; G.jumpY = 0.001; G.jumpAir = 0; sfxJump(); } // B. take-off
+    }
+    if (G.jumpY > 0) {
+      G.jumpVy -= JUMP_GRAVITY * dt; G.jumpY += G.jumpVy * dt; G.jumpAir += dt;
+      if (G.jumpY <= 0) { const hard = G.jumpVy < -4; G.jumpY = 0; G.jumpVy = 0; G.landT = LAND_SECS; if (hard) footsteps.step(player.position.x, player.position.z, vel.x, vel.z, false); } // landing thud + print
+    }
+    player.position.y = ground + (G.jumpY || 0);
+  }
   const speedFrac = moving ? (canSprint ? 1.6 : 1) : 0;
   if (player.userData.legL) {
     const t = performance.now() / 1000;
@@ -1631,17 +1845,19 @@ function updateMovement(dt) {
   const curTpl = characterTemplates[attachedCharacterKey];
   if (playerMixer && curTpl && curTpl.acts) {
     const spd = Math.hypot(vel.x, vel.z);
-    const want = canSprint && spd > 4.2 ? "run" : (moving || spd > 0.9) ? "walk" : "idle";
+    const want = (G.jumpY > 0 || G.jumpWind > 0) ? "idle" : canSprint && spd > 4.2 ? "run" : (moving || spd > 0.9) ? "walk" : "idle"; // in the air the legs hold the jump pose instead of the walk cycle
     setLocomotion(curTpl, want, spd);
     playerMixer.update(dt);
     updateLocomotionFx(curTpl, dt);
+    applyJumpPose(curTpl, dt);
   } else if (playerMixer) {
     playerMixer.update(dt);
   }
-  if (moving) {
+  footsteps.update(dt);
+  if (moving && !(G.jumpY > 0)) {
     G.stepTimer = (G.stepTimer || 0) + dt;
     const stepInterval = canSprint ? 0.26 : 0.42;
-    if (G.stepTimer > stepInterval) { G.stepTimer = 0; sfxFootstep(canSprint); }
+    if (G.stepTimer > stepInterval) { G.stepTimer = 0; footsteps.step(player.position.x, player.position.z, vel.x, vel.z, canSprint); }
   } else {
     G.stepTimer = 0;
   }
@@ -1707,7 +1923,7 @@ function updateInteraction() {
     promptEl.textContent = "[E] Pick Up Flare Gun";
     promptEl.style.display = "block";
   } else if (G.nearAmmo) {
-    promptEl.textContent = "[E] Pick Up Ammo (+5)";
+    promptEl.textContent = G.nearAmmo.label ? G.nearAmmo.label : G.nearAmmo.isWardenCache ? "[E] Open Warden's Cache (+" + G.nearAmmo.amount + ")" : "[E] Pick Up Ammo (+5)";
     promptEl.style.display = "block";
   } else if (G.nearBoat) {
     promptEl.textContent = G.map === "ruins" ? "[E] Drive Away and Escape" : "[E] Set Sail and Escape";
@@ -1731,14 +1947,14 @@ function updateInteraction() {
 }
 
 let lastDamageSent = 0;
-function sendDamage(kind, from) {
+function sendDamage(kind, from, fixedAmount) {
   const now = performance.now();
   if (now < (G.dodgeSafeUntil || 0)) { floatText("Dodged!", "#9be7ff"); return; }
   if (now - lastDamageSent < 2000) return;
   lastDamageSent = now;
   if (from) { G.hitX = from.x; G.hitZ = from.z; G.hitUntil = now + 1400; }
   const range = kind === "stalker" ? [6, 12] : [10, 20];
-  const amount = range[0] + Math.random() * (range[1] - range[0]);
+  const amount = fixedAmount !== undefined ? fixedAmount : range[0] + Math.random() * (range[1] - range[0]); // the Warden passes its own bounded amount
   send({ type: "action", action: { type: "take_damage", amount } });
   triggerHitFeedback(amount);
   sfxHurt();
@@ -1843,9 +2059,29 @@ function updateCreatures(dt) {
 
 let heldWeapon = null, heldWeaponKind = null, heldWeaponBaseRotX = 0;
 let heldWeaponBaseRotZ = 0, weaponKickUntil = 0, weaponSwingUntil = 0;
+// Which weapon is in hand. With both, the player picks with [X] (G.weapon); with only one it is that one.
+function ownedWeapons(v) {
+  const o = [];
+  if (v && v.hasGun) o.push("gun");
+  if (v && v.hasSpear) o.push("spear");
+  if (G.hasBane) o.push("bane"); // the Warden's Bane (public/warden.js)
+  return o;
+}
+function activeWeapon(v) {
+  const o = ownedWeapons(v);
+  return !o.length ? null : o.includes(G.weapon) ? G.weapon : o[0];
+}
+const WEAPON_NAMES = { gun: "\u{1F52B} Flare Gun", spear: "\u{1F5E1} Spear", bane: "\u2694 Warden's Bane" };
+function switchWeapon() {
+  const v = G.view, o = ownedWeapons(v);
+  if (!v || o.length < 2 || G.paused || G.sitting) return;
+  G.weapon = o[(o.indexOf(activeWeapon(v)) + 1) % o.length];
+  playTone({ freq: 520, type: "triangle", duration: 0.08, gain: 0.2, slideTo: 760 });
+  showHint(WEAPON_NAMES[G.weapon] + " equipped");
+}
 function updateHeldWeapon(v) {
   if (!player) return;
-  const desired = v.hasGun ? "gun" : v.hasSpear ? "spear" : null;
+  const desired = activeWeapon(v);
   if (desired === heldWeaponKind) return;
   if (heldWeapon) { player.remove(heldWeapon); heldWeapon = null; }
   heldWeaponKind = desired;
@@ -1857,6 +2093,13 @@ function updateHeldWeapon(v) {
     heldWeapon.position.set(0.35, 0.65, 1.1);
     heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
     heldWeapon.rotation.set(heldWeaponBaseRotX, -Math.PI / 2, heldWeaponBaseRotZ);
+    player.add(heldWeapon);
+  } else if (desired === "bane") {
+    heldWeapon = createBaneHeld(THREE);
+    heldWeapon.scale.setScalar(0.8);
+    heldWeapon.position.set(0.35, 0.9, 0.25);
+    heldWeaponBaseRotX = 0.1; heldWeaponBaseRotZ = 0.2;
+    heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
     player.add(heldWeapon);
   } else if (desired === "spear") {
     heldWeapon = createSpearIcon();
@@ -2156,6 +2399,7 @@ function updateThreat(dt, now) {
   };
   for (const c of creatures) consider(c);
   for (const c of guards) consider(c);
+  for (const c of radarExtra) consider(c);
   if (G.hitUntil && now < G.hitUntil) {
     const i = (G.hitUntil - now) / 1400;
     if (i > best) { best = i; bdx = G.hitX - px; bdz = G.hitZ - pz; }
@@ -2195,10 +2439,10 @@ function createTutMarker(color) {
   );
   beam.position.y = 7;
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.75, 1.0, 24),
+    new THREE.RingGeometry(1.0, 1.25, 28),
     new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false })
   );
-  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.1;
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.3;
   const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color, fog: false }));
   orb.position.y = 3.2;
   g.add(beam, ring, orb);
@@ -2207,7 +2451,14 @@ function createTutMarker(color) {
   scene.add(g);
   return g;
 }
-function tutMarker(kind) { return tutMarkers[kind] || (tutMarkers[kind] = createTutMarker(TUT_COLORS[kind])); }
+function tutMarker(kind) {
+  if (!tutMarkers[kind]) {
+    const m = tutMarkers[kind] = createTutMarker(TUT_COLORS[kind]);
+    if (kind === "water") m.userData.beam.visible = m.userData.ring.visible = m.userData.orb.visible = false; // no glow over water
+    if (kind === "wood" || kind === "food") m.userData.beam.visible = m.userData.orb.visible = false; // only the ground circle; the tall light + diamond are switched off for now
+  }
+  return tutMarkers[kind];
+}
 function nearestNodeOfType(type) {
   let best = null, bd = Infinity;
   for (const n of nodes) {
@@ -2254,25 +2505,26 @@ function tutorialState(v) {
   let hint, emph = null;
   if (!T.gotWood) {
     emph = "wood";
-    hint = nearType === "wood" ? tap + " " + key.E + " to gather wood" : "Walk to the glowing " + woodName + " to gather wood";
+    // far-away "Walk to the glowing tree..." line switched off for now (only the marker circle shows); the near hint stays
+    hint = nearType === "wood" ? tap + " " + key.E + " to gather wood" : ""; // : "Walk to the glowing " + woodName + " to gather wood";
   } else if (!T.drank) {
     emph = "water";
     if (v.water >= DRINK_NEED) hint = tap + " " + key[2] + " to drink";
     else if (nearType === "water") hint = tap + " " + key.E + " to collect water (" + v.water + "/" + DRINK_NEED + ")";
-    else hint = "Walk to the blue glow and collect water (" + v.water + "/" + DRINK_NEED + ") — creatures guard it!";
+    else hint = ""; // "Walk to the blue glow and collect water (" + v.water + "/" + DRINK_NEED + ") — creatures guard it!";
   } else if (!T.ate) {
     emph = "food";
     if (v.food >= EAT_NEED) hint = tap + " " + key[1] + " to eat";
     else if (nearType === "food") hint = tap + " " + key.E + " to gather food (" + v.food + "/" + EAT_NEED + ")";
-    else hint = "Walk to the red glow and gather food (" + v.food + "/" + EAT_NEED + ")";
+    else hint = ""; // "Walk to the red glow and gather food (" + v.food + "/" + EAT_NEED + ")";
   } else if (v.shelters.length === 0) {
     const pre = night ? "Night is falling! " : "";
     if (v.wood < SHELTER_WOOD) {
       emph = "wood";
-      hint = pre + (nearType === "wood" ? tap + " " + key.E + " to gather wood" : "Gather wood for your shelter") + " (" + v.wood + "/" + SHELTER_WOOD + ")";
+      hint = pre + (nearType === "wood" ? tap + " " + key.E + " to gather wood" : "") + (nearType === "wood" ? " (" + v.wood + "/" + SHELTER_WOOD + ")" : ""); // far: "Gather wood for your shelter" switched off
     } else {
       emph = "camp";
-      hint = G.nearCampSpot ? pre + tap + " " + key.B + " to build your shelter" : pre + "Walk to the green flag, then " + tap.toLowerCase() + " " + key.B + " to build";
+      hint = G.nearCampSpot ? pre + tap + " " + key.B + " to build your shelter" : ""; // far: pre + "Walk to the green flag, then " + tap.toLowerCase() + " " + key.B + " to build";
     }
   }
   return { hint, emph };
@@ -2356,7 +2608,7 @@ function checkWrongSideShelter(now) {
 const crosshairEl = document.getElementById("crosshair");
 let crosshairHitUntil = 0;
 function updateCrosshair() {
-  crosshairEl.classList.toggle("gun", !!(G.view && G.view.hasGun)); // + while the flare gun is equipped, otherwise the dot
+  crosshairEl.classList.toggle("gun", activeWeapon(G.view) === "gun"); // + while the flare gun is equipped, otherwise the dot
   crosshairEl.classList.toggle("hit", performance.now() < crosshairHitUntil);
 }
 function flashCrosshair() { crosshairHitUntil = performance.now() + 180; }
@@ -2442,6 +2694,7 @@ function meleeAttack() {
   if (now - lastMeleeAt < 700) return;
   lastMeleeAt = now;
   const forward = new THREE.Vector3(Math.sin(G.yaw), 0, Math.cos(G.yaw));
+  hitWarden(activeWeapon(G.view) === "bane" ? "bane" : "spear", forward.x, forward.z); // only the Warden's Bane hurts the Day 7 Warden
   const targets = creatures.concat(guards);
   let hit = null, bestD = MELEE_RANGE;
   for (const t of targets) {
@@ -2490,10 +2743,10 @@ function updateSky(dt) {
   phaseColor(skyUniforms.top.value, time, ZEN_NIGHT, ZEN_DUSK, ZEN_DAY);
   if (stormy) skyUniforms.top.value.lerp(ZEN_STORM, 0.7);
   skyDome.position.copy(camera.position);
-  const fogTarget = stormy ? 0.02 : v && v.isNight ? 0.014 : time > 0.68 || time < 0.28 ? 0.0115 : 0.0085;
+  const fogTarget = (stormy ? 0.02 : v && v.isNight ? 0.014 : time > 0.68 || time < 0.28 ? 0.0115 : 0.0085) * (G.map === "forest" ? 1.0 : 1);
   scene.fog.density += (fogTarget - scene.fog.density) * Math.min(1, dt * 0.8);
   const angle = time * Math.PI * 2 - Math.PI / 2;
-  sun.position.set(Math.cos(angle) * 50, Math.sin(angle) * 50, 12);
+  sun.position.set(Math.cos(angle) * 50, Math.sin(angle) * 50 * (G.map === "ruins" ? 0.55 : 1), 12); // lower sun on the ruins = long shadows
   sun.target.position.copy(player.position);
   const alt = Math.max(0, Math.sin(angle));
   const lightBoost = Math.min(1, alt * 3);
@@ -2582,11 +2835,13 @@ const wpnHint = document.getElementById("wpnHint");
 const wpnCache = { text: "", empty: false, none: false, hint: false };
 function updateWeaponPanel(v) {
   let text, empty = false, none = false;
-  if (v.hasGun) {
-    text = "🔫 Flare Gun " + v.ammo + "/∞" + (v.hasSpear ? "  ·  🗡 Spear" : "");
-    empty = v.ammo <= 0;
-  } else if (v.hasSpear) {
-    text = "🗡 Spear (unlimited)";
+  const aw = activeWeapon(v), owned = ownedWeapons(v);
+  const lab = (k) => k === "gun" ? WEAPON_NAMES.gun + " " + v.ammo + "/∞" : WEAPON_NAMES[k];
+  if (aw) {
+    text = aw === "spear" && owned.length === 1 ? "🗡 Spear (unlimited)" : lab(aw);
+    for (const k of owned) if (k !== aw) text += "  ·  " + lab(k);
+    if (owned.length > 1 && !isTouch) text += "  ·  [X] switch";
+    empty = aw === "gun" && v.ammo <= 0;
   } else {
     text = !isTouch ? "No weapon — press V to craft spear (15 wood)" : (innerWidth <= 700 && innerHeight <= 700) ? "No weapon — 🔨 craft spear (15 wood)" : "No weapon — tap 🔨 to craft a spear (15 wood)";
     none = true;
@@ -2599,7 +2854,7 @@ function updateWeaponPanel(v) {
     wpnCache.hint = showHint;
     wpnHint.style.display = showHint ? "block" : "none";
     wpnPanel.classList.toggle("fresh", showHint);
-    if (showHint) wpnHint.textContent = isTouch ? "Tap the 🔫 button = Attack" : "[F] or [Space] = Attack";
+    if (showHint) wpnHint.textContent = isTouch ? "Tap the 🔫 button = Attack" : (ownedWeapons(G.view).length > 1 ? "[F] = Attack  ·  [X] = Switch weapon" : "[F] or [Space] = Attack");
   }
 }
 const LOW_STAT = 25;
@@ -2632,7 +2887,7 @@ function updateHud() {
   document.getElementById("relics").textContent = "Parts " + v.artifactsFound + "/" + v.artifactsTotal + exitLine;
   updateHeldWeapon(v);
   updateWeaponPanel(v);
-  if (isTouch) document.getElementById("btnFire").classList.toggle("hidden", !(v.hasGun || v.hasSpear));
+  if (isTouch) document.getElementById("btnFire").classList.toggle("hidden", !(v.hasGun || v.hasSpear || G.hasBane));
   if (boatSpot) {
     boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt;
     if (boatSpot.pillar) { const ready = v.artifactsFound >= v.artifactsTotal; boatSpot.pillar.userData.shaft.material.opacity = (ready ? B.exit.pillarOpacityReady : B.exit.pillarOpacityIdle) * (0.85 + 0.15 * Math.sin(performance.now() * 0.003)); }
@@ -2822,7 +3077,7 @@ function drawCompass() {
   for (const s of campSpots) if (built.includes(s.id)) icon("shelter", s.pos.x, s.pos.z, false);
   for (const p of EX.foundParts) icon("part", p.x, p.z, false);
   if (gunPickup && !(v && v.hasGun)) icon("gun", gunPickup.pos.x, gunPickup.pos.z, false);
-  for (const ab of ammoBoxes) if (!ab.taken) icon("ammo", ab.pos.x, ab.pos.z, false);
+  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) icon("ammo", ab.pos.x, ab.pos.z, false);
   if (boatSpot) { // big, glowing exit marker
     const ex = compassX(bearingOf(boatSpot.pos.x - px, boatSpot.pos.z - pz), heading, true);
     if (ex !== null) {
@@ -2857,7 +3112,7 @@ function updateMinimap() {
     if (len > MM_R) { if (!pin) return; dx = (dx / len) * MM_R; dz = (dz / len) * MM_R; }
     drawIcon(ctx, kind, 80 + dx, 80 + dz, s);
   }
-  for (const n of EX.knownWater) plot("water", n.pos.x, n.pos.z, 5, true);
+  for (const n of nodes) if (n.type === "water") plot("water", n.pos.x, n.pos.z, 5, true); // all ponds always shown (was: only discovered ones, EX.knownWater)
   const builtIds = (G.view && G.view.shelters) || [];
   for (const spot of campSpots) {
     if (builtIds.includes(spot.id)) plot("shelter", spot.pos.x, spot.pos.z, 5, true);
@@ -2868,11 +3123,11 @@ function updateMinimap() {
   }
   for (const p of EX.foundParts) plot("part", p.x, p.z, 5, false);
   if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
-  for (const ab of ammoBoxes) if (!ab.taken) plot("ammo", ab.pos.x, ab.pos.z, 4.5, true);
+  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot("ammo", ab.pos.x, ab.pos.z, 4.5, true);
   if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true);
   { // danger radar: any creature inside B.radar.range is a pulsing red dot; nothing beyond it
     const pulse = 0.5 + 0.5 * Math.sin((performance.now() / 1000) * Math.PI * 2 * B.radar.dotPulseHz);
-    for (const c of creatures.concat(guards)) {
+    for (const c of creatures.concat(guards, radarExtra)) {
       const wx = c.position.x - px, wz = c.position.z - pz;
       if (Math.hypot(wx, wz) > B.radar.range) continue;
       const cx = 80 + wx * scale, cy = 80 + wz * scale;
@@ -2915,7 +3170,8 @@ function triggerInteract() {
     G.nearGun = null;
     sfxPickup();
   } else if (G.nearAmmo) {
-    send({ type: "action", action: { type: "pickup_ammo", amount: 5 } });
+    if (G.nearAmmo.onTake) G.nearAmmo.onTake(); // the hidden Warden's Bane has its own pickup
+    else send({ type: "action", action: { type: "pickup_ammo", amount: G.nearAmmo.amount || 5 } });
     pickupFx(G.nearAmmo.pos.x, G.nearAmmo.pos.y, G.nearAmmo.pos.z, FX_COLORS.ammo);
     softHide(G.nearAmmo.mesh);
     G.nearAmmo.taken = true;
@@ -3136,8 +3392,9 @@ function triggerDodge() {
 function triggerAttack() {
   const v = G.view;
   if (!v) return;
-  if (v.hasGun && (v.ammo > 0 || !v.hasSpear)) fireGun(); // empty gun + spear: fall through to the spear
-  else if (v.hasSpear) meleeAttack();
+  const w = activeWeapon(v);
+  if (w === "gun" && (v.ammo > 0 || !v.hasSpear)) fireGun(); // empty gun + spear: fall through to the spear
+  else if (w === "bane" || v.hasSpear) meleeAttack();
 }
 window.addEventListener("keydown", (e) => {
   G.keys[e.key.toLowerCase()] = true;
@@ -3148,8 +3405,10 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "b") triggerBuild();
   if (e.key.toLowerCase() === "c") G.sitting = !G.sitting;
   if (e.key.toLowerCase() === "v") triggerCraftSpear();
+  if (e.key.toLowerCase() === "x" && !e.repeat && started) switchWeapon(); // gun <-> spear when both are owned
   if (e.key.toLowerCase() === "t" && T.active && !G.paused) endTutorial(true);
-  if ((e.key.toLowerCase() === "f" || e.key === " ") && G.view && (G.view.hasGun || G.view.hasSpear)) { e.preventDefault(); triggerAttack(); }
+  if (e.key.toLowerCase() === "f" && G.view && ownedWeapons(G.view).length) { e.preventDefault(); triggerAttack(); }
+  if (e.key === " " && started && !e.repeat && !G.paused) { e.preventDefault(); G.jumpReq = true; } // Space = jump
   if ((e.key === "Control" || e.key === "Alt") && !e.repeat && started) { e.preventDefault(); triggerDodge(); }
   if (e.key === "Escape" && started && !G.escaping) { togglePauseMenu(); }
 });
@@ -3288,20 +3547,8 @@ document.getElementById("volSlider").addEventListener("input", (e) => {
   if (masterGain) masterGain.gain.value = 0.55 * G.masterVolume;
 });
 document.getElementById("sensSlider").addEventListener("input", (e) => { G.sensitivity = e.target.value / 100; });
-document.getElementById("qualHigh").addEventListener("click", () => {
-  bloomPass.enabled = true;
-  renderer.shadowMap.enabled = true;
-  scatter.low = false; applyScatterDetail();
-  document.getElementById("qualHigh").classList.add("selected");
-  document.getElementById("qualLow").classList.remove("selected");
-});
-document.getElementById("qualLow").addEventListener("click", () => {
-  bloomPass.enabled = false;
-  renderer.shadowMap.enabled = false;
-  scatter.low = true; applyScatterDetail();
-  document.getElementById("qualLow").classList.add("selected");
-  document.getElementById("qualHigh").classList.remove("selected");
-});
+const polish = installPolish({ THREE, camera, renderer, composer, bloomPass, scene, sun, scatter, ShaderPass, applyScatterDetail });
+for (const lv of ["Low", "Medium", "High"]) document.getElementById("qual" + lv).addEventListener("click", () => polish.setQuality(lv.toLowerCase()));
 
 let selectedMap = null, selectedLevel = null, started = false, deathSoundPlayed = false;
 document.querySelectorAll("#charPick .pick-btn").forEach((btn) => {
@@ -3528,6 +3775,7 @@ function menuFrame(dt) {
 }
 function setMenuMode(on) {
   G.menuMode = on;
+  if (on) resetWarden();
   app.classList.toggle("menu-bg", on);
   if (!on) renderer.domElement.style.opacity = "1";
 }
@@ -3565,6 +3813,7 @@ function animate() {
   updateInteraction();
   nearestThreatDist = Infinity;
   updateCreatures(dt);
+  updateWarden(dt);
   updateKnockbacks(dt);
   updateCrosshair();
   updateGuards(dt);

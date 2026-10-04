@@ -2,7 +2,7 @@ import { BALANCE as B } from "../public/balance.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
 
-const SEC_PER_DAY = 180;
+const SEC_PER_DAY = 120;
 const TOTAL_DAYS = 7;
 const RESOURCES = ["wood", "food", "water"];
 const GATHER_AMOUNT = { wood: 4, food: 3, water: 3 };

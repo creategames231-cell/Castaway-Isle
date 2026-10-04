@@ -1,0 +1,528 @@
+// ── Day 7: the Hollow Warden ─────────────────────────────────────────────────────────────────────────────
+// One territorial guardian, built only from Three.js primitives (no model file). Everything Warden-specific lives in this file and in
+// BALANCE.warden. client.js only: calls initWarden(ctx) once, updateWarden(dt) after updateCreatures(dt), resetWarden() wherever the
+// world / creatures are cleared, and iterates ctx.radar next to creatures[] / guards[] for the minimap + threat arrow.
+//
+// The Warden is NOT in creatures[] / guards[]: those lists are one-hit-killable. It is in ctx.radar only while it is awake.
+// The cache is pushed into the game's ammoBoxes list, so pickup, prompt, minimap icon and the +ammo reward all use the existing
+// "pickup_ammo" action. All timing uses performance.now() timestamps checked in update (no setTimeout / setInterval to leak).
+import { BALANCE } from "/balance.js";
+
+const W = BALANCE.warden;
+// states: HIDDEN (motionless stump), ALERT (woke up, grace period), STALK (creeps closer while unobserved), WINDUP (900 ms telegraph),
+// STRIKE (claw sweep, one hit check), COOLDOWN (backs away, no attacks), LEASH (walks home, ignores the player)
+const DEAD = "dead", HIDDEN = "hidden", ALERT = "alert", STALK = "stalk", WINDUP = "windup", STRIKE = "strike", COOLDOWN = "cooldown", LEASH = "leash";
+
+let C = null; // ctx from client.js
+let S = blank(); // all mutable state; replaced wholesale by resetWarden()
+
+function blank() {
+  return {
+    built: false, banner: false, state: HIDDEN, enterAt: 0, graceUntil: 0, nextAttackAt: 0, hitDone: false,
+    cx: 0, cz: 0, root: null, rig: null, clues: null, cache: null, entry: null, res: null,
+    posture: 0, postureTarget: 0, wind: 0, strike: 0, phase: 0, lastStep: 0, moving: false, curSpeed: 0, yaw: 0, eye: 0,
+    cacheDone: false, enraged: false, enrageUntil: 0, nextHumAt: 0, nextBeatAt: 0, beatStage: 0, inRadar: false,
+    bane: null, baneRes: null, baneTried: false, hunting: false, hp: W.health, stagger: 0, shrugAt: 0, baneHinted: false,
+  };
+}
+
+export function initWarden(ctx) {
+  C = ctx;
+  resetWarden();
+  // ?warden=1 (client-side test only): the view the game sees says Day 7 + night. The server's day, timers and win rule are untouched.
+  let flag = false;
+  try { flag = new URLSearchParams(location.search).get(W.testParam) === "1"; } catch { /* no location */ }
+  if (flag) {
+    let cur = C.G.view;
+    Object.defineProperty(C.G, "view", {
+      configurable: true, enumerable: true, get() { return cur; },
+      set(v) { cur = v ? Object.assign({}, v, { day: W.day, isNight: true, time: W.testTime }) : v; },
+    });
+    C.G.view = cur;
+  }
+}
+
+export function resetWarden() {
+  if (C && S.bane) {
+    C.scene.remove(S.bane.mesh);
+    const j = C.ammoBoxes.indexOf(S.bane); if (j !== -1) C.ammoBoxes.splice(j, 1);
+    for (const g of S.baneRes.geo) g.dispose();
+    for (const m of S.baneRes.mat) m.dispose();
+  }
+  if (C) { C.G.hasBane = false; if (C.G.weapon === "bane") C.G.weapon = "gun"; }
+  if (C && S.built) {
+    C.scene.remove(S.root); C.scene.remove(S.clues); C.scene.remove(S.cache);
+    removeFromRadar();
+    const i = C.ammoBoxes.indexOf(S.entry); if (i !== -1) C.ammoBoxes.splice(i, 1);
+    for (const g of S.res.geo) g.dispose();
+    for (const m of S.res.mat) m.dispose();
+    for (const t of S.res.tex) t.dispose();
+  }
+  S = blank();
+}
+
+// ── shared geometries + materials (created once per spawn, disposed in resetWarden) ──────────────────────
+function makeResources(THREE) {
+  const geo = [], mat = [], tex = [];
+  const Gm = (g) => { geo.push(g); return g; }, M = (m) => { mat.push(m); return m; };
+  const limb = Gm(new THREE.CylinderGeometry(0.5, 0.34, 1, 6, 1)); limb.translate(0, -0.5, 0); // tapered, hangs down from its pivot
+  const claw = Gm(new THREE.ConeGeometry(0.5, 1, 5)); claw.rotateX(Math.PI); claw.translate(0, -0.5, 0); // base at the pivot, tip down
+  const vine = Gm(new THREE.PlaneGeometry(1, 1, 1, 2)); vine.translate(0, -0.5, 0);
+  { const p = vine.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setX(i, p.getX(i) * (y < -0.9 ? 0.3 : y < -0.4 ? 0.65 : 1)); } }
+  const torso = Gm(new THREE.CylinderGeometry(0.34, 0.22, 1, 8, 4)); torso.translate(0, 0.5, 0);
+  { const p = torso.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), z = p.getZ(i); if (z > 0) p.setZ(i, z * (1 - 0.3 * Math.exp(-((y - 0.45) * (y - 0.45)) / 0.06))); } torso.computeVertexNormals(); } // concave chest
+  const rib = Gm(new THREE.TorusGeometry(0.3, 0.022, 4, 10, Math.PI)); rib.rotateX(Math.PI / 2); // half ring on the front
+  const ball = Gm(new THREE.IcosahedronGeometry(1, 0)), box = Gm(new THREE.BoxGeometry(1, 1, 1)), cyl = Gm(new THREE.CylinderGeometry(0.22, 0.22, 7, 10, 1, true));
+  const gemG = Gm(new THREE.OctahedronGeometry(0.12, 0));
+  const bark = M(new THREE.MeshStandardMaterial({ color: 0x2a2418, roughness: 0.62, metalness: 0.06, flatShading: true })); // slightly wet sheen
+  const dark = M(new THREE.MeshStandardMaterial({ color: 0x1c1810, roughness: 0.8, flatShading: true }));
+  const moss = M(new THREE.MeshStandardMaterial({ color: 0x5a6b1f, roughness: 1, flatShading: true }));
+  const lmoss = M(new THREE.MeshStandardMaterial({ color: 0x7d8c2a, roughness: 1, flatShading: true }));
+  const bone = M(new THREE.MeshStandardMaterial({ color: 0xc9bc8a, roughness: 0.5, flatShading: true }));
+  const vineM = M(new THREE.MeshStandardMaterial({ color: 0x4d5f1c, roughness: 0.9, side: THREE.DoubleSide }));
+  const eye = M(new THREE.MeshBasicMaterial({ color: 0xb6ff3c, fog: false }));
+  const lantern = M(new THREE.MeshBasicMaterial({ color: 0x8a1c12 }));
+  const wood = M(new THREE.MeshStandardMaterial({ color: 0x3d2f1e, roughness: 0.9, flatShading: true }));
+  const metal = M(new THREE.MeshStandardMaterial({ color: 0x2a2a2a, metalness: 0.6, roughness: 0.5 }));
+  const beamM = M(new THREE.MeshBasicMaterial({ color: 0x9dff4a, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }));
+  const gemM = M(new THREE.MeshBasicMaterial({ color: 0x9dff4a, fog: false }));
+  const cv = document.createElement("canvas"); cv.width = cv.height = 64;
+  const g2 = cv.getContext("2d"), gr = g2.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, "rgba(190,255,90,1)"); gr.addColorStop(0.35, "rgba(120,220,40,0.5)"); gr.addColorStop(1, "rgba(60,160,20,0)");
+  g2.fillStyle = gr; g2.fillRect(0, 0, 64, 64);
+  const glowTex = new THREE.CanvasTexture(cv); tex.push(glowTex);
+  const glow = M(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
+  return { geo, mat, tex, g: { limb, claw, vine, torso, rib, ball, box, cyl, gemG }, m: { bark, dark, moss, lmoss, bone, vineM, eye, lantern, wood, metal, beamM, gemM, glow } };
+}
+
+// ── the creature: one Group, 55 meshes, ~3 m tall when upright (player ~1.8 m); front is +z ───────────────
+function buildCreature(THREE, R) {
+  const { g, m } = R;
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const rig = { legs: [], arms: [], vines: [], eyes: [], glows: [], eyeBase: m.eye.color.clone() };
+  const mk = (parent, geo, mat, x, y, z, sx, sy, sz) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.scale.set(sx, sy, sz); parent.add(o); return o; };
+  const grp = (parent, x, y, z) => { const o = new THREE.Group(); o.position.set(x, y, z); parent.add(o); return o; };
+
+  const hips = grp(body, 0, 1.4, 0); rig.hips = hips;
+  mk(hips, g.ball, m.bark, 0, 0, 0, 0.3, 0.17, 0.2);
+  for (const sx of [-1, 1]) { // long, bent legs with knobbly knees and three-toed clawed feet
+    const thigh = grp(hips, sx * 0.22, -0.02, 0); mk(thigh, g.limb, m.bark, 0, 0, 0, 0.13, 0.8, 0.13);
+    const knee = grp(thigh, 0, -0.8, 0); mk(knee, g.ball, m.dark, 0, 0, 0.02, 0.11, 0.1, 0.11); mk(knee, g.limb, m.bark, 0, 0, 0, 0.1, 0.8, 0.1);
+    const foot = grp(knee, 0, -0.8, 0); mk(foot, g.box, m.dark, 0, 0.04, 0.1, 0.22, 0.1, 0.4);
+    for (let i = -1; i <= 1; i++) { const c = mk(foot, g.claw, m.bone, i * 0.07, 0.05, 0.3, 0.04, 0.2, 0.04); c.rotation.x = -Math.PI / 2; }
+    rig.legs.push({ thigh, knee, sx });
+  }
+  const torso = grp(hips, 0, 0.1, 0); rig.torso = torso; // thin, hunched, ribbed, concave
+  mk(torso, g.torso, m.bark, 0, 0, 0, 0.9, 1.1, 0.7);
+  for (let i = 0; i < 3; i++) mk(torso, g.rib, m.dark, 0, 0.3 + i * 0.2, 0, 0.9, 1, 0.75);
+  for (const sx of [-1, 1]) { // wide knobbly shoulders, very long arms, oversized hands with three long claws
+    mk(torso, g.ball, m.bark, sx * 0.45, 1.05, 0, 0.2, 0.14, 0.17);
+    const sh = grp(torso, sx * 0.5, 1.05, 0); mk(sh, g.limb, m.bark, 0, 0, 0, 0.1, 0.8, 0.1);
+    const el = grp(sh, 0, -0.8, 0); mk(el, g.limb, m.bark, 0, 0, 0, 0.085, 0.8, 0.085);
+    const hand = grp(el, 0, -0.8, 0); mk(hand, g.ball, m.dark, 0, 0, 0, 0.14, 0.1, 0.1);
+    for (let i = -1; i <= 1; i++) { const c = mk(hand, g.claw, m.bone, i * 0.06, -0.02, 0.03, 0.035, 0.45, 0.035); c.rotation.z = -i * 0.12; c.rotation.x = -0.25; }
+    rig.arms.push({ sh, el, sx });
+  }
+  const neck = grp(torso, 0, 1.12, 0.05); rig.neck = neck; // hooded, narrow, faceless
+  mk(neck, g.ball, m.bark, 0, 0.18, 0, 0.17, 0.24, 0.2);
+  mk(neck, g.ball, m.dark, 0, 0.15, 0.14, 0.1, 0.14, 0.08);
+  for (const sx of [-1, 1]) {
+    const e = mk(neck, g.ball, m.eye, sx * 0.045, 0.18, 0.21, 0.028, 0.028, 0.028); rig.eyes.push(e);
+    const s = new THREE.Sprite(m.glow); s.position.copy(e.position); s.raycast = () => { }; neck.add(s); rig.glows.push(s);
+  }
+  const mossAt = (parent, mat, x, y, z, sx, sy, sz) => { const o = mk(parent, g.ball, mat, x, y, z, sx, sy, sz); o.rotation.set(0.6, 0.9, 0.2); };
+  mossAt(neck, m.moss, 0, 0.38, 0, 0.17, 0.07, 0.17); mossAt(neck, m.lmoss, 0.06, 0.34, -0.08, 0.1, 0.05, 0.1);
+  mossAt(torso, m.moss, -0.45, 1.13, 0, 0.17, 0.07, 0.15); mossAt(torso, m.lmoss, 0.45, 1.13, 0, 0.15, 0.06, 0.14);
+  mossAt(torso, m.moss, -0.1, 0.85, -0.2, 0.2, 0.12, 0.1); mossAt(torso, m.lmoss, 0.12, 0.6, -0.2, 0.16, 0.1, 0.09);
+  mossAt(rig.arms[0].sh, m.moss, -0.08, -0.3, 0, 0.1, 0.16, 0.1); mossAt(rig.arms[1].sh, m.lmoss, 0.08, -0.45, 0, 0.09, 0.14, 0.09);
+  const vine = (parent, x, y, z, w, len, ph) => { const o = mk(parent, g.vine, m.vineM, x, y, z, w, len, 1); o.userData.ph = ph; rig.vines.push(o); };
+  vine(torso, -0.2, 0.95, 0.2, 0.07, 0.8, 0.0); vine(torso, 0.15, 0.9, 0.2, 0.06, 0.65, 1.7); vine(torso, 0, 0.75, 0.17, 0.05, 0.7, 3.1);
+  vine(hips, -0.2, 0.02, 0.12, 0.07, 0.7, 4.4); vine(hips, 0.22, 0.02, 0.1, 0.06, 0.6, 2.2);
+  vine(rig.arms[0].sh, -0.08, -0.2, 0.05, 0.07, 0.9, 5.2); vine(rig.arms[1].sh, 0.08, -0.15, 0.05, 0.06, 0.8, 0.9); vine(neck, 0, 0.3, -0.12, 0.06, 0.6, 3.8);
+  rig.body = body;
+  return { root, rig };
+}
+
+function buildCache(THREE, R) {
+  const { g, m } = R, c = new THREE.Group();
+  const mk = (geo, mat, x, y, z, sx, sy, sz) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.scale.set(sx, sy, sz); c.add(o); return o; };
+  mk(g.box, m.wood, 0, 0.2, 0, 0.7, 0.4, 0.46); mk(g.box, m.wood, 0, 0.45, 0, 0.74, 0.1, 0.5); mk(g.box, m.metal, 0, 0.3, 0, 0.76, 0.05, 0.52);
+  mk(g.ball, m.moss, 0.15, 0.52, 0.05, 0.2, 0.08, 0.17);
+  const beam = mk(g.cyl, m.beamM, 0, 3.6, 0, 1, 1, 1); beam.renderOrder = 2; beam.raycast = () => { };
+  const gem = mk(g.gemG, m.gemM, 0, 1.4, 0, 1, 1, 1);
+  c.userData.pickupGem = gem; c.userData.pickupBeam = beam; // client.js animatePickupBeam() animates these for every ammo box
+  return c;
+}
+
+// the territory ring: a stake with a bone charm and a dim red lantern, every few metres around the edge
+function buildClues(THREE, R, T) {
+  const { g, m } = R, grp = new THREE.Group(), n = W.clues.count, H = W.clues.poleHeight, rad = W.territory.radius - W.clues.ringInset;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2, x = T.cx + Math.cos(a) * rad, z = T.cz + Math.sin(a) * rad, h = C.islandHeight(x, z);
+    if (h < W.territory.minLandHeight) continue;
+    const s = new THREE.Group(); s.position.set(x, h, z); s.rotation.set((Math.random() - 0.5) * 0.2, 0, (Math.random() - 0.5) * 0.2);
+    const pole = new THREE.Mesh(g.box, m.wood); pole.scale.set(0.07, H, 0.07); pole.position.y = H / 2; s.add(pole);
+    const bn = new THREE.Mesh(g.claw, m.bone); bn.scale.set(0.05, 0.3, 0.05); bn.position.set(0.06, H - 0.15, 0); bn.rotation.z = 0.3; s.add(bn);
+    const lt = new THREE.Mesh(g.ball, m.lantern); lt.scale.setScalar(0.06); lt.position.set(-0.07, H - 0.35, 0); s.add(lt);
+    grp.add(s);
+  }
+  return grp;
+}
+
+// ── the hidden weapon: the Warden's Bane ──────────────────────────────────────────────────────────────────
+// A pale-green blade stuck in the ground somewhere on the island. Not on the minimap and with no beam until the Warden starts
+// hunting; then a beam + minimap icon appear so the player can still find it. Only this weapon can hurt the Warden.
+let heldRes = null; // shared by the held blade and the one in the ground (never disposed: tiny, and reused across restarts)
+export function createBaneHeld(THREE) {
+  if (!heldRes) heldRes = {
+    blade: new THREE.MeshStandardMaterial({ color: 0xdfffd0, emissive: 0x55ff33, emissiveIntensity: 0.9, roughness: 0.3, metalness: 0.4 }),
+    hilt: new THREE.MeshStandardMaterial({ color: 0x2a2418, roughness: 0.8 }),
+    bg: new THREE.BoxGeometry(0.07, 1.1, 0.02), hg: new THREE.BoxGeometry(0.05, 0.3, 0.05), gg: new THREE.BoxGeometry(0.3, 0.05, 0.06),
+  };
+  const g = new THREE.Group();
+  const blade = new THREE.Mesh(heldRes.bg, heldRes.blade); blade.position.y = 0.85;
+  const guard = new THREE.Mesh(heldRes.gg, heldRes.hilt); guard.position.y = 0.28;
+  const hilt = new THREE.Mesh(heldRes.hg, heldRes.hilt); hilt.position.y = 0.1;
+  g.add(blade, guard, hilt);
+  return g;
+}
+function buildBane(THREE) {
+  const geo = [], mat = [];
+  const g = new THREE.Group();
+  const blade = createBaneHeld(THREE); blade.rotation.z = 0.35; blade.position.y = -0.1; g.add(blade);
+  const rockG = new THREE.IcosahedronGeometry(1, 0); geo.push(rockG);
+  const rockM = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 1, flatShading: true }); mat.push(rockM);
+  const rock = new THREE.Mesh(rockG, rockM); rock.scale.set(0.35, 0.18, 0.3); g.add(rock);
+  const glowG = new THREE.SphereGeometry(0.3, 8, 6); geo.push(glowG);
+  const glowM = new THREE.MeshBasicMaterial({ color: 0x66ff33, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }); mat.push(glowM);
+  const glow = new THREE.Mesh(glowG, glowM); glow.position.y = 0.5; glow.raycast = () => { }; g.add(glow);
+  const beamG = new THREE.CylinderGeometry(0.2, 0.2, 7, 10, 1, true); geo.push(beamG);
+  const beamM = new THREE.MeshBasicMaterial({ color: 0x66ff33, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }); mat.push(beamM);
+  const beam = new THREE.Mesh(beamG, beamM); beam.position.y = 3.6; beam.renderOrder = 2; beam.raycast = () => { }; beam.visible = false; g.add(beam);
+  const gemG = new THREE.OctahedronGeometry(0.12, 0); geo.push(gemG);
+  const gemM = new THREE.MeshBasicMaterial({ color: 0x66ff33, fog: false }); mat.push(gemM);
+  const gem = new THREE.Mesh(gemG, gemM); gem.position.y = 1.7; gem.visible = false; g.add(gem);
+  g.userData.pickupGem = gem; g.userData.pickupBeam = beam; // client animatePickupBeam() bobs / pulses them once revealed
+  return { group: g, geo, mat };
+}
+function findBaneSite() {
+  const B = W.bane, H = C.islandHeight, T = W.territory;
+  const far = (x, z, p, d) => !p || Math.hypot(x - p.x, z - p.z) >= d;
+  const exit = C.boatSpot ? C.boatSpot.pos : null;
+  for (let level = 0; level < 2; level++) {
+    for (let i = 0; i < B.tries / 2; i++) {
+      const a = Math.random() * Math.PI * 2, r = 15 + Math.random() * 43, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (H(x, z) < T.minLandHeight) continue;
+      if (Math.hypot(x - T.spawnX, z - T.spawnZ) < B.minFromSpawn) continue;
+      if (level === 0) {
+        let ok = true;
+        for (const s of C.campSpots) if (!far(x, z, s.pos, B.campClear)) { ok = false; break; }
+        if (ok) for (const ab of C.ammoBoxes) if (!far(x, z, ab.pos, B.itemClear)) { ok = false; break; }
+        if (ok) for (const ar of C.artifacts) if (!far(x, z, ar.pos, B.relicClear)) { ok = false; break; }
+        if (ok && (!far(x, z, exit, B.itemClear) || !far(x, z, C.gunPickup && C.gunPickup.pos, B.itemClear))) ok = false;
+        if (!ok) continue;
+      }
+      return { x, z };
+    }
+  }
+  return null;
+}
+function spawnBane() {
+  S.baneTried = true;
+  const site = findBaneSite(); if (!site) return;
+  const R = buildBane(C.THREE), h = C.islandHeight(site.x, site.z);
+  R.group.position.set(site.x, h, site.z); C.scene.add(R.group);
+  S.baneRes = R;
+  S.bane = { mesh: R.group, pos: new C.THREE.Vector3(site.x, h, site.z), taken: false, hidden: true, isBane: true, label: W.bane.label, onTake: takeBane };
+  C.ammoBoxes.push(S.bane); // existing pickup / prompt code handles it; hidden:true keeps it off the minimap until the hunt starts
+}
+function takeBane() {
+  C.G.hasBane = true; C.G.weapon = "bane";
+  C.playTone({ freq: 330, type: "triangle", duration: 0.5, gain: 0.3, slideTo: 880 });
+  C.pushToast(W.bane.tookText, true);
+}
+function revealBane() {
+  if (!S.bane || S.bane.taken || !S.bane.hidden) return;
+  S.bane.hidden = false; S.bane.mesh.userData.pickupBeam.visible = true; S.bane.mesh.userData.pickupGem.visible = true;
+}
+
+// called by client.js meleeAttack(): only the Bane hurts the Warden; spear / others just get a message
+export function hitWarden(kind, fx, fz) {
+  if (!C || !S.built || S.state === DEAD) return;
+  const pl = C.player.position, rp = S.root.position, dx = rp.x - pl.x, dz = rp.z - pl.z, d = Math.hypot(dx, dz);
+  if (d > W.bane.reach || d < 0.001 || (dx * fx + dz * fz) / d < W.bane.dot) return;
+  const now = performance.now();
+  if (kind !== "bane") { if (now - S.shrugAt > 2500) { S.shrugAt = now; C.pushToast(W.bane.shrugText, true); } return; }
+  S.hp -= 1; S.stagger = now + W.bane.staggerMs;
+  C.floatText("-1", "#9dff4a", rp);
+  C.playTone({ freq: 220, type: "square", duration: 0.1, gain: 0.3, slideTo: 90 });
+  if (S.hp <= 0) { die(now); return; }
+  if (!S.hunting) startHunt();
+  if (S.state === HIDDEN || S.state === LEASH || S.state === ALERT || S.state === WINDUP || S.state === STRIKE) enter(STALK, now); // a hit wakes it / breaks its attack
+  S.nextAttackAt = Math.max(S.nextAttackAt, now + W.bane.rearmGraceMs);
+}
+function die(now) {
+  S.state = DEAD; S.enterAt = now; S.hunting = false; S.enraged = false; S.root.userData.windupAt = 0; removeFromRadar();
+  C.playTone({ freq: 70, type: "sawtooth", duration: 1.6, gain: 0.35, slideTo: 25 });
+  C.playNoiseBurst({ duration: 1.2, filterType: "lowpass", freq: 200, q: 0.5, gain: 0.25 });
+  C.pushToast(W.bane.fallenText, true);
+  C.registerKill();
+}
+function startHunt() { // from now on it chases the player anywhere on land; the Bane (beam + minimap icon) is revealed
+  if (S.hunting || !W.hunt.enabled) return;
+  S.hunting = true; revealBane();
+  if (!C.G.hasBane && !S.baneHinted) { S.baneHinted = true; C.pushToast(W.bane.hint, true); }
+}
+
+// ── placement: one territory on the far side of the island, near the exit / relics, never on water or inside a shelter ring ──
+function findTerritory() {
+  const T = W.territory, R = T.radius, H = C.islandHeight, pl = C.player;
+  const land = (x, z) => H(x, z) >= T.minLandHeight;
+  const far = (x, z, p, d) => !p || Math.hypot(x - p.x, z - p.z) >= d;
+  const exit = C.boatSpot ? C.boatSpot.pos : null;
+  let best = null, bestScore = Infinity;
+  for (let level = 0; level < 4 && !best; level++) { // relax items -> relics -> exit standoff -> spawn distance, never the shelter / land rules
+    for (let i = 0; i < T.tries / 4; i++) {
+      const a = Math.random() * Math.PI * 2, r = 22 + Math.random() * 36, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (!land(x, z)) continue;
+      let ring = 0; for (let k = 0; k < T.ringSamples; k++) { const b = (k / T.ringSamples) * Math.PI * 2; if (land(x + Math.cos(b) * R, z + Math.sin(b) * R)) ring++; }
+      if (ring < T.ringLandMin) continue;
+      if (Math.hypot(x - T.spawnX, z - T.spawnZ) < (level < 3 ? T.minFromSpawn : R + 12)) continue;
+      if (pl && !far(x, z, pl.position, T.minFromPlayer)) continue;
+      let ok = true;
+      for (const s of C.campSpots) if (!far(x, z, s.pos, R + C.SAFE_RADIUS)) { ok = false; break; } // every shelter ring stays outside the territory
+      if (!ok) continue;
+      if (S.bane && !far(x, z, S.bane.pos, R + W.bane.territoryClear)) continue; // the Bane never ends up inside the Warden's territory
+      if (level < 2 && exit && !far(x, z, exit, R + T.exitStandoff)) continue;
+      if (level >= 2 && exit && !far(x, z, exit, R * 0.6)) continue;
+      if (level < 1) {
+        for (const ab of C.ammoBoxes) if (!far(x, z, ab.pos, R + T.itemStandoff)) { ok = false; break; }
+        if (ok && C.gunPickup && !far(x, z, C.gunPickup.pos, R + T.itemStandoff)) ok = false;
+        if (!ok) continue;
+      }
+      if (level < 2) { for (const ar of C.artifacts) if (!far(x, z, ar.pos, R + T.relicStandoff)) { ok = false; break; } if (!ok) continue; }
+      const score = exit ? Math.hypot(x - exit.x, z - exit.z) : -Math.hypot(x - T.spawnX, z - T.spawnZ); // as close to the exit as the rules allow
+      if (score < bestScore) { bestScore = score; best = { cx: x, cz: z }; }
+    }
+  }
+  return best;
+}
+
+function trySpawn() {
+  if (!C.player) return false;
+  const T = findTerritory();
+  if (!T) return false; // no safe land found: no Warden, rather than a guess
+  const THREE = C.THREE, R = makeResources(THREE), H = C.islandHeight;
+  const { root, rig } = buildCreature(THREE, R);
+  S.res = R; S.rig = rig; S.root = root; S.cx = T.cx; S.cz = T.cz;
+  root.position.set(T.cx, H(T.cx, T.cz) + 0.02, T.cz);
+  C.scene.add(root);
+  let ca = Math.random() * Math.PI * 2, cxp = T.cx, czp = T.cz;
+  for (let i = 0; i < 40; i++) { // the cache: inside the territory, a few metres from the Warden, on land
+    const d = W.cache.offsetMin + Math.random() * (W.cache.offsetMax - W.cache.offsetMin);
+    ca += 0.7; const x = T.cx + Math.cos(ca) * d, z = T.cz + Math.sin(ca) * d;
+    if (H(x, z) >= W.territory.minLandHeight) { cxp = x; czp = z; break; }
+  }
+  S.cache = buildCache(THREE, R);
+  const ch = H(cxp, czp); S.cache.position.set(cxp, ch, czp); C.scene.add(S.cache);
+  S.entry = { mesh: S.cache, pos: new THREE.Vector3(cxp, ch, czp), taken: false, amount: W.cache.ammo, isWardenCache: true };
+  C.ammoBoxes.push(S.entry);
+  S.clues = buildClues(THREE, R, T); C.scene.add(S.clues);
+  S.built = true; S.hp = W.health;
+  S.postureTarget = 0; pose(0.0001, performance.now()); S.posture = 0; pose(0.0001, performance.now()); // start crouched, as a stump
+  return true;
+}
+
+// ── helpers ───────────────────────────────────────────────────────────────────────────────────────────────
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+function addToRadar() { if (!S.inRadar) { C.radar.push(S.root); S.inRadar = true; } }
+function removeFromRadar() { if (S.inRadar) { const i = C.radar.indexOf(S.root); if (i !== -1) C.radar.splice(i, 1); S.inRadar = false; } }
+function inBuiltShelterRing(x, z, pad) { // same rule the creatures use: built shelter + SAFE_RADIUS
+  const ids = C.G.view.shelters || [];
+  for (const s of C.campSpots) if (ids.includes(s.id) && Math.hypot(x - s.pos.x, z - s.pos.z) < C.SAFE_RADIUS + pad) return true;
+  return false;
+}
+const vol = (distance, range) => clamp01(1 - distance / range);
+
+function enter(state, now) {
+  S.state = state; S.enterAt = now; S.hitDone = false;
+  S.root.userData.windupAt = state === WINDUP ? now : 0; // client.js updateThreat() reads windupAt for the red screen-edge arrow / vignette
+  if (state === HIDDEN || state === LEASH) removeFromRadar(); else addToRadar();
+  const A = W.audio;
+  if (state === ALERT) {
+    S.graceUntil = now + W.detect.graceSecs * 1000; S.beatStage = 0; S.nextBeatAt = now;
+    C.pushToast(W.hintText, true);
+    C.playTone({ freq: 140, type: "sawtooth", duration: 0.7, gain: A.creakGain, slideTo: 90 }); // wood creak
+    C.playNoiseBurst({ duration: 0.5, filterType: "highpass", freq: 3000, q: 0.5, gain: A.rustleGain }); // wet leaves
+  } else if (state === WINDUP) {
+    C.sfxGrowlAt(S.root, A.growl);
+    C.playTone({ freq: 48, type: "sawtooth", duration: 0.9, gain: 0.3, slideTo: 30 }); // low sub-growl
+  } else if (state === STRIKE) {
+    C.playNoiseBurst({ duration: 0.22, filterType: "bandpass", freq: 900, q: 0.7, gain: A.whooshGain });
+    C.playTone({ freq: 420, type: "sawtooth", duration: 0.2, gain: 0.2, slideTo: 120 });
+    C.G.shakeUntil = now + 420; // existing camera shake
+  }
+}
+function disengage(now) { if (S.hunting) return; enter(Math.hypot(S.root.position.x - S.cx, S.root.position.z - S.cz) < W.move.homeArrive ? HIDDEN : LEASH, now); }
+
+// walk toward (tx,tz): stays inside the territory, on land, off steep steps and out of built shelter rings
+function step(tx, tz, speed, dt) {
+  const p = S.root.position, dx = tx - p.x, dz = tz - p.z, l = Math.hypot(dx, dz);
+  if (l < 0.02) return;
+  const k = Math.min(speed * dt, l) / l, nx = p.x + dx * k, nz = p.z + dz * k, H = C.islandHeight;
+  const ok = (S.hunting || Math.hypot(nx - S.cx, nz - S.cz) <= W.territory.radius) // a hunting Warden is not bound to its territory
+    && H(nx, nz) >= W.territory.minLandHeight * 0.6
+    && Math.abs(H(nx, nz) - H(p.x, p.z)) <= W.territory.maxStepHeight
+    && !inBuiltShelterRing(nx, nz, 1);
+  if (!ok) return;
+  p.x = nx; p.z = nz; S.moving = true; S.curSpeed = speed;
+}
+
+// ── audio (one-shots through the game's own helpers, scheduled by timestamp) ──────────────────────────────
+function stomp(distance) {
+  const v = vol(distance, W.audio.stompRange); if (v <= 0) return;
+  C.playTone({ freq: 62, type: "sine", duration: 0.22, gain: W.audio.stompGain * v, slideTo: 36 });
+  C.playNoiseBurst({ duration: 0.12, filterType: "lowpass", freq: 260, q: 0.5, gain: 0.18 * v });
+}
+function ambientAudio(now, homeDist, playerDist) {
+  const A = W.audio, hv = vol(homeDist, A.humRange); // faint hum that grows toward the territory centre
+  if (hv > 0 && now >= S.nextHumAt) { S.nextHumAt = now + A.humPeriodSecs * 1000; C.playTone({ freq: A.humFreq, type: "sine", duration: A.humPeriodSecs * 1.2, gain: A.humGain * hv * hv, slideTo: A.humFreq * 0.9 }); }
+  if ((S.state === ALERT || S.state === STALK) && now >= S.nextBeatAt) { // soft heartbeat, louder when the Warden is near
+    const v = 0.4 + 0.6 * vol(playerDist, W.detect.alertRadius * 1.5);
+    C.playTone({ freq: 60, type: "sine", duration: 0.13, gain: A.beatGain * v * (S.beatStage ? 0.6 : 1), slideTo: 38 });
+    S.nextBeatAt = now + (S.beatStage ? (60 / A.beatBpm - 0.2) * 1000 : 200); S.beatStage ^= 1;
+  }
+}
+
+// ── animation: scalar maths only, no allocations ──────────────────────────────────────────────────────────
+function pose(dt, now) {
+  const A = W.anim, rg = S.rig, E = W.eye, st = S.state;
+  S.postureTarget = st === HIDDEN || st === DEAD ? 0 : st === LEASH ? 0.35 : st === COOLDOWN ? 0.55 : 1;
+  S.posture += (S.postureTarget - S.posture) * Math.min(1, dt * A.postureRate);
+  if (st === STRIKE) { const t = clamp01((now - S.enterAt) / W.attack.strikeMs); S.strike = Math.sin(t * Math.PI * 0.5); S.wind = 1 - S.strike; }
+  else { S.strike += (0 - S.strike) * Math.min(1, dt * A.windRate * 0.5); S.wind += ((st === WINDUP ? 1 : 0) - S.wind) * Math.min(1, dt * A.windRate); }
+  const p = S.posture, w = S.wind, s = S.strike, tm = now / 1000;
+  if (S.moving) S.phase += dt * A.phaseRate * (S.curSpeed / W.move.stalkSpeed); else S.phase += dt * 0.5;
+  const sw = S.moving ? Math.sin(S.phase) * A.stepSwing : 0, cs = Math.cos(S.phase);
+  const a = lerp(A.crouchThigh, A.uprightThigh, p), k = lerp(A.crouchKnee, A.uprightKnee, p);
+  rg.hips.position.y = 0.8 * (Math.cos(a) + Math.cos(k - a)) + 0.06; // feet stay on the ground whatever the posture
+  const L = rg.legs[0], Rg = rg.legs[1];
+  L.thigh.rotation.x = -a - sw; Rg.thigh.rotation.x = -(a + A.legUneven) + sw; // uneven legs
+  L.knee.rotation.x = k + (S.moving ? A.kneeLift * Math.max(0, cs) : 0); Rg.knee.rotation.x = k + A.legUneven + (S.moving ? A.kneeLift * Math.max(0, -cs) : 0);
+  rg.torso.scale.y = 1 + Math.sin(tm * Math.PI * 2 * A.breatheHz) * A.breatheAmp * (0.4 + 0.6 * p);
+  let lean = lerp(lerp(A.crouchLean, A.uprightLean, p), A.windLean, w); lean = lerp(lean, A.strikeLean, s) + (st === COOLDOWN ? A.cooldownSlump : 0) + (st === DEAD ? 0.5 : 0) - (now < S.stagger ? 0.35 : 0);
+  rg.torso.rotation.x = lean;
+  let arm = lerp(-A.armHidden, -A.armAlive, p); arm = lerp(arm, -A.windArm, w); arm = lerp(arm, -A.strikeArm, s);
+  const swing = S.moving ? Math.sin(S.phase) * A.armSwing : Math.sin(tm * 0.9) * 0.015;
+  const AL = rg.arms[0], AR = rg.arms[1];
+  AL.sh.rotation.x = arm + swing - lean; AR.sh.rotation.x = arm - swing - lean; // minus lean: arms hang from the world, not from the leaning chest
+  AL.sh.rotation.z = -(0.1 + 0.25 * w); AR.sh.rotation.z = 0.1 + 0.25 * w;
+  AL.el.rotation.x = AR.el.rotation.x = lerp(-0.35, -0.15, s) - 0.15 * w;
+  rg.neck.rotation.x = lerp(A.headDown, A.headUp, p) + 0.2 * w; rg.neck.rotation.z = A.windHeadTilt * w;
+  rg.body.position.z = A.lunge * s;
+  for (let i = 0; i < rg.vines.length; i++) { // vines sway; a little more while the Warden moves
+    const v = rg.vines[i], ph = v.userData.ph, amp = A.vineAmp + (S.moving ? A.vineMoveBoost : 0);
+    v.rotation.z = Math.sin(tm * A.vineHz + ph) * amp; v.rotation.x = Math.sin(tm * A.vineHz * 0.7 + ph * 1.3) * amp * 0.6;
+  }
+  // eyes: dark while hidden, brighter with each state, a little brighter at night
+  const target = (st === ALERT ? E.alert : st === STALK ? E.stalk : st === WINDUP ? E.windup : st === STRIKE ? E.strike : st === COOLDOWN ? E.cooldown : E.hidden)
+    * (C.G.view && C.G.view.isNight ? E.nightMult : 1);
+  S.eye += (target - S.eye) * Math.min(1, dt * E.fadeRate);
+  const g = S.eye, on = g > 0.05, c = rg.eyeBase;
+  S.res.m.eye.color.setRGB(c.r * g, c.g * g, c.b * g);
+  for (let i = 0; i < 2; i++) { rg.eyes[i].visible = on; rg.glows[i].visible = on; rg.glows[i].scale.setScalar(E.spriteSize * (0.4 + g)); }
+}
+
+// ── per-frame update (called right after updateCreatures) ─────────────────────────────────────────────────
+export function updateWarden(dt) {
+  if (!C) return;
+  const G = C.G, v = G.view;
+  if (!v || v.gameOver || v.win || G.menuMode) { if (S.built || S.bane) resetWarden(); return; } // over / won / menu: everything is torn down
+  if (G.paused || G.escaping) return;
+  if (!S.baneTried && C.player) spawnBane(); // the hidden weapon exists from the start of a run, so it can be found before day 7
+  if (v.day !== W.day) return; // days 1-6: no Warden is created, nothing of it runs
+  const now = performance.now();
+  if (!S.banner) { S.banner = true; C.pushToast(W.bannerText); } // once per game session
+  if (!S.built && !trySpawn()) return;
+  if (dt > 0.1) dt = 0.1;
+  if (S.state === DEAD) { pose(dt, now); return; }
+
+  const D = W.difficulty[G.level] || W.difficulty[2], pl = C.player;
+  const px = pl.position.x, pz = pl.position.z, r = S.root, rp = r.position;
+  const dx = px - rp.x, dz = pz - rp.z, dist = Math.hypot(dx, dz);
+  const homeDist = Math.hypot(px - S.cx, pz - S.cz), R = W.territory.radius;
+  const inShelter = C.isInShelter();
+  const alertR = W.detect.alertRadius * D.detect;
+  const stalkSpeed = W.move.stalkSpeed * D.stalk;
+  S.moving = false;
+  const staggered = now < S.stagger;
+
+  // shelter safety has priority over everything. A hunting Warden just stops attacking and waits outside the ring; a calm one walks home.
+  if (S.hunting) { if (inShelter && (S.state === WINDUP || S.state === STRIKE)) enter(STALK, now); }
+  else if (S.state !== HIDDEN && S.state !== LEASH && (inShelter || homeDist > R + W.move.leashMargin)) { S.enraged = false; enter(LEASH, now); }
+  // cache taken (the existing pickup code flips entry.taken): one short enraged chase, once
+  if (S.entry.taken && !S.cacheDone) {
+    S.cacheDone = true;
+    if (!inShelter && homeDist <= R + W.move.leashMargin) {
+      S.enraged = true; S.enrageUntil = now + W.enrage.secs * 1000; S.graceUntil = 0;
+      if (S.state === HIDDEN || S.state === LEASH || S.state === ALERT) { enter(STALK, now); C.playNoiseBurst({ duration: 0.5, filterType: "highpass", freq: 3000, q: 0.5, gain: W.audio.rustleGain }); }
+    }
+  }
+  if (S.enraged && now > S.enrageUntil) { S.enraged = false; if (S.state === STALK || S.state === ALERT) disengage(now); }
+
+  const homeX = S.cx, homeZ = S.cz;
+  switch (S.state) {
+    case HIDDEN: // motionless; wakes when the player comes within the detection radius (never while the player is protected)
+      if (!inShelter && dist < alertR && homeDist <= R + W.move.leashMargin) enter(ALERT, now);
+      break;
+    case ALERT: // eyes light up, hint + heartbeat, slowly stands up; the player gets the grace period to back away
+      if (dist > alertR + W.detect.alertExitExtra) disengage(now);
+      else if (now >= S.graceUntil) { startHunt(); enter(dist < W.detect.windupRadius && now >= S.nextAttackAt && !inShelter ? WINDUP : STALK, now); }
+      break;
+    case STALK: { // creeps toward the player only while the player is looking away; freezes completely when watched
+      if (!S.hunting && dist > alertR + W.detect.alertExitExtra && !S.enraged) { disengage(now); break; }
+      if (dist < W.detect.windupRadius && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered) { enter(WINDUP, now); break; }
+      if (S.hunting) { if (!staggered && dist > W.detect.minApproach) step(px, pz, W.hunt.speed * D.stalk * (S.enraged ? W.enrage.speedMult : 1), dt); break; } // hunting: no freezing, no territory
+      const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), inv = dist > 0.001 ? 1 / dist : 0;
+      const watched = ((rp.x - px) * inv) * fx + ((rp.z - pz) * inv) * fz > W.detect.observeDot; // player's view direction vs. direction to the Warden
+      if ((!watched || S.enraged) && dist > W.detect.minApproach) step(px, pz, S.enraged ? W.enrage.chaseSpeed * W.enrage.speedMult : stalkSpeed, dt);
+      break;
+    }
+    case WINDUP: // rears back, arms up, eyes flare: a readable 900 ms telegraph, no damage
+      if (dist > W.detect.windupRadius + 2.5) enter(STALK, now);
+      else if (now - S.enterAt >= W.attack.windupMs * D.windup) enter(STRIKE, now);
+      break;
+    case STRIKE: // fast long-armed sweep; exactly one hit check, through the game's own sendDamage (dodge + throttle + server clamp)
+      if (!S.hitDone && now - S.enterAt >= W.attack.strikeMs * W.attack.hitAt) {
+        S.hitDone = true;
+        if (!inShelter && dist < W.attack.reach) {
+          const amt = Math.min(W.attack.damageCap, (W.attack.damageMin + Math.random() * (W.attack.damageMax - W.attack.damageMin)) * D.damage);
+          C.sendDamage("warden", rp, amt);
+        }
+      }
+      if (now - S.enterAt >= W.attack.strikeMs) { S.nextAttackAt = now + W.attack.cooldownSecs * 1000 * D.cooldown; enter(COOLDOWN, now); }
+      break;
+    case COOLDOWN: // backs away toward home, eyes dim, no attacks until the timer is up
+      if (S.hunting) step(rp.x - dx, rp.z - dz, W.move.cooldownBackSpeed, dt); else step(homeX, homeZ, W.move.cooldownBackSpeed, dt); // hunting: back off from the player, not home
+      if (now >= S.nextAttackAt) { if (S.hunting || (dist < alertR + W.detect.alertExitExtra && !inShelter)) enter(STALK, now); else disengage(now); }
+      break;
+    case LEASH: // walks home ignoring the player, then goes back to sleep
+      step(homeX, homeZ, W.move.returnSpeed, dt);
+      if (Math.hypot(rp.x - homeX, rp.z - homeZ) < W.move.homeArrive) enter(HIDDEN, now);
+      break;
+  }
+
+  // turn: toward the player while engaged, toward home while retreating
+  const engaged = S.state === ALERT || S.state === STALK || S.state === WINDUP || S.state === STRIKE || S.state === COOLDOWN;
+  const tx = engaged ? dx : homeX - rp.x, tz = engaged ? dz : homeZ - rp.z;
+  if (S.state !== HIDDEN && (tx || tz)) {
+    let d = Math.atan2(tx, tz) - S.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+    S.yaw += d * Math.min(1, dt * W.move.turnRate); r.rotation.y = S.yaw;
+  }
+  rp.y = C.islandHeight(rp.x, rp.z) + 0.02;
+  if (S.moving) { const st = Math.floor(S.phase / Math.PI); if (st !== S.lastStep) { S.lastStep = st; stomp(dist); } }
+  pose(dt, now);
+  ambientAudio(now, homeDist, dist);
+  if (S.inRadar) C.threat(dist); // adds to the shared fear / growl system only while the Warden is awake
+}
