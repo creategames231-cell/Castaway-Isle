@@ -9,16 +9,16 @@
 import { BALANCE } from "/balance.js";
 
 const W = BALANCE.warden;
-// states: HIDDEN (motionless stump), ALERT (woke up, grace period), STALK (creeps closer while unobserved), WINDUP (900 ms telegraph),
-// STRIKE (claw sweep, one hit check), COOLDOWN (backs away, no attacks), LEASH (walks home, ignores the player)
-const DEAD = "dead", HIDDEN = "hidden", ALERT = "alert", STALK = "stalk", WINDUP = "windup", STRIKE = "strike", COOLDOWN = "cooldown", LEASH = "leash";
+// states: PATROL (roams the land along a waypoint loop, spots the player by sight / hearing), ALERT (spotted, grace period),
+// STALK (hunts the player), WINDUP (900 ms telegraph), STRIKE (claw sweep, one hit check), COOLDOWN (backs away, no attacks), DEAD
+const DEAD = "dead", PATROL = "patrol", ALERT = "alert", STALK = "stalk", WINDUP = "windup", STRIKE = "strike", COOLDOWN = "cooldown";
 
 let C = null; // ctx from client.js
 let S = blank(); // all mutable state; replaced wholesale by resetWarden()
 
 function blank() {
   return {
-    built: false, banner: false, state: HIDDEN, enterAt: 0, graceUntil: 0, nextAttackAt: 0, hitDone: false,
+    built: false, banner: false, state: PATROL, wps: [], wpi: 0, pauseUntil: 0, stuck: 0, lostTimer: 0, enterAt: 0, graceUntil: 0, nextAttackAt: 0, hitDone: false,
     cx: 0, cz: 0, root: null, rig: null, clues: null, cache: null, entry: null, res: null,
     posture: 0, postureTarget: 0, wind: 0, strike: 0, phase: 0, lastStep: 0, moving: false, curSpeed: 0, yaw: 0, eye: 0,
     cacheDone: false, enraged: false, enrageUntil: 0, nextHumAt: 0, nextBeatAt: 0, beatStage: 0, inRadar: false,
@@ -106,30 +106,35 @@ function buildCreature(THREE, R) {
   const hips = grp(body, 0, 1.4, 0); rig.hips = hips;
   mk(hips, g.ball, m.bark, 0, 0, 0, 0.3, 0.17, 0.2);
   for (const sx of [-1, 1]) { // long, bent legs with knobbly knees and three-toed clawed feet
-    const thigh = grp(hips, sx * 0.22, -0.02, 0); mk(thigh, g.limb, m.bark, 0, 0, 0, 0.13, 0.8, 0.13);
-    const knee = grp(thigh, 0, -0.8, 0); mk(knee, g.ball, m.dark, 0, 0, 0.02, 0.11, 0.1, 0.11); mk(knee, g.limb, m.bark, 0, 0, 0, 0.1, 0.8, 0.1);
+    const thigh = grp(hips, sx * 0.22, -0.02, 0); mk(thigh, g.limb, m.bark, 0, 0, 0, 0.17, 0.8, 0.17);
+    const knee = grp(thigh, 0, -0.8, 0); mk(knee, g.ball, m.dark, 0, 0, 0.02, 0.11, 0.1, 0.11); mk(knee, g.limb, m.bark, 0, 0, 0, 0.13, 0.8, 0.13);
     const foot = grp(knee, 0, -0.8, 0); mk(foot, g.box, m.dark, 0, 0.04, 0.1, 0.22, 0.1, 0.4);
     for (let i = -1; i <= 1; i++) { const c = mk(foot, g.claw, m.bone, i * 0.07, 0.05, 0.3, 0.04, 0.2, 0.04); c.rotation.x = -Math.PI / 2; }
     rig.legs.push({ thigh, knee, sx });
   }
   const torso = grp(hips, 0, 0.1, 0); rig.torso = torso; // thin, hunched, ribbed, concave
-  mk(torso, g.torso, m.bark, 0, 0, 0, 0.9, 1.1, 0.7);
-  for (let i = 0; i < 3; i++) mk(torso, g.rib, m.dark, 0, 0.3 + i * 0.2, 0, 0.9, 1, 0.75);
+  mk(torso, g.torso, m.bark, 0, 0, 0, 1.15, 1.1, 0.95);
+  for (let i = 0; i < 3; i++) mk(torso, g.rib, m.dark, 0, 0.3 + i * 0.2, 0, 1.15, 1, 0.98);
   for (const sx of [-1, 1]) { // wide knobbly shoulders, very long arms, oversized hands with three long claws
-    mk(torso, g.ball, m.bark, sx * 0.45, 1.05, 0, 0.2, 0.14, 0.17);
-    const sh = grp(torso, sx * 0.5, 1.05, 0); mk(sh, g.limb, m.bark, 0, 0, 0, 0.1, 0.8, 0.1);
-    const el = grp(sh, 0, -0.8, 0); mk(el, g.limb, m.bark, 0, 0, 0, 0.085, 0.8, 0.085);
-    const hand = grp(el, 0, -0.8, 0); mk(hand, g.ball, m.dark, 0, 0, 0, 0.14, 0.1, 0.1);
-    for (let i = -1; i <= 1; i++) { const c = mk(hand, g.claw, m.bone, i * 0.06, -0.02, 0.03, 0.035, 0.45, 0.035); c.rotation.z = -i * 0.12; c.rotation.x = -0.25; }
+    mk(torso, g.ball, m.bark, sx * 0.5, 1.05, 0, 0.28, 0.2, 0.22);
+    const sh = grp(torso, sx * 0.56, 1.05, 0); mk(sh, g.limb, m.bark, 0, 0, 0, 0.14, 0.8, 0.14);
+    const el = grp(sh, 0, -0.8, 0); mk(el, g.limb, m.bark, 0, 0, 0, 0.12, 0.8, 0.12);
+    const hand = grp(el, 0, -0.8, 0); mk(hand, g.ball, m.dark, 0, 0, 0, 0.2, 0.14, 0.14);
+    for (let i = -1; i <= 1; i++) { const c = mk(hand, g.claw, m.bone, i * 0.08, -0.02, 0.03, 0.045, 0.58, 0.045); c.rotation.z = -i * 0.12; c.rotation.x = -0.25; }
     rig.arms.push({ sh, el, sx });
   }
   const neck = grp(torso, 0, 1.12, 0.05); rig.neck = neck; // hooded, narrow, faceless
-  mk(neck, g.ball, m.bark, 0, 0.18, 0, 0.17, 0.24, 0.2);
+  mk(neck, g.ball, m.bark, 0, 0.18, 0, 0.2, 0.28, 0.24);
   mk(neck, g.ball, m.dark, 0, 0.15, 0.14, 0.1, 0.14, 0.08);
   for (const sx of [-1, 1]) {
-    const e = mk(neck, g.ball, m.eye, sx * 0.045, 0.18, 0.21, 0.028, 0.028, 0.028); rig.eyes.push(e);
+    const e = mk(neck, g.ball, m.eye, sx * 0.055, 0.19, 0.235, 0.04, 0.034, 0.04); rig.eyes.push(e);
     const s = new THREE.Sprite(m.glow); s.position.copy(e.position); s.raycast = () => { }; neck.add(s); rig.glows.push(s);
   }
+  for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) { // antlers: bone-coloured spikes branching up and out of the hood
+    const c = mk(neck, g.claw, m.bone, sx * (0.1 + i * 0.05), 0.36 + i * 0.04, -0.02, 0.035, 0.4 - i * 0.07, 0.035); c.rotation.set(Math.PI, 0, sx * (0.45 + i * 0.3));
+  }
+  for (let i = -2; i <= 2; i++) mk(neck, g.claw, m.bone, i * 0.036, 0.075, 0.235, 0.014, 0.09, 0.014); // a row of teeth in the dark mouth
+  mk(neck, g.box, m.dark, 0, 0.275, 0.205, 0.26, 0.04, 0.07); // heavy brow over the eyes
   const mossAt = (parent, mat, x, y, z, sx, sy, sz) => { const o = mk(parent, g.ball, mat, x, y, z, sx, sy, sz); o.rotation.set(0.6, 0.9, 0.2); };
   mossAt(neck, m.moss, 0, 0.38, 0, 0.17, 0.07, 0.17); mossAt(neck, m.lmoss, 0.06, 0.34, -0.08, 0.1, 0.05, 0.1);
   mossAt(torso, m.moss, -0.45, 1.13, 0, 0.17, 0.07, 0.15); mossAt(torso, m.lmoss, 0.45, 1.13, 0, 0.15, 0.06, 0.14);
@@ -258,7 +263,7 @@ export function hitWarden(kind, fx, fz) {
   C.playTone({ freq: 220, type: "square", duration: 0.1, gain: 0.3, slideTo: 90 });
   if (S.hp <= 0) { die(now); return; }
   if (!S.hunting) startHunt();
-  if (S.state === HIDDEN || S.state === LEASH || S.state === ALERT || S.state === WINDUP || S.state === STRIKE) enter(STALK, now); // a hit wakes it / breaks its attack
+  if (S.state === PATROL || S.state === ALERT || S.state === WINDUP || S.state === STRIKE) enter(STALK, now); // a hit wakes it / breaks its attack
   S.nextAttackAt = Math.max(S.nextAttackAt, now + W.bane.rearmGraceMs);
 }
 function die(now) {
@@ -308,6 +313,19 @@ function findTerritory() {
   return best;
 }
 
+// the patrol loop: land points around the island (roughly a ring), starting with the Warden's home
+function buildWaypoints(T) {
+  const P = W.patrol, H = C.islandHeight, out = [{ x: T.cx, z: T.cz }];
+  const a0 = Math.atan2(T.cz, T.cx);
+  for (let i = 1; i < P.waypoints; i++) {
+    const a = a0 + (i / P.waypoints) * Math.PI * 2;
+    for (let k = 0; k < 20; k++) {
+      const r = P.ringMin + Math.random() * (P.ringMax - P.ringMin), x = Math.cos(a + (Math.random() - 0.5) * 0.3) * r, z = Math.sin(a + (Math.random() - 0.5) * 0.3) * r;
+      if (H(x, z) >= W.territory.minLandHeight) { out.push({ x, z }); break; }
+    }
+  }
+  return out;
+}
 function trySpawn() {
   if (!C.player) return false;
   const T = findTerritory();
@@ -316,6 +334,7 @@ function trySpawn() {
   const { root, rig } = buildCreature(THREE, R);
   S.res = R; S.rig = rig; S.root = root; S.cx = T.cx; S.cz = T.cz;
   root.position.set(T.cx, H(T.cx, T.cz) + 0.02, T.cz);
+  root.scale.set(W.body.scaleX, W.body.scaleY, W.body.scaleX); // taller and much bulkier
   C.scene.add(root);
   let ca = Math.random() * Math.PI * 2, cxp = T.cx, czp = T.cz;
   for (let i = 0; i < 40; i++) { // the cache: inside the territory, a few metres from the Warden, on land
@@ -329,7 +348,9 @@ function trySpawn() {
   C.ammoBoxes.push(S.entry);
   S.clues = buildClues(THREE, R, T); C.scene.add(S.clues);
   S.built = true; S.hp = W.health;
-  S.postureTarget = 0; pose(0.0001, performance.now()); S.posture = 0; pose(0.0001, performance.now()); // start crouched, as a stump
+  S.wps = buildWaypoints(T); S.wpi = 0;
+  pose(0.0001, performance.now()); S.posture = 0.9; pose(0.0001, performance.now()); // starts upright, patrolling
+  addToRadar();
   return true;
 }
 
@@ -348,7 +369,7 @@ const vol = (distance, range) => clamp01(1 - distance / range);
 function enter(state, now) {
   S.state = state; S.enterAt = now; S.hitDone = false;
   S.root.userData.windupAt = state === WINDUP ? now : 0; // client.js updateThreat() reads windupAt for the red screen-edge arrow / vignette
-  if (state === HIDDEN || state === LEASH) removeFromRadar(); else addToRadar();
+  addToRadar(); // the Warden is on the danger radar (within radar range) whenever it is alive
   const A = W.audio;
   if (state === ALERT) {
     S.graceUntil = now + W.detect.graceSecs * 1000; S.beatStage = 0; S.nextBeatAt = now;
@@ -364,19 +385,22 @@ function enter(state, now) {
     C.G.shakeUntil = now + 420; // existing camera shake
   }
 }
-function disengage(now) { if (S.hunting) return; enter(Math.hypot(S.root.position.x - S.cx, S.root.position.z - S.cz) < W.move.homeArrive ? HIDDEN : LEASH, now); }
+function disengage(now) { if (S.hunting) return; enter(PATROL, now); }
 
-// walk toward (tx,tz): stays inside the territory, on land, off steep steps and out of built shelter rings
+// walk toward (tx,tz): on land, off steep steps, out of built shelter rings; slides along the obstacle if the straight line is blocked
+function stepOk(x, z, p) {
+  const H = C.islandHeight;
+  return H(x, z) >= W.territory.minLandHeight * 0.6 && Math.abs(H(x, z) - H(p.x, p.z)) <= W.territory.maxStepHeight && !inBuiltShelterRing(x, z, 1);
+}
 function step(tx, tz, speed, dt) {
   const p = S.root.position, dx = tx - p.x, dz = tz - p.z, l = Math.hypot(dx, dz);
   if (l < 0.02) return;
-  const k = Math.min(speed * dt, l) / l, nx = p.x + dx * k, nz = p.z + dz * k, H = C.islandHeight;
-  const ok = (S.hunting || Math.hypot(nx - S.cx, nz - S.cz) <= W.territory.radius) // a hunting Warden is not bound to its territory
-    && H(nx, nz) >= W.territory.minLandHeight * 0.6
-    && Math.abs(H(nx, nz) - H(p.x, p.z)) <= W.territory.maxStepHeight
-    && !inBuiltShelterRing(nx, nz, 1);
-  if (!ok) return;
-  p.x = nx; p.z = nz; S.moving = true; S.curSpeed = speed;
+  const k = Math.min(speed * dt, l) / l, nx = p.x + dx * k, nz = p.z + dz * k;
+  if (stepOk(nx, nz, p)) { p.x = nx; p.z = nz; }
+  else if (Math.abs(dx) > 0.05 && stepOk(nx, p.z, p)) p.x = nx;
+  else if (Math.abs(dz) > 0.05 && stepOk(p.x, nz, p)) p.z = nz;
+  else return;
+  S.moving = true; S.curSpeed = speed;
 }
 
 // ── audio (one-shots through the game's own helpers, scheduled by timestamp) ──────────────────────────────
@@ -398,7 +422,7 @@ function ambientAudio(now, homeDist, playerDist) {
 // ── animation: scalar maths only, no allocations ──────────────────────────────────────────────────────────
 function pose(dt, now) {
   const A = W.anim, rg = S.rig, E = W.eye, st = S.state;
-  S.postureTarget = st === HIDDEN || st === DEAD ? 0 : st === LEASH ? 0.35 : st === COOLDOWN ? 0.55 : 1;
+  S.postureTarget = st === DEAD ? 0 : st === PATROL ? 0.9 : st === COOLDOWN ? 0.55 : 1;
   S.posture += (S.postureTarget - S.posture) * Math.min(1, dt * A.postureRate);
   if (st === STRIKE) { const t = clamp01((now - S.enterAt) / W.attack.strikeMs); S.strike = Math.sin(t * Math.PI * 0.5); S.wind = 1 - S.strike; }
   else { S.strike += (0 - S.strike) * Math.min(1, dt * A.windRate * 0.5); S.wind += ((st === WINDUP ? 1 : 0) - S.wind) * Math.min(1, dt * A.windRate); }
@@ -426,7 +450,7 @@ function pose(dt, now) {
     v.rotation.z = Math.sin(tm * A.vineHz + ph) * amp; v.rotation.x = Math.sin(tm * A.vineHz * 0.7 + ph * 1.3) * amp * 0.6;
   }
   // eyes: dark while hidden, brighter with each state, a little brighter at night
-  const target = (st === ALERT ? E.alert : st === STALK ? E.stalk : st === WINDUP ? E.windup : st === STRIKE ? E.strike : st === COOLDOWN ? E.cooldown : E.hidden)
+  const target = (st === PATROL ? E.patrol : st === ALERT ? E.alert : st === STALK ? E.stalk : st === WINDUP ? E.windup : st === STRIKE ? E.strike : st === COOLDOWN ? E.cooldown : E.hidden)
     * (C.G.view && C.G.view.isNight ? E.nightMult : 1);
   S.eye += (target - S.eye) * Math.min(1, dt * E.fadeRate);
   const g = S.eye, on = g > 0.05, c = rg.eyeBase;
@@ -451,49 +475,58 @@ export function updateWarden(dt) {
   const D = W.difficulty[G.level] || W.difficulty[2], pl = C.player;
   const px = pl.position.x, pz = pl.position.z, r = S.root, rp = r.position;
   const dx = px - rp.x, dz = pz - rp.z, dist = Math.hypot(dx, dz);
-  const homeDist = Math.hypot(px - S.cx, pz - S.cz), R = W.territory.radius;
+  const homeDist = Math.hypot(px - S.cx, pz - S.cz);
   const inShelter = C.isInShelter();
-  const alertR = W.detect.alertRadius * D.detect;
-  const stalkSpeed = W.move.stalkSpeed * D.stalk;
+  const torchLit = !!G.hasTorch && !!v.isNight; // a lit torch makes you easier to spot
+  const sightR = W.sight.range * D.detect * (torchLit ? W.sight.torchMult : 1);
   S.moving = false;
   const staggered = now < S.stagger;
+  let faceX = 0, faceZ = 0, lookAtPlayer = false;
 
-  // shelter safety has priority over everything. A hunting Warden just stops attacking and waits outside the ring; a calm one walks home.
-  if (S.hunting) { if (inShelter && (S.state === WINDUP || S.state === STRIKE)) enter(STALK, now); }
-  else if (S.state !== HIDDEN && S.state !== LEASH && (inShelter || homeDist > R + W.move.leashMargin)) { S.enraged = false; enter(LEASH, now); }
-  // cache taken (the existing pickup code flips entry.taken): one short enraged chase, once
+  // shelter safety has priority over everything: no attack ever starts or lands while the player is protected
+  if (inShelter && (S.state === WINDUP || S.state === STRIKE)) enter(STALK, now);
+  // cache taken (the existing pickup code flips entry.taken): one short enraged chase, once, if the Warden is anywhere near
   if (S.entry.taken && !S.cacheDone) {
     S.cacheDone = true;
-    if (!inShelter && homeDist <= R + W.move.leashMargin) {
-      S.enraged = true; S.enrageUntil = now + W.enrage.secs * 1000; S.graceUntil = 0;
-      if (S.state === HIDDEN || S.state === LEASH || S.state === ALERT) { enter(STALK, now); C.playNoiseBurst({ duration: 0.5, filterType: "highpass", freq: 3000, q: 0.5, gain: W.audio.rustleGain }); }
+    if (!inShelter && dist < W.enrage.range) {
+      S.enraged = true; S.enrageUntil = now + W.enrage.secs * 1000; S.graceUntil = 0; startHunt();
+      if (S.state === PATROL || S.state === ALERT) { enter(STALK, now); C.playNoiseBurst({ duration: 0.5, filterType: "highpass", freq: 3000, q: 0.5, gain: W.audio.rustleGain }); }
     }
   }
-  if (S.enraged && now > S.enrageUntil) { S.enraged = false; if (S.state === STALK || S.state === ALERT) disengage(now); }
+  if (S.enraged && now > S.enrageUntil) S.enraged = false;
 
-  const homeX = S.cx, homeZ = S.cz;
   switch (S.state) {
-    case HIDDEN: // motionless; wakes when the player comes within the detection radius (never while the player is protected)
-      if (!inShelter && dist < alertR && homeDist <= R + W.move.leashMargin) enter(ALERT, now);
-      break;
-    case ALERT: // eyes light up, hint + heartbeat, slowly stands up; the player gets the grace period to back away
-      if (dist > alertR + W.detect.alertExitExtra) disengage(now);
-      else if (now >= S.graceUntil) { startHunt(); enter(dist < W.detect.windupRadius && now >= S.nextAttackAt && !inShelter ? WINDUP : STALK, now); }
-      break;
-    case STALK: { // creeps toward the player only while the player is looking away; freezes completely when watched
-      if (!S.hunting && dist > alertR + W.detect.alertExitExtra && !S.enraged) { disengage(now); break; }
-      if (dist < W.detect.windupRadius && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered) { enter(WINDUP, now); break; }
-      if (S.hunting) { if (!staggered && dist > W.detect.minApproach) step(px, pz, W.hunt.speed * D.stalk * (S.enraged ? W.enrage.speedMult : 1), dt); break; } // hunting: no freezing, no territory
-      const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), inv = dist > 0.001 ? 1 / dist : 0;
-      const watched = ((rp.x - px) * inv) * fx + ((rp.z - pz) * inv) * fz > W.detect.observeDot; // player's view direction vs. direction to the Warden
-      if ((!watched || S.enraged) && dist > W.detect.minApproach) step(px, pz, S.enraged ? W.enrage.chaseSpeed * W.enrage.speedMult : stalkSpeed, dt);
+    case PATROL: { // roams the waypoint loop, pausing to look around; notices the player by sight (cone in front) or hearing (close by)
+      if (!inShelter && dist < sightR && (dist < W.sight.nearRadius || (dx * Math.sin(S.yaw) + dz * Math.cos(S.yaw)) / dist > W.sight.fovDot)) { enter(ALERT, now); break; }
+      if (now < S.pauseUntil) { S.yaw += dt * W.patrol.scanRate; r.rotation.y = S.yaw; break; }
+      const wp = S.wps[S.wpi];
+      if (Math.hypot(wp.x - rp.x, wp.z - rp.z) < W.patrol.arrive) { S.wpi = (S.wpi + 1) % S.wps.length; S.pauseUntil = now + W.patrol.pauseSecs * 1000; S.stuck = 0; break; }
+      step(wp.x, wp.z, W.patrol.speed * D.stalk, dt);
+      if (S.moving) { S.stuck = 0; faceX = wp.x - rp.x; faceZ = wp.z - rp.z; }
+      else { S.stuck += dt; if (S.stuck > W.patrol.stuckSecs) { S.wpi = (S.wpi + 1) % S.wps.length; S.stuck = 0; } } // water / cliff in the way: next waypoint
       break;
     }
+    case ALERT: // spotted the player: eyes flare, hint + heartbeat; the player gets the grace period to break line of sight
+      lookAtPlayer = true;
+      if (inShelter || dist > sightR * 1.3) enter(PATROL, now);
+      else if (now >= S.graceUntil) { startHunt(); enter(dist < W.detect.windupRadius && now >= S.nextAttackAt ? WINDUP : STALK, now); }
+      break;
+    case STALK: // hunting: chases the player anywhere on land; loses track if the player gets far away or hides in a shelter for long
+      lookAtPlayer = true;
+      if (dist > W.hunt.loseRange || inShelter) {
+        S.lostTimer += dt;
+        if (S.lostTimer > W.hunt.loseSecs) { S.hunting = false; S.enraged = false; S.lostTimer = 0; enter(PATROL, now); break; }
+      } else S.lostTimer = 0;
+      if (dist < W.detect.windupRadius && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered) { enter(WINDUP, now); break; }
+      if (!staggered && dist > W.detect.minApproach) step(px, pz, W.hunt.speed * D.stalk * (S.enraged ? W.enrage.speedMult : 1), dt);
+      break;
     case WINDUP: // rears back, arms up, eyes flare: a readable 900 ms telegraph, no damage
+      lookAtPlayer = true;
       if (dist > W.detect.windupRadius + 2.5) enter(STALK, now);
       else if (now - S.enterAt >= W.attack.windupMs * D.windup) enter(STRIKE, now);
       break;
     case STRIKE: // fast long-armed sweep; exactly one hit check, through the game's own sendDamage (dodge + throttle + server clamp)
+      lookAtPlayer = true;
       if (!S.hitDone && now - S.enterAt >= W.attack.strikeMs * W.attack.hitAt) {
         S.hitDone = true;
         if (!inShelter && dist < W.attack.reach) {
@@ -503,20 +536,16 @@ export function updateWarden(dt) {
       }
       if (now - S.enterAt >= W.attack.strikeMs) { S.nextAttackAt = now + W.attack.cooldownSecs * 1000 * D.cooldown; enter(COOLDOWN, now); }
       break;
-    case COOLDOWN: // backs away toward home, eyes dim, no attacks until the timer is up
-      if (S.hunting) step(rp.x - dx, rp.z - dz, W.move.cooldownBackSpeed, dt); else step(homeX, homeZ, W.move.cooldownBackSpeed, dt); // hunting: back off from the player, not home
-      if (now >= S.nextAttackAt) { if (S.hunting || (dist < alertR + W.detect.alertExitExtra && !inShelter)) enter(STALK, now); else disengage(now); }
-      break;
-    case LEASH: // walks home ignoring the player, then goes back to sleep
-      step(homeX, homeZ, W.move.returnSpeed, dt);
-      if (Math.hypot(rp.x - homeX, rp.z - homeZ) < W.move.homeArrive) enter(HIDDEN, now);
+    case COOLDOWN: // backs off from the player, eyes dim, no attacks until the timer is up
+      lookAtPlayer = true;
+      step(rp.x - dx, rp.z - dz, W.move.cooldownBackSpeed, dt);
+      if (now >= S.nextAttackAt) enter(S.hunting ? STALK : PATROL, now);
       break;
   }
 
-  // turn: toward the player while engaged, toward home while retreating
-  const engaged = S.state === ALERT || S.state === STALK || S.state === WINDUP || S.state === STRIKE || S.state === COOLDOWN;
-  const tx = engaged ? dx : homeX - rp.x, tz = engaged ? dz : homeZ - rp.z;
-  if (S.state !== HIDDEN && (tx || tz)) {
+  // turn: toward the player while engaged, toward where it walks while patrolling
+  const tx = lookAtPlayer ? dx : faceX, tz = lookAtPlayer ? dz : faceZ;
+  if (tx || tz) {
     let d = Math.atan2(tx, tz) - S.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
     S.yaw += d * Math.min(1, dt * W.move.turnRate); r.rotation.y = S.yaw;
   }
@@ -524,5 +553,5 @@ export function updateWarden(dt) {
   if (S.moving) { const st = Math.floor(S.phase / Math.PI); if (st !== S.lastStep) { S.lastStep = st; stomp(dist); } }
   pose(dt, now);
   ambientAudio(now, homeDist, dist);
-  if (S.inRadar) C.threat(dist); // adds to the shared fear / growl system only while the Warden is awake
+  if (S.state !== PATROL) C.threat(dist); // adds to the shared fear / growl system once it has noticed the player
 }

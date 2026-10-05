@@ -55,27 +55,30 @@ export const BALANCE = {
       relicStandoff: 2, itemStandoff: 2, // gun / ammo boxes / relics stay outside the territory
       maxStepHeight: 0.7,    // the Warden will not step up or down more than this in one move (terraces, walls)
     },
-    detect: { alertRadius: 9, alertExitExtra: 3, graceSecs: 1.2, windupRadius: 3.5, observeDot: 0.5, minApproach: 2.2 },
-    attack: { windupMs: 900, strikeMs: 380, hitAt: 0.45, reach: 4.2, cooldownSecs: 4, damageMin: 18, damageMax: 28, damageCap: 30 },
+    detect: { alertRadius: 9, alertExitExtra: 3, graceSecs: 1.2, windupRadius: 4.2, observeDot: 0.5, minApproach: 2.8 },
+    attack: { windupMs: 900, strikeMs: 380, hitAt: 0.45, reach: 5.0, cooldownSecs: 4, damageMin: 18, damageMax: 28, damageCap: 30 },
     move: { stalkSpeed: 1.3, returnSpeed: 2.2, cooldownBackSpeed: 1.4, leashMargin: 6, turnRate: 3.5, homeArrive: 0.6 },
-    enrage: { secs: 6, speedMult: 1.2, chaseSpeed: 2.6 }, // after the cache is taken
+    enrage: { secs: 6, speedMult: 1.2, chaseSpeed: 2.6, range: 40 }, // after the cache is taken
     difficulty: {            // by G.level: 1 Calm Shores, 2 Restless Isle, 3 Storm's Fury
       1: { detect: 0.85, stalk: 0.8, windup: 1.15, cooldown: 1.25, damage: 0.9 },
       2: { detect: 1.0, stalk: 1.0, windup: 1.0, cooldown: 1.0, damage: 1.0 },
       3: { detect: 1.1, stalk: 1.15, windup: 0.9, cooldown: 0.85, damage: 1.05 },
     },
     health: 8,               // hits from the Warden's Bane needed to kill it (no other weapon can hurt it)
-    hunt: { enabled: true, speed: 5.0 }, // once it wakes it hunts the player anywhere on land (walk 4.0, sprint 7.5); shelters still protect
+    hunt: { enabled: true, speed: 5.0, loseRange: 45, loseSecs: 10 }, // loses track if the player is > loseRange away (or sheltered) for loseSecs
+    body: { scaleX: 1.55, scaleY: 1.3 }, // overall size: roughly 3.8 m tall and very bulky
+    patrol: { speed: 2.0, pauseSecs: 3, waypoints: 8, ringMin: 20, ringMax: 52, arrive: 1.5, stuckSecs: 1.5, scanRate: 0.7 },
+    sight: { range: 24, fovDot: 0.25, nearRadius: 7, torchMult: 1.4 }, // sees the player in a cone ahead (fovDot ~ +-75 deg) up to range, hears within nearRadius; a lit torch at night = easier to spot // once it wakes it hunts the player anywhere on land (walk 4.0, sprint 7.5); shelters still protect
     bane: {                  // the hidden weapon that can kill it
       minFromSpawn: 30, campClear: 10, itemClear: 8, relicClear: 6, tries: 600, territoryClear: 6,
-      reach: 3.4, dot: 0.3, staggerMs: 600, rearmGraceMs: 1200,
+      reach: 4.4, dot: 0.3, staggerMs: 600, rearmGraceMs: 1200,
       label: "[E] Take the Warden's Bane",
       hint: "Ordinary weapons can't hurt it — find the hidden Bane blade!",
       shrugText: "It shrugs off ordinary weapons!", tookText: "Warden's Bane — only this can hurt the Warden!", fallenText: "The Hollow Warden has fallen!",
     },
     cache: { ammo: 10, offsetMin: 4, offsetMax: 6 }, // paid through the normal pickup_ammo action
     clues: { count: 10, ringInset: 0.6, poleHeight: 1.5 },
-    eye: { hidden: 0, alert: 1.2, stalk: 1.4, windup: 2.4, strike: 2.6, cooldown: 0.5, nightMult: 1.35, spriteSize: 0.08, fadeRate: 5 },
+    eye: { patrol: 0.8, hidden: 0, alert: 1.2, stalk: 1.4, windup: 2.4, strike: 2.6, cooldown: 0.5, nightMult: 1.35, spriteSize: 0.12, fadeRate: 5 },
     anim: {
       postureRate: 2.4, windRate: 8, breatheHz: 0.8, breatheAmp: 0.012, phaseRate: 3.4, stepSwing: 0.45, kneeLift: 0.5, armSwing: 0.12,
       vineHz: 1.3, vineAmp: 0.12, vineMoveBoost: 0.12,
@@ -86,6 +89,21 @@ export const BALANCE = {
     audio: {
       humRange: 24, humGain: 0.07, humPeriodSecs: 2.0, humFreq: 52,
       beatBpm: 66, beatGain: 0.3, creakGain: 0.16, rustleGain: 0.12, growl: 0.9, whooshGain: 0.35, stompGain: 0.35, stompRange: 30,
+    },
+  },
+  torch: {                   // night survival: a buried torch + a hidden digging tool (public/terrain-visuals.js)
+    light: { color: 0xffa94d, range: 22, intensity: 40, flicker: 0.25, dayLevel: 0.6, nightLevel: 0.2, height: 1.9, ahead: 0.5 }, // dayLevel / nightLevel: atmosphere light at which the torch is off / full
+    place: { tries: 600, minLandHeight: 0.8, shovelFromSpawn: 25, moundFromSpawn: 35, moundFromShovel: 25, clear: 8 },
+    digSecs: 2.5, digCancelDist: 3.2, tickMs: 420,
+    text: {
+      hint: "Nights are dark. A torch lies buried on this island \u2014 find a digging tool, then look for disturbed earth.",
+      shovel: "You found a spade! A faint ring on the map marks freshly disturbed earth \u2014 dig there.",
+      shovelLabel: "[E] Take the spade",
+      noShovel: "The earth is freshly turned\u2026 you need something to dig with.",
+      needShovel: "[E] Disturbed earth \u2014 you need a digging tool",
+      digLabel: "[E] Dig here", digging: "Digging\u2026", digStopped: "You stopped digging.",
+      dugUp: "You dug something up!", torchLabel: "[E] Take the torch",
+      torch: "Torch found! It lights the night \u2014 but the Warden can see the light too.",
     },
   },
   camera: {

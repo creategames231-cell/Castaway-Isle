@@ -3,6 +3,8 @@
 // so every resource, monster, water spot and camp stays exactly where it was and stays grounded.
 // client.js calls enhanceTerrain() once per buildWorld(), right after buildScatter().
 
+import { BALANCE } from "/balance.js";
+
 const extras = []; // meshes from the previous build, removed on the next call
 const atmoLight = { value: 1 }; // 0 at night .. 1 in full day, follows the sun intensity driven by the day/night code
 
@@ -1631,4 +1633,145 @@ export function makeFootsteps(ctx) {
     },
     clear() { for (const p of prints) p.m.visible = false; },
   };
+}
+
+// ── 6. Night survival: a buried torch, a hidden digging tool ─────────────────────────────────────────────
+// Nights are dark. Somewhere on the island the ground hides a torch; the player must find a spade lying about, then find the
+// freshly disturbed earth and dig there (E). The torch is held in the left hand and lights the night, but a lit torch is also easier
+// for the Day 7 Warden to spot. Pickups reuse the game's ammoBoxes list (hidden: true keeps them off the minimap; onTake / label are
+// read by client.js). The one PointLight is created once at start and only its intensity changes (a new light would recompile shaders).
+const TC = BALANCE.torch;
+let TL = null; // ctx from client.js
+let TS = null; // per-world state
+let torchLight = null, torchHeld = null, torchFlame = null;
+const tblank = () => ({ placed: false, shovel: null, mound: null, torchItem: null, res: null, dig: null, hinted: false, light: 0 });
+
+export function initTorch(ctx) {
+  TL = ctx;
+  const THREE = ctx.THREE;
+  torchLight = new THREE.PointLight(TC.light.color, 0, TC.light.range, 2); ctx.scene.add(torchLight);
+  torchHeld = new THREE.Group();
+  const wood = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.6, 6), new THREE.MeshStandardMaterial({ color: 0x4a321c, roughness: 0.9 }));
+  wood.position.y = 0.3;
+  torchFlame = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.34, 7), new THREE.MeshBasicMaterial({ color: 0xffa23c, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  torchFlame.position.y = 0.76; torchFlame.raycast = () => { };
+  torchHeld.add(wood, torchFlame);
+  torchHeld.position.set(-0.38, 0.95, 0.35); torchHeld.rotation.z = 0.12; torchHeld.visible = false;
+  resetTorch();
+}
+export function resetTorch() {
+  if (TL && TS && TS.placed) {
+    for (const k of ["shovel", "mound", "torchItem"]) {
+      const e = TS[k]; if (!e) continue;
+      TL.scene.remove(e.mesh);
+      const i = TL.ammoBoxes.indexOf(e); if (i !== -1) TL.ammoBoxes.splice(i, 1);
+    }
+    if (TS.res) { for (const g of TS.res.geo) g.dispose(); for (const m of TS.res.mat) m.dispose(); }
+  }
+  TS = tblank();
+  if (TL) { TL.G.hasShovel = false; TL.G.hasTorch = false; }
+  if (torchHeld) torchHeld.visible = false;
+  if (torchLight) torchLight.intensity = 0;
+}
+
+function torchSites() {
+  const P = TC.place, H = TL.islandHeight, far = (x, z, p, d) => !p || Math.hypot(x - p.x, z - p.z) >= d;
+  const pickups = () => TL.ammoBoxes.map((a) => a.pos).concat(TL.campSpots.map((c) => c.pos), TL.artifacts.map((a) => a.pos), TL.boatSpot ? [TL.boatSpot.pos] : [], TL.gunPickup ? [TL.gunPickup.pos] : []);
+  const pick = (minSpawn, other, otherDist) => {
+    for (let level = 0; level < 2; level++) {
+      for (let i = 0; i < P.tries / 2; i++) {
+        const a = Math.random() * Math.PI * 2, r = 14 + Math.random() * 44, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (H(x, z) < P.minLandHeight || Math.hypot(x - 10, z - 18) < minSpawn) continue;
+        if (other && !far(x, z, other, otherDist)) continue;
+        if (level === 0 && !pickups().every((p) => far(x, z, p, P.clear))) continue;
+        return { x, z };
+      }
+    }
+    return null;
+  };
+  const shovel = pick(P.shovelFromSpawn, null, 0);
+  const mound = pick(P.moundFromSpawn, shovel, P.moundFromShovel);
+  return { shovel, mound };
+}
+function tbuild(THREE, kind) { // small hand-made props; geometries / materials tracked for disposal
+  const geo = TS.res.geo, mat = TS.res.mat, g = new THREE.Group();
+  const M = (m) => { mat.push(m); return m; }, Ge = (x) => { geo.push(x); return x; };
+  const mesh = (gg, mm, x, y, z) => { const o = new THREE.Mesh(Ge(gg), M(mm)); o.position.set(x, y, z); o.castShadow = false; g.add(o); return o; };
+  if (kind === "shovel") {
+    const o = mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.0, 6), new THREE.MeshStandardMaterial({ color: 0x5a4126, roughness: 0.9 }), 0, 0.06, 0); o.rotation.z = Math.PI / 2 - 0.1;
+    const b = mesh(new THREE.BoxGeometry(0.22, 0.03, 0.28), new THREE.MeshStandardMaterial({ color: 0x6d7378, metalness: 0.6, roughness: 0.45 }), 0.58, 0.05, 0); b.rotation.z = -0.1;
+    mesh(new THREE.SphereGeometry(0.28, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.1, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), 0.2, 0.3, 0).raycast = () => { };
+  } else if (kind === "mound") { // freshly turned earth with a leaning stick
+    const m = mesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0x3b2a1a, roughness: 1, flatShading: true }), 0, 0.12, 0); m.scale.set(0.9, 0.32, 0.8);
+    for (let i = 0; i < 4; i++) { const s = mesh(new THREE.IcosahedronGeometry(0.1, 0), new THREE.MeshStandardMaterial({ color: 0x55493c, roughness: 1, flatShading: true }), Math.cos(i * 1.6) * 0.8, 0.05, Math.sin(i * 1.6) * 0.7); s.scale.y = 0.6; }
+    const st = mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.7, 5), new THREE.MeshStandardMaterial({ color: 0x4a321c, roughness: 0.9 }), 0.55, 0.35, 0.1); st.rotation.z = 0.35;
+    g.userData.hump = m;
+  } else { // the dug-up torch lying in the hole
+    const w = mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.6, 6), new THREE.MeshStandardMaterial({ color: 0x4a321c, roughness: 0.9 }), 0, 0.12, 0); w.rotation.z = Math.PI / 2;
+    mesh(new THREE.SphereGeometry(0.3, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffa23c, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), 0, 0.25, 0).raycast = () => { };
+  }
+  return g;
+}
+function placeTorchItems() {
+  TS.placed = true; TS.res = { geo: [], mat: [] };
+  const sites = torchSites(), THREE = TL.THREE, H = TL.islandHeight;
+  const add = (kind, site, entry) => {
+    if (!site) return null;
+    const g = tbuild(THREE, kind), h = H(site.x, site.z);
+    g.position.set(site.x, h, site.z); g.rotation.y = Math.random() * 6; TL.scene.add(g);
+    const e = Object.assign({ mesh: g, pos: new THREE.Vector3(site.x, h, site.z), taken: false, hidden: true }, entry);
+    TL.ammoBoxes.push(e); return e;
+  };
+  TS.shovel = add("shovel", sites.shovel, { label: TC.text.shovelLabel, onTake: () => { TL.G.hasShovel = true; if (TS.mound && !TS.mound.taken) { TS.mound.hidden = false; TS.mound.mapKind = "dig"; } // the disturbed earth now shows as a faint ring on the minimap
+       TL.playTone({ freq: 400, type: "triangle", duration: 0.3, gain: 0.3, slideTo: 800 }); TL.pushToast(TC.text.shovel, true); } });
+  TS.mound = add("mound", sites.mound, { label: () => (TS.dig ? TC.text.digging : TL.G.hasShovel ? TC.text.digLabel : TC.text.needShovel), onTake: startDig });
+}
+function startDig() {
+  const G = TL.G;
+  if (TS.dig) return false;
+  if (!G.hasShovel) { TL.pushToast(TC.text.noShovel, true); TL.playTone({ freq: 180, type: "square", duration: 0.15, gain: 0.2, slideTo: 120 }); return false; }
+  TS.dig = { until: performance.now() + TC.digSecs * 1000, nextTick: 0 };
+  TL.pushToast(TC.text.digging, true);
+  return false; // the pickup is completed by updateTorch() when the digging is done
+}
+function finishDig() {
+  const THREE = TL.THREE, m = TS.mound;
+  TS.dig = null; m.taken = true; m.mesh.userData.hump.scale.y = 0.06; // the mound is dug flat
+  const g = tbuild(THREE, "torch"); g.position.copy(m.pos); TL.scene.add(g);
+  TS.torchItem = { mesh: g, pos: m.pos.clone(), taken: false, hidden: true, label: TC.text.torchLabel, onTake: () => { TL.G.hasTorch = true; TL.playTone({ freq: 300, type: "triangle", duration: 0.5, gain: 0.3, slideTo: 900 }); TL.pushToast(TC.text.torch, true); } };
+  TL.ammoBoxes.push(TS.torchItem);
+  TL.pushToast(TC.text.dugUp, true);
+}
+
+export function updateTorch(dt) {
+  if (!TL) return;
+  const G = TL.G, v = G.view;
+  if (!v || v.gameOver || v.win || G.menuMode) { if (TS.placed || G.hasTorch) resetTorch(); return; }
+  if (G.paused || G.escaping || !TL.player) return;
+  const now = performance.now();
+  if (!TS.placed) placeTorchItems();
+  if (!TS.hinted && !G.hasTorch && (v.isNight || (v.nightIn > 0 && v.nightIn <= BALANCE.time.duskWarnSecs))) { TS.hinted = true; TL.pushToast(TC.text.hint, true); }
+  if (TS.dig) { // digging: stay near the mound; thud + dirt sounds while it lasts
+    const m = TS.mound, p = TL.player.position;
+    if (Math.hypot(p.x - m.pos.x, p.z - m.pos.z) > TC.digCancelDist) { TS.dig = null; TL.pushToast(TC.text.digStopped, true); }
+    else {
+      if (now >= TS.dig.nextTick) { TS.dig.nextTick = now + TC.tickMs; TL.playNoiseBurst({ duration: 0.12, filterType: "lowpass", freq: 500, q: 0.6, gain: 0.3 }); TL.playTone({ freq: 90, type: "sine", duration: 0.1, gain: 0.2, slideTo: 60 }); }
+      m.mesh.userData.hump.position.x = (Math.random() - 0.5) * 0.04;
+      if (now >= TS.dig.until) finishDig();
+    }
+  }
+  // held torch + its light
+  const pl = TL.player;
+  if (G.hasTorch) {
+    if (torchHeld.parent !== pl) pl.add(torchHeld);
+    torchHeld.visible = true;
+    const t = now / 1000, flick = 1 + (Math.sin(t * 13) + Math.sin(t * 7.3 + 1)) * 0.25 * TC.light.flicker;
+    torchFlame.scale.set(1 + (flick - 1) * 0.6, flick, 1 + (flick - 1) * 0.6);
+    const dark = Math.min(1, Math.max(0, (TC.light.dayLevel - atmoLight.value) / (TC.light.dayLevel - TC.light.nightLevel)));
+    const target = TC.light.intensity * dark * flick;
+    TS.light += (target - TS.light) * Math.min(1, dt * 4);
+    const yaw = pl.rotation.y;
+    torchLight.position.set(pl.position.x - Math.cos(yaw) * 0.35 + Math.sin(yaw) * TC.light.ahead, pl.position.y + TC.light.height, pl.position.z + Math.sin(yaw) * 0.35 + Math.cos(yaw) * TC.light.ahead);
+    torchLight.intensity = TS.light;
+  } else { torchHeld.visible = false; torchLight.intensity = 0; }
 }

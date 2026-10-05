@@ -6,7 +6,7 @@ import { UnrealBloomPass } from "https://unpkg.com/three@0.160.0/examples/jsm/po
 import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/OutputPass.js";
 import { BALANCE as B } from "/balance.js";
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
-import { enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight } from "/terrain-visuals.js";
+import { enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch } from "/terrain-visuals.js";
 import { initWarden, updateWarden, resetWarden, hitWarden, createBaneHeld } from "/warden.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
@@ -1304,6 +1304,7 @@ function buildWorld(mapId) {
   for (const gd of guards) scene.remove(gd);
   guards.length = 0;
   resetWarden();
+  resetTorch();
   scars.length = 0;
   if (island) scene.remove(island);
   if (player) scene.remove(player);
@@ -1640,6 +1641,11 @@ function updateGuards(dt) {
 // Day 7 Hollow Warden (public/warden.js). radarExtra holds the Warden only while it is awake; the minimap and threat arrow read it like guards[].
 // Getters because player / boatSpot / gunPickup are re-assigned on every world rebuild.
 const radarExtra = [];
+initTorch({ // buried torch + hidden spade (terrain-visuals.js)
+  THREE, scene, G, islandHeight, campSpots, ammoBoxes, artifacts,
+  get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
+  pushToast, playTone, playNoiseBurst,
+});
 initWarden({
   THREE, scene, G, SAFE_RADIUS, islandHeight, campSpots, ammoBoxes, artifacts, radar: radarExtra,
   get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
@@ -1923,7 +1929,7 @@ function updateInteraction() {
     promptEl.textContent = "[E] Pick Up Flare Gun";
     promptEl.style.display = "block";
   } else if (G.nearAmmo) {
-    promptEl.textContent = G.nearAmmo.label ? G.nearAmmo.label : G.nearAmmo.isWardenCache ? "[E] Open Warden's Cache (+" + G.nearAmmo.amount + ")" : "[E] Pick Up Ammo (+5)";
+    promptEl.textContent = G.nearAmmo.label ? (typeof G.nearAmmo.label === "function" ? G.nearAmmo.label() : G.nearAmmo.label) : G.nearAmmo.isWardenCache ? "[E] Open Warden's Cache (+" + G.nearAmmo.amount + ")" : "[E] Pick Up Ammo (+5)";
     promptEl.style.display = "block";
   } else if (G.nearBoat) {
     promptEl.textContent = G.map === "ruins" ? "[E] Drive Away and Escape" : "[E] Set Sail and Escape";
@@ -2358,7 +2364,12 @@ function trackDay() {
 }
 function refreshMenuBest() {
   const b = loadBest(), el = document.getElementById("menuBest");
-  el.textContent = b.runs ? "Best run: " + b.days + " day" + (b.days === 1 ? "" : "s") + " survived · " + b.parts + "/5 parts · " + b.runs + " run" + (b.runs === 1 ? "" : "s") : "";
+  const ic = (d) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + d + "</svg>";
+  el.innerHTML = b.runs
+    ? '<span class="mb">' + ic('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10 H20.5 M8 3 V7 M16 3 V7"/>') + "Best run: " + b.days + " day" + (b.days === 1 ? "" : "s") + " survived</span><i></i>" +
+    '<span class="mb">' + ic('<path d="M4 20 L13 11 M15 4 L20 9 L17 12 L12 7 Z M5 5 L11 11"/>') + b.parts + "/5 parts</span><i></i>" +
+    '<span class="mb">' + ic('<circle cx="14" cy="5" r="2"/><path d="M10 21 L12 14 L9 12 L11 8 L15 10 L18 13 M12 14 L15 21 M8 9 L5 12"/>') + b.runs + " run" + (b.runs === 1 ? "" : "s") + "</span>"
+    : "";
 }
 function finishRun(v) {
   if (runSaved) return;
@@ -2750,9 +2761,9 @@ function updateSky(dt) {
   sun.target.position.copy(player.position);
   const alt = Math.max(0, Math.sin(angle));
   const lightBoost = Math.min(1, alt * 3);
-  sun.intensity = (0.2 + lightBoost * 0.25 + alt * 1.2) * (stormy ? 0.4 : 1);
-  hemi.intensity = (0.3 + lightBoost * 0.35 + alt * 0.5) * (stormy ? 0.6 : 1);
-  fill.intensity = 0.3 * (stormy ? 0.5 : 1);
+  sun.intensity = (0.12 + lightBoost * 0.33 + alt * 1.2) * (stormy ? 0.4 : 1); // night is darker now: the torch matters
+  hemi.intensity = (0.2 + lightBoost * 0.45 + alt * 0.5) * (stormy ? 0.6 : 1);
+  fill.intensity = (0.16 + lightBoost * 0.14) * (stormy ? 0.5 : 1);
 
   rain.visible = !!stormy;
   if (stormy) {
@@ -3019,7 +3030,7 @@ function updateExploreHint() {
   if (!exHintShown) { exploreHintEl.style.display = "block"; exHintShown = true; }
 }
 
-const MARK = { exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b" };
+const MARK = { exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
 function drawIcon(ctx, kind, x, y, s) {
   ctx.fillStyle = MARK[kind]; ctx.strokeStyle = "rgba(0,0,0,0.7)"; ctx.lineWidth = Math.max(1, s * 0.18);
   ctx.beginPath();
@@ -3031,6 +3042,8 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.moveTo(x, y - s); ctx.quadraticCurveTo(x + s, y + s * 0.2, x, y + s); ctx.quadraticCurveTo(x - s, y + s * 0.2, x, y - s);
   } else if (kind === "gun") { // triangle
     ctx.moveTo(x, y - s); ctx.lineTo(x + s, y + s * 0.8); ctx.lineTo(x - s, y + s * 0.8);
+  } else if (kind === "dig") { // faint ring: disturbed earth (shown once the player has a spade)
+    ctx.arc(x, y, s * 0.7, 0, Math.PI * 2);
   } else if (kind === "ammo") { // square
     ctx.rect(x - s * 0.7, y - s * 0.7, s * 1.4, s * 1.4);
   } else { // part: diamond
@@ -3077,7 +3090,7 @@ function drawCompass() {
   for (const s of campSpots) if (built.includes(s.id)) icon("shelter", s.pos.x, s.pos.z, false);
   for (const p of EX.foundParts) icon("part", p.x, p.z, false);
   if (gunPickup && !(v && v.hasGun)) icon("gun", gunPickup.pos.x, gunPickup.pos.z, false);
-  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) icon("ammo", ab.pos.x, ab.pos.z, false);
+  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) icon(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, false);
   if (boatSpot) { // big, glowing exit marker
     const ex = compassX(bearingOf(boatSpot.pos.x - px, boatSpot.pos.z - pz), heading, true);
     if (ex !== null) {
@@ -3123,7 +3136,7 @@ function updateMinimap() {
   }
   for (const p of EX.foundParts) plot("part", p.x, p.z, 5, false);
   if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
-  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot("ammo", ab.pos.x, ab.pos.z, 4.5, true);
+  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, ab.mapKind ? 3.6 : 4.5, true);
   if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true);
   { // danger radar: any creature inside B.radar.range is a pulsing red dot; nothing beyond it
     const pulse = 0.5 + 0.5 * Math.sin((performance.now() / 1000) * Math.PI * 2 * B.radar.dotPulseHz);
@@ -3170,8 +3183,8 @@ function triggerInteract() {
     G.nearGun = null;
     sfxPickup();
   } else if (G.nearAmmo) {
-    if (G.nearAmmo.onTake) G.nearAmmo.onTake(); // the hidden Warden's Bane has its own pickup
-    else send({ type: "action", action: { type: "pickup_ammo", amount: G.nearAmmo.amount || 5 } });
+    if (G.nearAmmo.onTake && G.nearAmmo.onTake() === false) return; // hidden pickups (Bane, spade, torch) have their own action; false = not taken yet (e.g. still digging)
+    if (!G.nearAmmo.onTake) send({ type: "action", action: { type: "pickup_ammo", amount: G.nearAmmo.amount || 5 } });
     pickupFx(G.nearAmmo.pos.x, G.nearAmmo.pos.y, G.nearAmmo.pos.z, FX_COLORS.ammo);
     softHide(G.nearAmmo.mesh);
     G.nearAmmo.taken = true;
@@ -3630,14 +3643,80 @@ function menuGradientTexture(inner, outer) {
   g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
   return new THREE.CanvasTexture(c);
 }
+// ── golden-hour props around the castaways: campfire + pack + spear (left), chest + lantern (right), palms, cliffs, far island ──
+function addMenuProps() {
+  const sc = menu.scene;
+  const mat = (c, r = 0.9, extra) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: r, flatShading: true }, extra || {}));
+  const wood = mat(0x4a3220), darkWood = mat(0x2c1c0e), stone = mat(0x5d5852), leafMat = mat(0x2f6b2a, 0.8, { side: THREE.DoubleSide });
+  const add = (parent, geo, m, x, y, z, rx, ry, rz) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx || 0, ry || 0, rz || 0); o.castShadow = true; parent.add(o); return o; };
+  // campfire
+  const left = new THREE.Group(), right = new THREE.Group(); sc.add(left, right); menu.propsL = left; menu.propsR = right; // placed at the screen edges by layoutMenu()
+  const fire = new THREE.Group(); left.add(fire);
+  for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2; add(fire, new THREE.DodecahedronGeometry(0.2 + (i % 3) * 0.04, 0), stone, Math.cos(a) * 0.78, 0.1, Math.sin(a) * 0.78, i, i * 2, 0); }
+  for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2 + 0.4; add(fire, new THREE.CylinderGeometry(0.09, 0.11, 1.25, 6), i % 2 ? wood : darkWood, Math.cos(a) * 0.32, 0.3, Math.sin(a) * 0.32, Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9); }
+  const flames = [];
+  for (const [r, h, c, o] of [[0.4, 1.2, 0xff4d10, 0.6], [0.3, 1.0, 0xff8a22, 0.65], [0.18, 0.75, 0xffd45a, 0.75]]) {
+    const f = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    f.position.y = 0.35 + h / 2; fire.add(f); flames.push(f);
+  }
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: menuGradientTexture("rgba(255,170,60,0.9)", "rgba(255,100,20,0)"), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  glow.scale.set(2.2, 2.2, 1); glow.position.y = 0.8; glow.material.opacity = 0.7; fire.add(glow);
+  const light = new THREE.PointLight(0xff8a3c, 26, 14, 2); light.position.set(0, 1.0, 0.4); fire.add(light);
+  const N = 36, sp = new Float32Array(N * 3), sv = new Float32Array(N);
+  for (let i = 0; i < N; i++) { sp[i * 3] = (Math.random() - 0.5) * 0.5; sp[i * 3 + 1] = Math.random() * 3; sp[i * 3 + 2] = (Math.random() - 0.5) * 0.5; sv[i] = 0.5 + Math.random(); }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute("position", new THREE.BufferAttribute(sp, 3));
+  const sparks = new THREE.Points(sg, new THREE.PointsMaterial({ size: 0.09, map: makeDotTexture(), color: 0xffa23c, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  sparks.position.y = 0.5; fire.add(sparks);
+  menu.fire = { flames, glow, light, sparks, sv };
+  // backpack + spear next to the fire
+  const pack = new THREE.Group(); pack.position.set(-1.5, 0, -1.4); pack.rotation.y = 0.5; left.add(pack);
+  const body = add(pack, new THREE.SphereGeometry(0.5, 10, 8), mat(0x6a4a2a, 0.95), 0, 0.5, 0); body.scale.set(0.95, 1.1, 0.7);
+  add(pack, new THREE.BoxGeometry(0.9, 0.12, 0.08), darkWood, 0, 0.5, 0.35); add(pack, new THREE.BoxGeometry(0.12, 0.8, 0.08), darkWood, 0, 0.5, 0.33);
+  const spear = new THREE.Group(); spear.position.set(-2.1, 0, -1.7); spear.rotation.set(0.15, 0.4, -0.2); left.add(spear);
+  add(spear, new THREE.CylinderGeometry(0.03, 0.03, 2.7, 6), wood, 0, 1.35, 0); add(spear, new THREE.ConeGeometry(0.07, 0.3, 5), mat(0xc9bc8a, 0.5), 0, 2.85, 0);
+  // chest + lantern on the right
+  const chest = new THREE.Group(); chest.rotation.y = -0.35; right.add(chest);
+  add(chest, new THREE.BoxGeometry(1.2, 0.6, 0.78), wood, 0, 0.3, 0); add(chest, new THREE.BoxGeometry(1.24, 0.14, 0.82), darkWood, 0, 0.66, 0);
+  for (const x of [-0.45, 0.45]) add(chest, new THREE.BoxGeometry(0.08, 0.7, 0.84), mat(0x2a2a2a, 0.5, { metalness: 0.6 }), x, 0.33, 0);
+  const cloth = add(chest, new THREE.PlaneGeometry(0.9, 0.6), mat(0xd9c9a0, 1), -0.2, 0.74, 0.1, -Math.PI / 2, 0.3, 0); cloth.material.side = THREE.DoubleSide;
+  const lantern = new THREE.Group(); lantern.position.set(0.35, 0.73, -0.05); chest.add(lantern);
+  add(lantern, new THREE.CylinderGeometry(0.15, 0.17, 0.5, 8), new THREE.MeshStandardMaterial({ color: 0xffb347, emissive: 0xffa23c, emissiveIntensity: 2.2, transparent: true, opacity: 0.92 }), 0, 0.3, 0);
+  add(lantern, new THREE.CylinderGeometry(0.19, 0.19, 0.06, 8), darkWood, 0, 0.03, 0); add(lantern, new THREE.CylinderGeometry(0.1, 0.19, 0.1, 8), darkWood, 0, 0.58, 0);
+  const lg = new THREE.Sprite(new THREE.SpriteMaterial({ map: menuGradientTexture("rgba(255,190,90,0.85)", "rgba(255,140,40,0)"), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); lg.scale.set(1.8, 1.8, 1); lg.position.y = 0.3; lantern.add(lg);
+  const ll = new THREE.PointLight(0xffa24a, 10, 8, 2); ll.position.set(0, 0.4, 0.3); lantern.add(ll);
+  menu.lantern = { glow: lg, light: ll };
+  // palms framing the top corners
+  const palm = (x, z, lean, s) => {
+    const g = new THREE.Group(); g.position.set(x, 0, z); g.scale.setScalar(s); sc.add(g);
+    let px = 0, py = 0, ang = lean;
+    for (let k = 0; k < 7; k++) { const len = 1.1; add(g, new THREE.CylinderGeometry(0.2 - k * 0.012, 0.22 - k * 0.012, len, 7), mat(0x5a4330, 1), px + Math.sin(ang) * len / 2, py + Math.cos(ang) * len / 2, 0, 0, 0, -ang); px += Math.sin(ang) * len; py += Math.cos(ang) * len; ang += 0.045 * Math.sign(lean); }
+    const crown = new THREE.Group(); crown.position.set(px, py, 0); g.add(crown);
+    for (let f = 0; f < 9; f++) {
+      const geo = new THREE.PlaneGeometry(0.75, 3.4, 1, 6); geo.translate(0, 1.7, 0);
+      const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const yy = p.getY(i); p.setZ(i, -0.1 * yy * yy); p.setX(i, p.getX(i) * (1 - yy / 4.4)); }
+      geo.computeVertexNormals();
+      const leaf = new THREE.Mesh(geo, leafMat); leaf.rotation.set(-(Math.PI / 2 - 0.55 + (f % 2) * 0.25), 0, 0);
+      const pivot = new THREE.Group(); pivot.rotation.y = (f / 9) * Math.PI * 2; pivot.add(leaf); crown.add(pivot);
+    }
+    return g;
+  };
+  palm(-8.2, -3.0, 0.3, 0.95); palm(-10.2, -6.0, 0.2, 0.85); palm(8.6, -3.5, -0.3, 0.9); palm(10.8, -6.5, -0.2, 0.8);
+  // cliffs on the left, a far island on the right
+  const cliff = mat(0x6a5440, 1), moss = mat(0x3d6b2f, 1);
+  for (const [x, y, z, sx, sy, sz] of [[-30, 4, -40, 6, 6, 5], [-38, 2, -34, 5, 5, 5], [-24, 2, -48, 6, 5, 5]]) {
+    const c = add(sc, new THREE.DodecahedronGeometry(1, 0), cliff, x, y, z); c.scale.set(sx, sy, sz); c.castShadow = false;
+    const m2 = add(sc, new THREE.IcosahedronGeometry(1, 0), moss, x, y + sy * 0.85, z); m2.scale.set(sx * 0.85, sy * 0.35, sz * 0.85); m2.castShadow = false;
+  }
+  const island = new THREE.Mesh(new THREE.ConeGeometry(34, 9, 10), new THREE.MeshStandardMaterial({ color: 0x7f78a4, roughness: 1, flatShading: true })); island.position.set(85, 3.2, -120); sc.add(island);
+}
 function buildMenuScene() {
   const sc = menu.scene;
-  sc.fog = new THREE.FogExp2(0xe9a27a, 0.012);
+  sc.fog = new THREE.FogExp2(0xf0a878, 0.011);
   // gradient sky with a setting sun
-  const sunDir = new THREE.Vector3(-0.42, 0.12, -1).normalize();
+  const sunDir = new THREE.Vector3(0.5, 0.1, -1).normalize(); // sun low on the right, like the key art
   const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 20), new THREE.ShaderMaterial({
     uniforms: {
-      top: { value: new THREE.Color(0x1d2c5e) }, mid: { value: new THREE.Color(0x7a4a8c) }, horizon: { value: new THREE.Color(0xff9a5c) },
+      top: { value: new THREE.Color(0x2d3f7a) }, mid: { value: new THREE.Color(0xe2889a) }, horizon: { value: new THREE.Color(0xffb054) },
       sea: { value: new THREE.Color(0x2a4a6a) }, sunCol: { value: new THREE.Color(0xffd9a0) }, sunDir: { value: sunDir },
     },
     vertexShader: "varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
@@ -3651,7 +3730,7 @@ function buildMenuScene() {
   sky.renderOrder = -10; sc.add(sky);
   // light: warm low sun from behind-left, soft blue sky fill, warm key from the camera side
   sc.add(new THREE.HemisphereLight(0xffc9a0, 0x1b3550, 0.85));
-  const rim = new THREE.DirectionalLight(0xff9a55, 2.4); rim.position.set(-14, 6, -20); sc.add(rim);
+  const rim = new THREE.DirectionalLight(0xffa050, 2.8); rim.position.set(14, 6, -20); sc.add(rim);
   const key = new THREE.DirectionalLight(0xffe0c0, 1.5); key.position.set(4, 5, 10); key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024); key.shadow.camera.left = -8; key.shadow.camera.right = 8; key.shadow.camera.top = 6; key.shadow.camera.bottom = -4; key.shadow.camera.far = 40; key.shadow.bias = -0.0008;
   sc.add(key);
@@ -3677,6 +3756,7 @@ function buildMenuScene() {
   const dg = new THREE.BufferGeometry(); dg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   menu.dust = new THREE.Points(dg, new THREE.PointsMaterial({ size: 0.16, map: makeDotTexture(), color: 0xffd79a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
   sc.add(menu.dust);
+  addMenuProps();
   menu.cam.position.set(0, 1.7, 10);
   menu.ready = true;
 }
@@ -3735,6 +3815,11 @@ function layoutMenu() {
     c.position.set(c.userData.baseX, 0, portrait ? 1.5 : 0);
     c.rotation.y = -c.userData.side * 0.42;
   }
+  if (menu.propsL) { // campfire camp at the left edge, chest + lantern at the right edge (closer to the camera than the castaways)
+    const halfAt = Math.tan((menu.cam.fov * Math.PI) / 360) * 7 * aspect, X = portrait ? halfAt * 0.55 : halfAt * 0.9;
+    menu.propsL.position.set(-X, 0, 3); menu.propsR.position.set(X, 0, 2.6);
+    menu.propsL.visible = menu.propsR.visible = !portrait || aspect > 0.7;
+  }
   menu.camY = portrait ? 2.9 : 2.0;
   menu.camLookY = portrait ? 2.6 : 1.55;
 }
@@ -3760,6 +3845,15 @@ function menuFrame(dt) {
     if (dp.array[i * 3 + 1] > 6) dp.array[i * 3 + 1] = 0;
   }
   dp.needsUpdate = true;
+  if (menu.fire) { // campfire flicker, rising sparks, lantern pulse
+    const f = menu.fire;
+    f.flames.forEach((m, i) => { const k = 1 + Math.sin(t * (9 + i * 3) + i * 2) * 0.12 + Math.sin(t * 17 + i) * 0.06; m.scale.set(k, 1 + Math.sin(t * (7 + i * 2.3) + i) * 0.18, k); m.rotation.y = t * (1 + i); });
+    f.light.intensity = 26 + Math.sin(t * 11) * 4 + Math.sin(t * 23) * 3; f.glow.material.opacity = 0.6 + Math.sin(t * 9) * 0.1;
+    const sp = f.sparks.geometry.attributes.position;
+    for (let i = 0; i < sp.count; i++) { sp.array[i * 3 + 1] += f.sv[i] * dt * 1.1; sp.array[i * 3] += Math.sin(t * 2 + i) * dt * 0.15; if (sp.array[i * 3 + 1] > 3.2) { sp.array[i * 3 + 1] = 0; sp.array[i * 3] = (Math.random() - 0.5) * 0.5; } }
+    sp.needsUpdate = true;
+    menu.lantern.light.intensity = 10 + Math.sin(t * 4.2) * 1.2; menu.lantern.glow.material.opacity = 0.85 + Math.sin(t * 4.2) * 0.1;
+  }
   // characters pop in, then breathe + sway a little
   for (const c of menu.chars) {
     const u = c.userData, b = Math.sin(t * 1.6 + u.phase);
@@ -3775,7 +3869,7 @@ function menuFrame(dt) {
 }
 function setMenuMode(on) {
   G.menuMode = on;
-  if (on) resetWarden();
+  if (on) { resetWarden(); resetTorch(); }
   app.classList.toggle("menu-bg", on);
   if (!on) renderer.domElement.style.opacity = "1";
 }
@@ -3814,6 +3908,7 @@ function animate() {
   nearestThreatDist = Infinity;
   updateCreatures(dt);
   updateWarden(dt);
+  updateTorch(dt);
   updateKnockbacks(dt);
   updateCrosshair();
   updateGuards(dt);

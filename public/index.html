@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Castaway Isle</title>
     <!-- the import map must come BEFORE any modulepreload, or the preloaded modules cannot resolve "three" (breaks on reload) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Kaushan+Script&display=swap" />
     <script type="importmap">
       { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
     </script>
@@ -237,11 +239,80 @@
       @media (max-height: 500px) { .touch #btnPauseMenu { bottom:calc(134px + env(safe-area-inset-bottom)) !important; } }
       /* main menu: the beach scene shows through, so the panels get a soft glass backing for legibility */
       /* instant first paint: a CSS sunset that matches the 3D scene, shown until the WebGL canvas fades in over it */
-      #app.menu-bg { background:radial-gradient(circle at 26% 61%, rgba(255,226,180,.95) 0%, rgba(255,190,120,.45) 7%, rgba(255,160,100,0) 24%), linear-gradient(180deg, #1c2b5c 0%, #5f4082 24%, #b4739a 44%, #ff9a5c 61%, #20405e 62%, #14425f 70%, #e2c28c 74%, #b9894f 100%); }
+      #app.menu-bg { background:radial-gradient(circle at 74% 56%, rgba(255,236,190,.98) 0%, rgba(255,200,120,.5) 7%, rgba(255,160,90,0) 26%), linear-gradient(180deg, #34457c 0%, #8d6aa0 22%, #e09a8a 42%, #ffb25c 58%, #20405e 59%, #14425f 68%, #e2c28c 74%, #b9894f 100%); }
       .menu-bg #overlay { background:linear-gradient(180deg, rgba(6,8,14,.2) 0%, rgba(6,8,14,.05) 45%, rgba(6,8,14,.5) 100%); }
-      .menu-bg .screen { background:rgba(8,10,16,.52); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); border:1px solid rgba(255,255,255,.1); border-radius:20px; box-shadow:0 10px 40px rgba(0,0,0,.4); }
+      .menu-bg .screen { background:rgba(14,12,10,.62); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); border:1px solid rgba(214,170,90,.38); border-radius:20px; box-shadow:0 10px 40px rgba(0,0,0,.45); }
       .menu-bg #screen-menu h1 { font-size:46px; letter-spacing:.05em; text-shadow:0 2px 18px rgba(255,150,80,.6), 0 2px 4px rgba(0,0,0,.7); }
       @media (max-aspect-ratio: 1/1) { .menu-bg #overlay { align-items:flex-start; padding-top:4vh; } .menu-bg #screen-menu h1 { font-size:36px; } }
+      /* ── main menu: ornate golden-hour look (dark panel, wooden title sign, gold buttons) ── */
+      .menu-bg #screen-menu { overflow:visible; position:relative; width:min(560px, 92vw); max-width:none; margin-top:40px; padding:48px 36px 20px; border:2px solid #9a7430; border-radius:20px; text-align:center;
+        background:linear-gradient(180deg, rgba(24,19,14,.82) 0%, rgba(12,11,10,.86) 100%); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px);
+        box-shadow:0 0 0 1px rgba(255,214,130,.28) inset, 0 0 0 5px rgba(0,0,0,.35), 0 24px 70px rgba(0,0,0,.65), 0 0 50px rgba(255,170,60,.16); font-family:"Cormorant Garamond", Georgia, "Times New Roman", serif; }
+      .menu-bg #screen-menu::before, .menu-bg #screen-menu::after { content:""; position:absolute; width:34px; height:34px; border:2px solid #d9a441; pointer-events:none; opacity:.8; }
+      .menu-bg #screen-menu::before { left:10px; bottom:10px; border-width:0 0 2px 2px; border-radius:0 0 0 12px; }
+      .menu-bg #screen-menu::after { right:10px; bottom:10px; border-width:0 2px 2px 0; border-radius:0 0 12px 0; }
+      .mm-emblem { position:absolute; z-index:3; left:50%; top:-58px; width:92px; height:92px; transform:translateX(-50%); filter:drop-shadow(0 6px 10px rgba(0,0,0,.6)); }
+      .mm-sign { position:relative; margin:-8px -22px 10px; padding:8px 30px 10px; border-radius:8px; border:1px solid #2c1c0e;
+        background:repeating-linear-gradient(92deg, #4b3320 0 6px, #3f2a19 6px 11px, #523824 11px 17px), #3f2a19;
+        box-shadow:0 8px 18px rgba(0,0,0,.55), inset 0 0 0 2px rgba(255,200,120,.12), inset 0 -10px 18px rgba(0,0,0,.35); }
+      .mm-sign::before, .mm-sign::after { content:"\1F33F"; position:absolute; top:-18px; font-size:34px; filter:drop-shadow(0 3px 3px rgba(0,0,0,.5)); }
+      .mm-sign::before { left:6px; transform:rotate(-20deg); }
+      .mm-sign::after { right:6px; transform:scaleX(-1) rotate(-20deg); }
+      .menu-bg #screen-menu h1 { margin:0; font-family:"Kaushan Script", "Brush Script MT", cursive; font-weight:400; font-size:46px; line-height:1.05; letter-spacing:.02em; transform:rotate(-2.5deg);
+        background:linear-gradient(180deg, #fff1b8 0%, #ffd25a 45%, #d28a1e 100%); -webkit-background-clip:text; background-clip:text; color:transparent; filter:drop-shadow(0 3px 2px rgba(0,0,0,.75)) drop-shadow(0 0 14px rgba(255,170,60,.35)); text-shadow:none; }
+      .menu-bg #screen-menu .mm-desc { margin:0 8px; color:#eadfc8; font-size:16px; line-height:1.38; font-weight:500; text-shadow:0 1px 3px rgba(0,0,0,.8); }
+      .mm-divider { display:flex; align-items:center; gap:12px; margin:6px 6px 6px; color:#d9a441; font-size:16px; }
+      .mm-divider::before, .mm-divider::after { content:""; flex:1; height:1px; background:linear-gradient(90deg, rgba(217,164,65,0), rgba(217,164,65,.9)); }
+      .mm-divider::after { background:linear-gradient(270deg, rgba(217,164,65,0), rgba(217,164,65,.9)); }
+      .menu-bg #screen-menu .menu-best { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:8px 14px; margin:0 0 10px; min-height:0; color:#eadfc8; font-size:16px; font-weight:600; }
+      .menu-best .mb { display:inline-flex; align-items:center; gap:8px; } .menu-best .mb svg { width:20px; height:20px; stroke:#e0a93f; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+      .menu-best i { width:1px; height:18px; background:rgba(217,164,65,.55); }
+      .menu-bg #screen-menu .menu-buttons { display:flex; flex-direction:column; align-items:center; gap:8px; }
+      .menu-bg #screen-menu .menu-btn { position:relative; isolation:isolate; display:flex; align-items:center; justify-content:center; gap:12px; width:min(340px, 100%); height:44px; padding:0 30px; border:0; border-radius:0; color:#f4ead2; background:#a77c33;
+        font:700 21px/1 "Cormorant Garamond", Georgia, serif; letter-spacing:.02em; cursor:pointer; clip-path:polygon(16px 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 16px 100%, 0 50%); box-shadow:none; transition:filter .15s ease, transform .15s ease; }
+      .menu-bg #screen-menu .menu-btn::before { content:""; position:absolute; inset:2px; z-index:-1; background:linear-gradient(180deg, #181b21 0%, #0c0e12 100%); clip-path:polygon(15px 0, calc(100% - 15px) 0, 100% 50%, calc(100% - 15px) 100%, 15px 100%, 0 50%); }
+      .menu-bg #screen-menu .menu-btn svg { width:24px; height:24px; stroke:#e0a93f; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+      .menu-bg #screen-menu .menu-btn:hover { filter:brightness(1.25); transform:translateY(-1px); border-color:transparent; box-shadow:none; }
+      .menu-bg #screen-menu .menu-btn.primary { height:52px; width:min(380px, 100%); color:#2a1604; background:linear-gradient(180deg, #ffe38a 0%, #ffc437 55%, #e79a14 100%); font-size:25px; font-weight:800;
+        clip-path:polygon(0 24%, 2% 6%, 6% 0, 94% 5%, 98% 0, 100% 22%, 98% 48%, 100% 76%, 96% 100%, 5% 96%, 1% 100%, 2% 70%); text-shadow:0 1px 0 rgba(255,255,255,.35); }
+      .menu-bg #screen-menu .menu-btn.primary::before { display:none; }
+      .menu-bg #screen-menu .menu-btn.primary svg { fill:#2a1604; stroke:#2a1604; }
+      .menu-bg #screen-menu .menu-btn.primary:hover { filter:brightness(1.08); }
+      @media (max-aspect-ratio: 1/1) { .menu-bg #screen-menu { padding:64px 20px 26px; } .menu-bg #screen-menu h1 { font-size:42px; } .menu-bg #screen-menu .mm-desc { font-size:17px; } .mm-emblem { width:84px; height:84px; top:-38px; } .menu-bg #screen-menu .menu-btn { height:52px; font-size:19px; } .menu-bg #screen-menu .menu-btn.primary { height:58px; font-size:22px; } }
+      /* ── new-game screen: same ornate golden look as the main menu ── */
+      .menu-bg #screen-newgame { position:relative; width:min(640px, 94vw); max-width:none; padding:22px 30px 20px; gap:8px; border:2px solid #9a7430; border-radius:20px; font-family:"Cormorant Garamond", Georgia, "Times New Roman", serif;
+        background:linear-gradient(180deg, rgba(24,19,14,.84) 0%, rgba(12,11,10,.88) 100%); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px);
+        box-shadow:0 0 0 1px rgba(255,214,130,.28) inset, 0 0 0 5px rgba(0,0,0,.35), 0 24px 70px rgba(0,0,0,.65), 0 0 50px rgba(255,170,60,.16); }
+      .ng-sign { align-self:stretch; margin:0 -6px 2px; padding:6px 20px 8px; border-radius:8px; border:1px solid #2c1c0e; background:repeating-linear-gradient(92deg, #4b3320 0 6px, #3f2a19 6px 11px, #523824 11px 17px), #3f2a19;
+        box-shadow:0 6px 14px rgba(0,0,0,.5), inset 0 0 0 2px rgba(255,200,120,.12), inset 0 -8px 14px rgba(0,0,0,.35); }
+      .menu-bg #screen-newgame .ng-sign h1 { margin:0; font-family:"Kaushan Script", "Brush Script MT", cursive; font-weight:400; font-size:34px; line-height:1.15; letter-spacing:.02em; transform:rotate(-1.5deg);
+        background:linear-gradient(180deg, #fff1b8 0%, #ffd25a 45%, #d28a1e 100%); -webkit-background-clip:text; background-clip:text; color:transparent; filter:drop-shadow(0 2px 2px rgba(0,0,0,.75)); }
+      .menu-bg #screen-newgame h2 { display:flex; align-items:center; align-self:stretch; gap:12px; margin:8px 0 0; color:#e0a93f; font-size:15px; font-weight:700; letter-spacing:.16em; opacity:1; text-shadow:0 1px 3px rgba(0,0,0,.8); }
+      .menu-bg #screen-newgame h2::before, .menu-bg #screen-newgame h2::after { content:""; flex:1; height:1px; background:linear-gradient(90deg, rgba(217,164,65,0), rgba(217,164,65,.85)); }
+      .menu-bg #screen-newgame h2::after { background:linear-gradient(270deg, rgba(217,164,65,0), rgba(217,164,65,.85)); }
+      .menu-bg #screen-newgame #charPick, .menu-bg #screen-newgame #mapPick, .menu-bg #screen-newgame #levels { display:grid; gap:10px; align-self:stretch; }
+      .menu-bg #screen-newgame #charPick, .menu-bg #screen-newgame #mapPick { grid-template-columns:repeat(2, 1fr); }
+      .menu-bg #screen-newgame #levels { grid-template-columns:repeat(3, 1fr); }
+      .menu-bg #screen-newgame .pick-btn { position:relative; width:auto; gap:5px; padding:11px 14px 12px; border:1.5px solid rgba(154,116,48,.55); border-radius:12px; color:#f4ead2; font-family:inherit;
+        background:linear-gradient(180deg, rgba(34,28,20,.9) 0%, rgba(16,14,12,.92) 100%); box-shadow:0 2px 6px rgba(0,0,0,.4); transition:transform .15s ease, border-color .15s ease, box-shadow .15s ease, filter .15s ease; }
+      .menu-bg #screen-newgame .pick-btn:hover { transform:translateY(-2px); border-color:#d9a441; filter:brightness(1.15); }
+      .menu-bg #screen-newgame .pick-btn strong { font-size:19px; font-weight:700; color:#fff1c8; letter-spacing:.01em; }
+      .menu-bg #screen-newgame .pick-btn span { font-size:15px; line-height:1.3; opacity:.82; color:#eadfc8; }
+      .menu-bg #screen-newgame .pick-btn.selected { border-color:#ffc437; background:linear-gradient(180deg, rgba(70,50,18,.95) 0%, rgba(30,22,10,.95) 100%); box-shadow:0 0 0 1px rgba(255,214,130,.45) inset, 0 0 18px rgba(255,180,60,.4); }
+      .menu-bg #screen-newgame .pick-btn.selected::after { content:"\2713"; position:absolute; top:7px; right:8px; width:20px; height:20px; border-radius:50%; background:linear-gradient(180deg, #ffe38a, #e79a14); color:#2a1604; font:800 13px/20px sans-serif; text-align:center; }
+      .menu-bg #screen-newgame #levels .pick-btn strong::before { content:"\25CF\25CF\25CF"; display:block; font-size:9px; letter-spacing:3px; margin-bottom:2px; }
+      .menu-bg #screen-newgame #levels .pick-btn[data-level="1"] strong::before { color:#7ad06a; text-shadow:0 0 6px rgba(122,208,106,.6); }
+      .menu-bg #screen-newgame #levels .pick-btn[data-level="2"] strong::before { color:#ffb347; text-shadow:0 0 6px rgba(255,179,71,.6); }
+      .menu-bg #screen-newgame #levels .pick-btn[data-level="3"] strong::before { color:#ff5a4a; text-shadow:0 0 6px rgba(255,90,74,.6); }
+      .menu-bg #screen-newgame .row { align-items:center; justify-content:center; gap:14px; margin-top:12px; }
+      .menu-bg #screen-newgame #backFromNewGame, .menu-bg #screen-newgame #begin { position:relative; isolation:isolate; border:0; border-radius:0; height:48px; font:700 20px/1 "Cormorant Garamond", Georgia, serif; letter-spacing:.02em; cursor:pointer; transition:filter .15s ease, transform .15s ease; }
+      .menu-bg #screen-newgame #backFromNewGame { padding:0 34px; color:#f4ead2; background:#a77c33; clip-path:polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%); }
+      .menu-bg #screen-newgame #backFromNewGame::before { content:""; position:absolute; inset:2px; z-index:-1; background:linear-gradient(180deg, #181b21 0%, #0c0e12 100%); clip-path:polygon(13px 0, calc(100% - 13px) 0, 100% 50%, calc(100% - 13px) 100%, 13px 100%, 0 50%); }
+      .menu-bg #screen-newgame #begin { height:54px; padding:0 40px; font-size:23px; font-weight:800; color:#2a1604; background:linear-gradient(180deg, #ffe38a 0%, #ffc437 55%, #e79a14 100%); text-shadow:0 1px 0 rgba(255,255,255,.35);
+        clip-path:polygon(0 24%, 2% 6%, 6% 0, 94% 5%, 98% 0, 100% 22%, 98% 48%, 100% 76%, 96% 100%, 5% 96%, 1% 100%, 2% 70%); }
+      .menu-bg #screen-newgame #backFromNewGame:hover, .menu-bg #screen-newgame #begin:not(:disabled):hover { filter:brightness(1.15); transform:translateY(-1px); }
+      .menu-bg #screen-newgame #begin:disabled { opacity:1; filter:grayscale(.85) brightness(.55); cursor:not-allowed; }
+      @media (max-aspect-ratio: 1/1) { .menu-bg #screen-newgame { padding:18px 16px 16px; } .menu-bg #screen-newgame #mapPick, .menu-bg #screen-newgame #levels { grid-template-columns:1fr; } .menu-bg #screen-newgame .pick-btn strong { font-size:18px; } .menu-bg #screen-newgame .pick-btn span { font-size:14px; } }
       .hidden { display:none !important; }
     
       /* ── UI polish ── */
@@ -267,17 +338,23 @@
     <div id="app" class="menu-bg">
       <div id="overlay">
         <div class="screen" id="screen-menu">
-          <h1>Castaway Isle</h1>
-          <p>Two islands, two stories. Gather wood, food and water, build shelters before storms and nightfall, and recover the relics you need to escape — or just survive all 7 days.</p>
+          <svg class="mm-emblem" viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="gg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe9a0"/><stop offset="1" stop-color="#b87a1c"/></linearGradient></defs>
+            <circle cx="50" cy="50" r="46" fill="#1b1409" stroke="url(#gg)" stroke-width="4"/><circle cx="50" cy="50" r="38" fill="none" stroke="url(#gg)" stroke-width="1.5"/>
+            <path d="M50 6 L58 42 L94 50 L58 58 L50 94 L42 58 L6 50 L42 42 Z" fill="url(#gg)" stroke="#6b4510" stroke-width="1"/>
+            <path d="M50 22 L54 46 L78 50 L54 54 L50 78 L46 54 L22 50 L46 46 Z" fill="#2a1d0c" opacity=".75"/><circle cx="50" cy="50" r="4" fill="#ffe9a0"/></svg>
+          <div class="mm-sign"><h1>Castaway Isle</h1></div>
+          <p class="mm-desc">Two islands, two stories. Gather wood, food and water, build shelters before storms and nightfall, and recover the relics you need to escape — or just survive all 7 days.</p>
+          <div class="mm-divider">✦</div>
           <p id="menuBest" class="menu-best"></p>
           <div class="menu-buttons">
-            <button class="menu-btn primary" id="menuNewGame">New Game</button>
-            <button class="menu-btn" id="menuHowTo">How to Play</button>
-            <button class="menu-btn" id="menuStory">Story</button>
-            <button class="menu-btn" id="menuSettings">Settings</button>
+            <button class="menu-btn primary" id="menuNewGame"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 L20 12 L7 20 Z"/></svg>New Game</button>
+            <button class="menu-btn" id="menuHowTo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 C6 4 9 4.5 12 6.5 C15 4.5 18 4 21 5.5 V19 C18 17.5 15 18 12 20 C9 18 6 17.5 3 19 Z"/><path d="M12 6.5 V20"/></svg>How to Play</button>
+            <button class="menu-btn" id="menuStory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5 H15 A3 3 0 0 1 18 7.5 V20 H7 A3 3 0 0 1 4 17 Z"/><path d="M8 9 H14 M8 12.5 H14"/></svg>Story</button>
+            <button class="menu-btn" id="menuSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5 V5 M12 19 V21.5 M2.5 12 H5 M19 12 H21.5 M5.3 5.3 L7 7 M17 17 L18.7 18.7 M18.7 5.3 L17 7 M7 17 L5.3 18.7"/></svg>Settings</button>
           </div>
         </div>
         <div class="screen hidden" id="screen-newgame">
+          <div class="ng-sign"><h1>New Expedition</h1></div>
           <h2>Choose your castaway</h2>
           <div id="charPick">
             <button class="pick-btn selected" data-char="castaway"><strong>Castaway</strong><span>The one who's been through it before.</span></button>
