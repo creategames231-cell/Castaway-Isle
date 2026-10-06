@@ -6,7 +6,7 @@ import { UnrealBloomPass } from "https://unpkg.com/three@0.160.0/examples/jsm/po
 import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/OutputPass.js";
 import { BALANCE as B } from "/balance.js";
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
-import { enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch } from "/terrain-visuals.js";
+import { enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow } from "/terrain-visuals.js";
 import { initWarden, updateWarden, resetWarden, hitWarden, createBaneHeld } from "/warden.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
@@ -594,10 +594,12 @@ function applyJumpPose(tpl, dt) {
   if (jb.fR) setBoneRot(jb.fR, R_.ankle * ankle, 0, 0);
   if (jb.sp) setBoneRot(jb.sp, R_.spine * R_.lean * 0.3 * lean, 0, 0);
   const armX = R_.arm * (1.7 * armsUp - 0.9 * armsBack);
-  if (jb.aL) setBoneRot(jb.aL, armX, 0, -R_.armSide * 0.55 * armsOut);
-  if (jb.aR) setBoneRot(jb.aR, armX, 0, R_.armSide * 0.55 * armsOut);
-  if (jb.eL) setBoneRot(jb.eL, -0.5 * armsUp - 0.2 * crouch, 0, 0);
-  if (jb.eR) setBoneRot(jb.eR, -0.5 * armsUp - 0.2 * crouch, 0, 0);
+  holdPoseStep(dt);
+  const hp = gear.pose;
+  if (jb.aL) setBoneRot(jb.aL, armX + hp.l[0], hp.l[1], -R_.armSide * 0.55 * armsOut + hp.l[2]);
+  if (jb.aR) setBoneRot(jb.aR, armX + hp.r[0], hp.r[1], R_.armSide * 0.55 * armsOut + hp.r[2]);
+  if (jb.eL) setBoneRot(jb.eL, -0.5 * armsUp - 0.2 * crouch + hp.lf[0], hp.lf[1], hp.lf[2]);
+  if (jb.eR) setBoneRot(jb.eR, -0.5 * armsUp - 0.2 * crouch + hp.rf[0], hp.rf[1], hp.rf[2]);
   tpl.scene.position.y = tpl.baseY - 0.28 * crouch;       // the hips sink with the crouch
 }
 let pendingCharacterKey = null;
@@ -628,8 +630,7 @@ function attachCharacterModel(g, key) {
     }
   });
   g.userData = ud;
-  if (heldWeapon && heldWeapon.parent) heldWeapon.parent.remove(heldWeapon);
-  heldWeapon = null; heldWeaponKind = null;
+  resetGear();
   attachedCharacterKey = key;
   return true;
 }
@@ -1750,7 +1751,7 @@ const WALK_SPEED = 4.0, SPRINT_SPEED = 7.5, MOVE_ACCEL = 12, MOVE_DECEL = 16, TU
 // While idle, or just after an attack, it eases back to facing the camera so aiming and the held weapon stay lined up.
 function updateFacing(dt, vel) {
   const spd = Math.hypot(vel.x, vel.z), now = performance.now();
-  const attacking = now < (weaponSwingUntil + 350) || now < (weaponKickUntil + 350);
+  const attacking = now < (gear.swingAt + 490) || now < (gear.kickAt + 350);
   let target = 0;
   if (spd > 0.6 && !attacking) target = wrapPi(Math.atan2(vel.x, vel.z) - G.yaw);
   const cur = G.relYaw || 0, diff = wrapPi(target - cur);
@@ -2063,8 +2064,6 @@ function updateCreatures(dt) {
   }
 }
 
-let heldWeapon = null, heldWeaponKind = null, heldWeaponBaseRotX = 0;
-let heldWeaponBaseRotZ = 0, weaponKickUntil = 0, weaponSwingUntil = 0;
 // Which weapon is in hand. With both, the player picks with [X] (G.weapon); with only one it is that one.
 function ownedWeapons(v) {
   const o = [];
@@ -2075,58 +2074,202 @@ function ownedWeapons(v) {
 }
 function activeWeapon(v) {
   const o = ownedWeapons(v);
+  if (G.holstered) return null; // put away with [H]: hands free, nothing to attack with
   return !o.length ? null : o.includes(G.weapon) ? G.weapon : o[0];
 }
 const WEAPON_NAMES = { gun: "\u{1F52B} Flare Gun", spear: "\u{1F5E1} Spear", bane: "\u2694 Warden's Bane" };
+// [H] puts the weapon in the hand into the rucksack (or draws it again), [J] does the same for the torch.
+function toggleHolster() {
+  const v = G.view, o = ownedWeapons(v);
+  if (!v || !o.length || G.paused || G.sitting || gear.swap) return;
+  G.holstered = !G.holstered;
+  if (!G.holstered && !o.includes(G.weapon)) G.weapon = o[0];
+  playTone({ freq: G.holstered ? 420 : 560, type: "triangle", duration: 0.08, gain: 0.2, slideTo: G.holstered ? 300 : 760 });
+  showHint(G.holstered ? "Weapon put away \u2014 [H] to draw" : WEAPON_NAMES[activeWeapon(v)] + " in hand");
+}
+function toggleTorchStow() {
+  if (!G.view || !G.hasTorch || G.paused || G.sitting) return;
+  G.torchStowed = !G.torchStowed;
+  playTone({ freq: G.torchStowed ? 380 : 520, type: "triangle", duration: 0.08, gain: 0.2, slideTo: G.torchStowed ? 280 : 700 });
+  showHint(G.torchStowed ? "Torch put away \u2014 [J] to take it out" : "Torch in hand");
+}
 function switchWeapon() {
   const v = G.view, o = ownedWeapons(v);
   if (!v || o.length < 2 || G.paused || G.sitting) return;
+  G.holstered = false;
   G.weapon = o[(o.indexOf(activeWeapon(v)) + 1) % o.length];
   playTone({ freq: 520, type: "triangle", duration: 0.08, gain: 0.2, slideTo: 760 });
   showHint(WEAPON_NAMES[G.weapon] + " equipped");
 }
+// ── Held gear ──────────────────────────────────────────────────────────────────────────────────────────────
+// The weapon is held in the RIGHT hand and the torch in the LEFT hand (both parented to the hand bones, so they move with the
+// walk / run / jump animation). A rucksack on the back carries the weapons that are not in use. Pressing [X] plays a short
+// "reach over the shoulder" draw animation; the swap happens when the hand is behind the shoulder.
+// Items are built in "grip space": +Y runs along the handle, +Z is the way the weapon points, the origin is the closed fist.
+const gear = { tpl: null, rGrip: null, lGrip: null, bag: null, items: {}, stow: {}, shown: null, swap: null, wR: 0, wL: 0, swingAt: -1e9, kickAt: -1e9, pose: { r: [0, 0, 0], rf: [0, 0, 0], l: [0, 0, 0], lf: [0, 0, 0] } };
+const SWAP_SECS = 0.55;
+// Per-rig hand rotation (quaternion x, y, z, w) that turns grip space into the bone's local space, so the item points up/forward in the idle pose.
+const GRIP_Q = {
+  castaway: { gun: [-0.6331, -0.2644, -0.3598, 0.6323], melee: [-0.436, -0.3617, -0.4528, 0.6885], torch: [-0.1289, -0.9344, -0.1926, 0.2707] },
+  castaway2: { gun: [-0.8423, -0.0818, 0.2423, 0.4745], melee: [-0.778, -0.0627, 0.1428, 0.6086], torch: [-0.4467, 0.0727, -0.0763, 0.8885] },
+};
+const gripClass = (k) => (k === "gun" ? "gun" : "melee");
+// Arm offsets (x, y, z radians) layered on the animation. +x on the upper arm raises it forward.
+const HOLD = {
+  gun: { r: [-1.15, 0, -0.45], rf: [-0.1, 0, 0] },
+  melee: { r: [-0.7, 0, -0.4], rf: [-0.3, 0, 0] },
+  reach: { r: [-1.5, 0, 0.5], rf: [-1.1, 0, 0] },
+  torch: { l: [0.8, 0, -0.65], lf: [1.1, 0, 0] },
+};
+// castaway2 has its left arm axes mirrored compared with castaway: the torch pose is negated (x, z) for it
+const LEFT_FLIP = { castaway2: [-1, 1, -1] };
+const _gv = new THREE.Vector3(), _gv2 = new THREE.Vector3(), _gUp = new THREE.Vector3(0, 1, 0);
+
+function createSpearHeld() {
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6a4526, roughness: 0.85, flatShading: true });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xc4c8cc, metalness: 0.7, roughness: 0.35, flatShading: true });
+  const wrap = new THREE.MeshStandardMaterial({ color: 0x2a1c10, roughness: 1 });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.019, 0.95, 7), wood); shaft.position.y = 0.175; // butt at -0.3, tip end at 0.65
+  const blade = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.19, 5), steel); blade.position.y = 0.745; blade.scale.z = 0.4;
+  const bind = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.06, 7), wrap); bind.position.y = 0.64;
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.14, 7), wrap);
+  g.add(shaft, blade, bind, grip);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+function createGunHeld() { // a chunky flare pistol: wooden handle, dark body, barrel along +Z with an orange muzzle
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.75, flatShading: true });
+  const metal = new THREE.MeshStandardMaterial({ color: 0x4a4f54, roughness: 0.4, metalness: 0.8, flatShading: true });
+  const flare = new THREE.MeshStandardMaterial({ color: 0xff7a2a, emissive: 0xff5a10, emissiveIntensity: 0.9, roughness: 0.5 });
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.115, 0.05), wood); handle.position.set(0, -0.01, -0.005); handle.rotation.x = 0.12;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, 0.15), metal); body.position.set(0, 0.07, 0.04);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.026, 0.17, 8), metal); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.073, 0.15);
+  const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.025, 0.035, 8), flare); muzzle.rotation.x = Math.PI / 2; muzzle.position.set(0, 0.073, 0.245);
+  const guard = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.005, 4, 8, Math.PI), metal); guard.position.set(0, 0.035, 0.03); guard.rotation.z = Math.PI;
+  const hammer = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.03, 0.02), metal); hammer.position.set(0, 0.11, -0.03);
+  g.add(handle, body, barrel, muzzle, guard, hammer);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+function createBaneGrip() { const g = new THREE.Group(), b = createBaneHeld(THREE); b.scale.setScalar(0.55); b.position.y = -0.055; g.add(b); return g; }
+function createRucksack() { // rounded leather rucksack: dome flap, pockets, bottles, brass buckles, bedroll, tin cup and shoulder straps
+  const g = new THREE.Group();
+  const mat = (c, r = 0.85, extra) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: r }, extra || {}));
+  const leather = mat(0x7a5230), dark = mat(0x3f2815, 0.9), mid = mat(0x5c3b20), cloth = mat(0x8c7d56, 1), rope = mat(0xb08a4c, 1);
+  const brass = mat(0xd2a84a, 0.35, { metalness: 0.8 }), tin = mat(0x9aa0a6, 0.4, { metalness: 0.7 });
+  const add = (geo, m, x, y, z, sx, sy, sz) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); if (sx) o.scale.set(sx, sy, sz); o.castShadow = true; g.add(o); return o; };
+  add(new THREE.CapsuleGeometry(0.12, 0.17, 6, 14), leather, 0, -0.01, 0, 1.18, 1, 0.62);          // rounded main body
+  const flap = add(new THREE.SphereGeometry(0.145, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), dark, 0, 0.1, 0.0, 1.0, 0.7, 0.64); // dome flap over the top
+  flap.rotation.x = -0.12;
+  add(new THREE.BoxGeometry(0.045, 0.2, 0.012), dark, 0, 0.06, 0.098);                               // strap down the front of the flap
+  add(new THREE.BoxGeometry(0.04, 0.035, 0.016), brass, 0, -0.02, 0.1);                              // buckle
+  add(new THREE.CapsuleGeometry(0.055, 0.07, 4, 10), mid, 0, -0.07, -0.088, 1.5, 1, 0.5);           // big pocket on the back
+  add(new THREE.BoxGeometry(0.1, 0.016, 0.014), dark, 0, -0.025, -0.108);
+  for (const x of [-0.17, 0.17]) {
+    add(new THREE.CapsuleGeometry(0.04, 0.1, 4, 10), mid, x, -0.07, 0.0, 1, 1, 0.9);                 // side pockets / water bottles
+    add(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 10), brass, x, 0.03, 0.0);                      // their caps
+  }
+  const roll = add(new THREE.CylinderGeometry(0.058, 0.058, 0.36, 12), cloth, 0, -0.24, 0.01); roll.rotation.z = Math.PI / 2; // bedroll
+  for (const x of [-0.19, 0.19]) add(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 12), dark, x, -0.24, 0.01).rotation.z = Math.PI / 2;
+  for (const x of [-0.1, 0.1]) { const r = add(new THREE.TorusGeometry(0.06, 0.008, 5, 12), rope, x, -0.24, 0.01); r.rotation.y = Math.PI / 2; }
+  const cup = add(new THREE.CylinderGeometry(0.032, 0.026, 0.05, 10), tin, -0.1, -0.31, 0.05);       // tin cup hanging off the bedroll
+  add(new THREE.TorusGeometry(0.018, 0.004, 4, 8, Math.PI), tin, -0.1, -0.31, 0.083).rotation.y = Math.PI / 2;
+  cup.rotation.z = 0.2;
+  for (const x of [-0.095, 0.095]) {                                                                // shoulder straps over the shoulders and down the chest
+    add(new THREE.BoxGeometry(0.04, 0.03, 0.2), dark, x, 0.15, 0.1);
+    const d = add(new THREE.BoxGeometry(0.04, 0.3, 0.018), dark, x, 0.0, 0.2); d.rotation.x = 0.12;
+    add(new THREE.BoxGeometry(0.044, 0.02, 0.022), brass, x, -0.1, 0.205);
+  }
+  return g;
+}
+function resetGear() {
+  for (const k of ["rGrip", "lGrip", "bag"]) if (gear[k]) gear[k].removeFromParent();
+  const th = torchHeldObject(); if (th) th.removeFromParent();
+  G.holstered = false; G.torchStowed = false;
+  Object.assign(gear, { tpl: null, rGrip: null, lGrip: null, bag: null, items: {}, stow: {}, shown: null, swap: null, wR: 0, wL: 0 });
+}
+function ensureGear(tpl) {
+  if (gear.tpl === tpl && gear.rGrip) return true;
+  resetGear();
+  let hR = null, hL = null, sp = null;
+  tpl.scene.traverse((o) => { if (/RightHand$/.test(o.name)) hR = o; else if (/LeftHand$/.test(o.name)) hL = o; else if (/Spine0?2$/.test(o.name)) sp = o; });
+  if (!hR || !hL || !player) return false;
+  player.updateMatrixWorld(true);
+  const q = GRIP_Q[attachedCharacterKey] || GRIP_Q.castaway;
+  const mkGrip = (hand, qq) => {
+    const w = new THREE.Group(), s = hand.getWorldScale(_gv).x || 1;
+    w.scale.setScalar(1 / s);                                  // so items are sized in world units
+    const finger = hand.children.find((c) => c.isBone && c.position.length() > 0.001);
+    if (finger) w.position.copy(finger.position).multiplyScalar(0.55); // the closed fist sits at the palm
+    w.quaternion.fromArray(qq); hand.add(w); return w;
+  };
+  gear.rGrip = mkGrip(hR, q.melee); gear.lGrip = mkGrip(hL, q.torch);
+  const make = { gun: createGunHeld, spear: createSpearHeld, bane: createBaneGrip };
+  for (const k in make) { gear.items[k] = make[k](); gear.items[k].visible = false; gear.rGrip.add(gear.items[k]); }
+  // rucksack: parented to the upper-back bone (so it follows the run cycle's body motion), placed once behind the shoulder blades
+  const bag = new THREE.Group(), host = sp || tpl.scene;
+  const qp = player.getWorldQuaternion(new THREE.Quaternion()), qh = host.getWorldQuaternion(new THREE.Quaternion());
+  const at = host.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, -0.1, -0.15).applyQuaternion(qp));
+  bag.scale.setScalar(1 / (host.getWorldScale(_gv).x || 1));
+  bag.quaternion.copy(qh).invert().multiply(qp);              // keep it upright and facing like the player at idle
+  bag.position.copy(host.worldToLocal(at));
+  bag.add(createRucksack());
+  // weapons that are not in hand stick out of the bag
+  const sp0 = createSpearHeld(); sp0.scale.setScalar(0.75); sp0.position.set(0.1, -0.04, -0.02); sp0.rotation.set(0.05, 0, -0.3);
+  const bn0 = createBaneGrip(); bn0.scale.setScalar(0.8); bn0.position.set(-0.08, 0.02, -0.02); bn0.rotation.set(0.05, 0, 0.26);
+  const gun0 = createGunHeld(); gun0.rotation.x = Math.PI / 2 - 0.3; const gn0 = new THREE.Group(); gn0.add(gun0); gn0.rotation.y = Math.PI; gn0.position.set(-0.09, 0.0, -0.1); // holstered barrel-down in the back pocket, handle out
+  const tr0 = createTorchStow(THREE); tr0.scale.setScalar(0.85); tr0.position.set(0.19, -0.02, -0.03); tr0.rotation.set(0, 0, -0.12);
+  gear.stow = { spear: sp0, bane: bn0, gun: gn0, torch: tr0 };
+  for (const k in gear.stow) { bag.add(gear.stow[k]); gear.stow[k].visible = false; }
+  host.add(bag); gear.bag = bag; gear.tpl = tpl;
+  return true;
+}
 function updateHeldWeapon(v) {
   if (!player) return;
-  const desired = activeWeapon(v);
-  if (desired === heldWeaponKind) return;
-  if (heldWeapon) { player.remove(heldWeapon); heldWeapon = null; }
-  heldWeaponKind = desired;
-  const h = MODEL_TARGET_HEIGHT;
-  const k = h / 1.5;
-  if (desired === "gun") {
-    heldWeapon = createGunPickup();
-    heldWeapon.scale.setScalar(0.9);
-    heldWeapon.position.set(0.35, 0.65, 1.1);
-    heldWeaponBaseRotX = 0; heldWeaponBaseRotZ = 0;
-    heldWeapon.rotation.set(heldWeaponBaseRotX, -Math.PI / 2, heldWeaponBaseRotZ);
-    player.add(heldWeapon);
-  } else if (desired === "bane") {
-    heldWeapon = createBaneHeld(THREE);
-    heldWeapon.scale.setScalar(0.8);
-    heldWeapon.position.set(0.35, 0.9, 0.25);
-    heldWeaponBaseRotX = 0.1; heldWeaponBaseRotZ = 0.2;
-    heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
-    player.add(heldWeapon);
-  } else if (desired === "spear") {
-    heldWeapon = createSpearIcon();
-    heldWeapon.scale.setScalar(0.8);
-    heldWeapon.position.set(0.35, 1.1, 0.25);
-    heldWeaponBaseRotX = 0.1; heldWeaponBaseRotZ = 0.2;
-    heldWeapon.rotation.set(heldWeaponBaseRotX, 0, heldWeaponBaseRotZ);
-    player.add(heldWeapon);
+  const tpl = characterTemplates[attachedCharacterKey];
+  if (!tpl || !tpl.scene || !ensureGear(tpl)) return;
+  const now = performance.now(), desired = activeWeapon(v), owned = ownedWeapons(v);
+  const th = torchHeldObject();
+  if (th && G.hasTorch && th.parent !== gear.lGrip) gear.lGrip.add(th);
+  if (gear.swap) {
+    const u = (now - gear.swap.t0) / (SWAP_SECS * 1000);
+    if (u >= 0.45 && !gear.swap.done) { gear.swap.done = true; gear.shown = desired; }
+    if (u >= 1) gear.swap = null;
+  } else if (desired !== gear.shown) {
+    if (!owned.length) gear.shown = null;
+    else gear.swap = { t0: now, done: false }; // draw / put away / switch: the hand goes over the shoulder to the rucksack
   }
-  if (heldWeapon) console.log("[weapon] equipped", desired, "scale:", heldWeapon.scale.x.toFixed(3));
+  if (!owned.length) gear.shown = null;
+  if (gear.shown) gear.rGrip.quaternion.fromArray((GRIP_Q[attachedCharacterKey] || GRIP_Q.castaway)[gripClass(gear.shown)]);
+  for (const k in gear.items) { gear.items[k].visible = gear.shown === k; gear.stow[k].visible = owned.includes(k) && gear.shown !== k; }
+  gear.stow.torch.visible = !!G.hasTorch && !!G.torchStowed;
 }
-function updateHeldWeaponAim() {
-  if (!heldWeapon) return;
-  const now = performance.now();
-  const kick = now < weaponKickUntil ? -0.5 : 0;
-  const swing = now < weaponSwingUntil ? 1.1 : 0;
-  heldWeapon.rotation.x = heldWeaponBaseRotX - G.pitch + kick;
-  heldWeapon.rotation.z = heldWeaponBaseRotZ + swing;
+// Arm offsets for this frame, eased in and out; called from applyJumpPose so they combine with the jump pose.
+function holdPoseStep(dt) {
+  const P = gear.pose, now = performance.now(), k = 1 - Math.exp(-9 * dt);
+  gear.wR += ((gear.shown ? 1 : 0) - gear.wR) * k;
+  gear.wL += ((G.hasTorch && !G.torchStowed ? 1 : 0) - gear.wL) * k;
+  const base = gear.shown === "gun" ? HOLD.gun : HOLD.melee;
+  const swapS = gear.swap ? Math.sin(Math.PI * Math.min(1, (now - gear.swap.t0) / (SWAP_SECS * 1000))) : 0; // 0 -> 1 -> 0: reach for the bag and come back
+  for (let i = 0; i < 3; i++) {
+    P.r[i] = base.r[i] * gear.wR * (1 - swapS) + HOLD.reach.r[i] * swapS;
+    P.rf[i] = base.rf[i] * gear.wR * (1 - swapS) + HOLD.reach.rf[i] * swapS;
+    const fl = (LEFT_FLIP[attachedCharacterKey] || [1, 1, 1])[i];
+    P.l[i] = HOLD.torch.l[i] * fl * gear.wL; P.lf[i] = HOLD.torch.lf[i] * fl * gear.wL;
+  }
+  const w = gear.wR * (1 - swapS);
+  if (gear.shown === "gun") P.r[0] += w * Math.max(-0.8, Math.min(0.8, G.pitch || 0)) * 0.9;            // the gun follows where the camera looks
+  const ku = (now - gear.kickAt) / 170; if (ku >= 0 && ku < 1) { P.r[0] += 0.4 * (1 - ku) * w; P.rf[0] -= 0.25 * (1 - ku) * w; } // recoil
+  const su = (now - gear.swingAt) / 300;
+  if (su >= 0 && su < 1 && gear.shown && gear.shown !== "gun") {                                          // melee: wind up, strike, recover
+    const a = su < 0.3 ? su / 0.3 : su < 0.55 ? 1 - ((su - 0.3) / 0.25) * 2.4 : -1.4 + ((su - 0.55) / 0.45) * 1.4;
+    P.r[0] += a * 0.9 * w; P.rf[0] += a * 0.5 * w;
+  }
 }
-function kickWeapon() { weaponKickUntil = performance.now() + 100; }
-function swingWeapon() { weaponSwingUntil = performance.now() + 140; }
+function kickWeapon() { gear.kickAt = performance.now(); }
+function swingWeapon() { gear.swingAt = performance.now(); }
 
 const _waypointTmp = new THREE.Vector3();
 function updateBoatWaypoint() {
@@ -2465,8 +2608,7 @@ function createTutMarker(color) {
 function tutMarker(kind) {
   if (!tutMarkers[kind]) {
     const m = tutMarkers[kind] = createTutMarker(TUT_COLORS[kind]);
-    if (kind === "water") m.userData.beam.visible = m.userData.ring.visible = m.userData.orb.visible = false; // no glow over water
-    if (kind === "wood" || kind === "food") m.userData.beam.visible = m.userData.orb.visible = false; // only the ground circle; the tall light + diamond are switched off for now
+    m.userData.beam.visible = m.userData.ring.visible = m.userData.orb.visible = false; // no glow / ground circle on any objective target: the shelter flag and the [B] prompt stay, the wood / food / water nodes are found by eye
   }
   return tutMarkers[kind];
 }
@@ -2853,6 +2995,8 @@ function updateWeaponPanel(v) {
     for (const k of owned) if (k !== aw) text += "  ·  " + lab(k);
     if (owned.length > 1 && !isTouch) text += "  ·  [X] switch";
     empty = aw === "gun" && v.ammo <= 0;
+  } else if (owned.length) {
+    text = "Weapon put away \u2014 [H] draw"; // holstered: not the "no weapon" warning
   } else {
     text = !isTouch ? "No weapon — press V to craft spear (15 wood)" : (innerWidth <= 700 && innerHeight <= 700) ? "No weapon — 🔨 craft spear (15 wood)" : "No weapon — tap 🔨 to craft a spear (15 wood)";
     none = true;
@@ -3418,6 +3562,8 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "b") triggerBuild();
   if (e.key.toLowerCase() === "c") G.sitting = !G.sitting;
   if (e.key.toLowerCase() === "v") triggerCraftSpear();
+  if (e.key.toLowerCase() === "h" && !e.repeat && started) toggleHolster();
+  if (e.key.toLowerCase() === "j" && !e.repeat && started) toggleTorchStow();
   if (e.key.toLowerCase() === "x" && !e.repeat && started) switchWeapon(); // gun <-> spear when both are owned
   if (e.key.toLowerCase() === "t" && T.active && !G.paused) endTutorial(true);
   if (e.key.toLowerCase() === "f" && G.view && ownedWeapons(G.view).length) { e.preventDefault(); triggerAttack(); }
@@ -3916,7 +4062,6 @@ function animate() {
   updateAudio(dt);
   updateSky(dt);
   updateCamera();
-  updateHeldWeaponAim();
   updateHud();
   updateExploration(dt);
   updateMinimap();
@@ -3955,3 +4100,4 @@ connect();
 showScreen("screen-menu");
 menuLoop();
 loadMenuCharacters();
+

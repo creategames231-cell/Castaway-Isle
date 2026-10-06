@@ -92,7 +92,7 @@ export const BALANCE = {
     },
   },
   torch: {                   // night survival: a buried torch + a hidden digging tool (public/terrain-visuals.js)
-    light: { color: 0xffa94d, range: 22, intensity: 40, flicker: 0.25, dayLevel: 0.6, nightLevel: 0.2, height: 1.9, ahead: 0.5 }, // dayLevel / nightLevel: atmosphere light at which the torch is off / full
+    light: { color: 0xffa94d, range: 28, intensity: 60, flicker: 0.25, dayLevel: 0.6, nightLevel: 0.2, height: 1.9, ahead: 3.4 }, // dayLevel / nightLevel: atmosphere light at which the torch is off / full
     place: { tries: 600, minLandHeight: 0.8, shovelFromSpawn: 25, moundFromSpawn: 35, moundFromShovel: 25, clear: 8 },
     digSecs: 2.5, digCancelDist: 3.2, tickMs: 420,
     text: {

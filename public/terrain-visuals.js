@@ -1644,21 +1644,20 @@ const TC = BALANCE.torch;
 let TL = null; // ctx from client.js
 let TS = null; // per-world state
 let torchLight = null, torchHeld = null, torchFlame = null;
+let _tv = null; // scratch vector, created with the light
 const tblank = () => ({ placed: false, shovel: null, mound: null, torchItem: null, res: null, dig: null, hinted: false, light: 0 });
 
 export function initTorch(ctx) {
   TL = ctx;
   const THREE = ctx.THREE;
-  torchLight = new THREE.PointLight(TC.light.color, 0, TC.light.range, 2); ctx.scene.add(torchLight);
+  torchLight = new THREE.PointLight(TC.light.color, 0, TC.light.range, 2); ctx.scene.add(torchLight); _tv = new THREE.Vector3();
   torchHeld = new THREE.Group();
-  const wood = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.6, 6), new THREE.MeshStandardMaterial({ color: 0x4a321c, roughness: 0.9 }));
-  wood.position.y = 0.3;
-  torchFlame = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.34, 7), new THREE.MeshBasicMaterial({ color: 0xffa23c, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-  torchFlame.position.y = 0.76; torchFlame.raycast = () => { };
-  torchHeld.add(wood, torchFlame);
-  torchHeld.position.set(-0.38, 0.95, 0.35); torchHeld.rotation.z = 0.12; torchHeld.visible = false;
+  const built = buildTorch(THREE, (m) => m, (g) => g);
+  torchHeld.add(built.g); torchHeld.scale.setScalar(0.85); torchFlame = built.flame; torchHeld.visible = false; // client.js puts it in the left hand (grip space)
   resetTorch();
 }
+export function torchHeldObject() { return torchHeld; }
+export function createTorchStow(THREE) { const b = buildTorch(THREE, (m) => m, (g) => g); b.flame.visible = false; return b.g; } // the unlit torch carried on the rucksack
 export function resetTorch() {
   if (TL && TS && TS.placed) {
     for (const k of ["shovel", "mound", "torchItem"]) {
@@ -1669,7 +1668,7 @@ export function resetTorch() {
     if (TS.res) { for (const g of TS.res.geo) g.dispose(); for (const m of TS.res.mat) m.dispose(); }
   }
   TS = tblank();
-  if (TL) { TL.G.hasShovel = false; TL.G.hasTorch = false; }
+  if (TL) { TL.G.hasShovel = false; TL.G.hasTorch = false; TL.G.torchStowed = false; }
   if (torchHeld) torchHeld.visible = false;
   if (torchLight) torchLight.intensity = 0;
 }
@@ -1693,6 +1692,42 @@ function torchSites() {
   const mound = pick(P.moundFromSpawn, shovel, P.moundFromShovel);
   return { shovel, mound };
 }
+// A hand-made torch in "grip space": +Y is along the handle, the origin sits where the fist closes (0.17 above the butt end).
+// Wooden handle with a leather grip, a tar-soaked cloth head tied with rope inside a small iron cup, and a layered flame.
+let _torchGlowTex = null;
+function torchGlowTexture(THREE) {
+  if (_torchGlowTex) return _torchGlowTex;
+  const c = document.createElement("canvas"); c.width = c.height = 64;
+  const x = c.getContext("2d"), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, "rgba(255,210,120,0.95)"); gr.addColorStop(0.35, "rgba(255,140,50,0.38)"); gr.addColorStop(1, "rgba(255,100,20,0)");
+  x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+  return (_torchGlowTex = new THREE.CanvasTexture(c));
+}
+function buildTorch(THREE, M, Ge) {
+  const g = new THREE.Group(), noRay = () => { };
+  const part = (geo, mat, x, y, z) => { const o = new THREE.Mesh(Ge(geo), M(mat)); o.position.set(x, y, z); o.castShadow = true; g.add(o); return o; };
+  const wood = new THREE.MeshStandardMaterial({ color: 0x5b3b20, roughness: 0.9, flatShading: true });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x24160c, roughness: 1, flatShading: true });
+  const rope = new THREE.MeshStandardMaterial({ color: 0xa07c44, roughness: 1, flatShading: true });
+  const iron = new THREE.MeshStandardMaterial({ color: 0x3a3a3e, roughness: 0.55, metalness: 0.7, flatShading: true });
+  part(new THREE.CylinderGeometry(0.024, 0.019, 0.54, 8), wood, 0, 0.1, 0);                 // handle (butt at y = -0.17)
+  part(new THREE.CylinderGeometry(0.029, 0.029, 0.15, 8), dark, 0, 0, 0);                  // leather grip
+  part(new THREE.TorusGeometry(0.03, 0.006, 5, 10), rope, 0, 0.075, 0).rotation.x = Math.PI / 2;
+  part(new THREE.TorusGeometry(0.03, 0.006, 5, 10), rope, 0, -0.075, 0).rotation.x = Math.PI / 2;
+  part(new THREE.CylinderGeometry(0.056, 0.032, 0.13, 9), dark, 0, 0.4, 0);                 // oily cloth head
+  part(new THREE.SphereGeometry(0.052, 8, 6), dark, 0, 0.47, 0).scale.y = 0.7;               // tar blob on top
+  part(new THREE.TorusGeometry(0.047, 0.007, 5, 10), rope, 0, 0.37, 0).rotation.x = Math.PI / 2;
+  part(new THREE.TorusGeometry(0.052, 0.007, 5, 10), rope, 0, 0.42, 0).rotation.x = Math.PI / 2;
+  part(new THREE.TorusGeometry(0.058, 0.009, 5, 10), iron, 0, 0.455, 0).rotation.x = Math.PI / 2; // iron ring under the flame
+  const flame = new THREE.Group(); flame.position.y = 0.47; g.add(flame);
+  const fm = (c, o) => M(new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  for (const [r, h, c, o] of [[0.07, 0.3, 0xff5a10, 0.7], [0.048, 0.23, 0xff9a22, 0.8], [0.026, 0.15, 0xffe08a, 0.85]]) {
+    const f = new THREE.Mesh(Ge(new THREE.ConeGeometry(r, h, 8)), fm(c, o)); f.position.y = h / 2 - 0.02; f.raycast = noRay; flame.add(f);
+  }
+  const glow = new THREE.Sprite(M(new THREE.SpriteMaterial({ map: torchGlowTexture(THREE), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })));
+  glow.scale.set(0.5, 0.5, 1); glow.position.y = 0.12; glow.material.opacity = 0.55; glow.raycast = noRay; flame.add(glow);
+  return { g, flame };
+}
 function tbuild(THREE, kind) { // small hand-made props; geometries / materials tracked for disposal
   const geo = TS.res.geo, mat = TS.res.mat, g = new THREE.Group();
   const M = (m) => { mat.push(m); return m; }, Ge = (x) => { geo.push(x); return x; };
@@ -1707,8 +1742,10 @@ function tbuild(THREE, kind) { // small hand-made props; geometries / materials 
     const st = mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.7, 5), new THREE.MeshStandardMaterial({ color: 0x4a321c, roughness: 0.9 }), 0.55, 0.35, 0.1); st.rotation.z = 0.35;
     g.userData.hump = m;
   } else { // the dug-up torch lying in the hole
-    const w = mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.6, 6), new THREE.MeshStandardMaterial({ color: 0x4a321c, roughness: 0.9 }), 0, 0.12, 0); w.rotation.z = Math.PI / 2;
-    mesh(new THREE.SphereGeometry(0.3, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffa23c, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), 0, 0.25, 0).raycast = () => { };
+    const t = buildTorch(THREE, M, Ge), pivot = new THREE.Group();
+    t.g.rotation.z = -1.2; t.g.position.set(0, 0.1, 0); t.g.scale.setScalar(1.35); // a little larger than the held one so it reads from a distance
+    pivot.add(t.g); g.add(pivot); g.userData.flame = t.flame;
+    mesh(new THREE.IcosahedronGeometry(0.1, 0), new THREE.MeshStandardMaterial({ color: 0x55493c, roughness: 1, flatShading: true }), 0.16, 0.04, 0.05).scale.y = 0.6; // a stone it leans on
   }
   return g;
 }
@@ -1760,18 +1797,19 @@ export function updateTorch(dt) {
       if (now >= TS.dig.until) finishDig();
     }
   }
+  const lying = TS.torchItem && !TS.torchItem.taken && TS.torchItem.mesh.userData.flame;
+  if (lying) { const f = 1 + Math.sin(now / 1000 * 11) * 0.12 + Math.sin(now / 1000 * 17) * 0.08; TS.torchItem.mesh.userData.flame.scale.set(1, f, 1); }
   // held torch + its light
   const pl = TL.player;
-  if (G.hasTorch) {
-    if (torchHeld.parent !== pl) pl.add(torchHeld);
+  if (G.hasTorch && !G.torchStowed) { // put away (J) = no flame, no light
     torchHeld.visible = true;
     const t = now / 1000, flick = 1 + (Math.sin(t * 13) + Math.sin(t * 7.3 + 1)) * 0.25 * TC.light.flicker;
     torchFlame.scale.set(1 + (flick - 1) * 0.6, flick, 1 + (flick - 1) * 0.6);
     const dark = Math.min(1, Math.max(0, (TC.light.dayLevel - atmoLight.value) / (TC.light.dayLevel - TC.light.nightLevel)));
     const target = TC.light.intensity * dark * flick;
     TS.light += (target - TS.light) * Math.min(1, dt * 4);
-    const yaw = pl.rotation.y;
-    torchLight.position.set(pl.position.x - Math.cos(yaw) * 0.35 + Math.sin(yaw) * TC.light.ahead, pl.position.y + TC.light.height, pl.position.z + Math.sin(yaw) * 0.35 + Math.cos(yaw) * TC.light.ahead);
+    torchFlame.getWorldPosition(_tv); const yaw = pl.rotation.y; // the light sits ahead of the flame so the way in front is lit, not just the carrier
+    torchLight.position.set(_tv.x + Math.sin(yaw) * TC.light.ahead, _tv.y + 0.2, _tv.z + Math.cos(yaw) * TC.light.ahead);
     torchLight.intensity = TS.light;
   } else { torchHeld.visible = false; torchLight.intensity = 0; }
 }
