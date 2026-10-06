@@ -9,6 +9,7 @@
 import { BALANCE } from "/balance.js";
 
 const W = BALANCE.warden;
+const MS = BALANCE.map.scale; // island size multiplier
 // states: PATROL (roams the land along a waypoint loop, spots the player by sight / hearing), ALERT (spotted, grace period),
 // STALK (hunts the player), WINDUP (900 ms telegraph), STRIKE (claw sweep, one hit check), COOLDOWN (backs away, no attacks), DEAD
 const DEAD = "dead", PATROL = "patrol", ALERT = "alert", STALK = "stalk", WINDUP = "windup", STRIKE = "strike", COOLDOWN = "cooldown";
@@ -20,7 +21,8 @@ function blank() {
   return {
     built: false, banner: false, state: PATROL, wps: [], wpi: 0, pauseUntil: 0, stuck: 0, lostTimer: 0, enterAt: 0, graceUntil: 0, nextAttackAt: 0, hitDone: false,
     cx: 0, cz: 0, root: null, rig: null, clues: null, cache: null, entry: null, res: null,
-    posture: 0, postureTarget: 0, wind: 0, strike: 0, phase: 0, lastStep: 0, moving: false, curSpeed: 0, yaw: 0, eye: 0,
+    posture: 0, postureTarget: 0, wind: 0, strike: 0, phase: 0, lastStep: 0, moving: false, curSpeed: 0, yaw: 0, eye: 0, red: 0,
+    aura: null, dust: null, dustAcc: 0, heartCount: 0, nextHeartAt: 0, heartStage: 0, huntToasted: false,
     cacheDone: false, enraged: false, enrageUntil: 0, nextHumAt: 0, nextBeatAt: 0, beatStage: 0, inRadar: false,
     bane: null, baneRes: null, baneTried: false, hunting: false, hp: W.health, stagger: 0, shrugAt: 0, baneHinted: false,
   };
@@ -49,7 +51,8 @@ export function resetWarden() {
     for (const g of S.baneRes.geo) g.dispose();
     for (const m of S.baneRes.mat) m.dispose();
   }
-  if (C) { C.G.hasBane = false; if (C.G.weapon === "bane") C.G.weapon = "gun"; }
+  if (C) { C.G.hasBane = false; if (C.G.weapon === "bane") C.G.weapon = "gun"; C.G.wardenFear = 0; C.G.shakeW = false; }
+  if (C && S.dust) { C.scene.remove(S.dust.pts); }
   if (C && S.built) {
     C.scene.remove(S.root); C.scene.remove(S.clues); C.scene.remove(S.cache);
     removeFromRadar();
@@ -73,14 +76,14 @@ function makeResources(THREE) {
   { const p = torso.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), z = p.getZ(i); if (z > 0) p.setZ(i, z * (1 - 0.3 * Math.exp(-((y - 0.45) * (y - 0.45)) / 0.06))); } torso.computeVertexNormals(); } // concave chest
   const rib = Gm(new THREE.TorusGeometry(0.3, 0.022, 4, 10, Math.PI)); rib.rotateX(Math.PI / 2); // half ring on the front
   const ball = Gm(new THREE.IcosahedronGeometry(1, 0)), box = Gm(new THREE.BoxGeometry(1, 1, 1)), cyl = Gm(new THREE.CylinderGeometry(0.22, 0.22, 7, 10, 1, true));
-  const gemG = Gm(new THREE.OctahedronGeometry(0.12, 0));
+  const gemG = Gm(new THREE.OctahedronGeometry(0.12, 0)), groundG = Gm(new THREE.PlaneGeometry(1, 1));
   const bark = M(new THREE.MeshStandardMaterial({ color: 0x2a2418, roughness: 0.62, metalness: 0.06, flatShading: true })); // slightly wet sheen
   const dark = M(new THREE.MeshStandardMaterial({ color: 0x1c1810, roughness: 0.8, flatShading: true }));
   const moss = M(new THREE.MeshStandardMaterial({ color: 0x5a6b1f, roughness: 1, flatShading: true }));
   const lmoss = M(new THREE.MeshStandardMaterial({ color: 0x7d8c2a, roughness: 1, flatShading: true }));
   const bone = M(new THREE.MeshStandardMaterial({ color: 0xc9bc8a, roughness: 0.5, flatShading: true }));
   const vineM = M(new THREE.MeshStandardMaterial({ color: 0x4d5f1c, roughness: 0.9, side: THREE.DoubleSide }));
-  const eye = M(new THREE.MeshBasicMaterial({ color: 0xb6ff3c, fog: false }));
+  const eye = M(new THREE.MeshBasicMaterial({ color: 0xff8020, fog: false }));
   const lantern = M(new THREE.MeshBasicMaterial({ color: 0x8a1c12 }));
   const wood = M(new THREE.MeshStandardMaterial({ color: 0x3d2f1e, roughness: 0.9, flatShading: true }));
   const metal = M(new THREE.MeshStandardMaterial({ color: 0x2a2a2a, metalness: 0.6, roughness: 0.5 }));
@@ -88,11 +91,15 @@ function makeResources(THREE) {
   const gemM = M(new THREE.MeshBasicMaterial({ color: 0x9dff4a, fog: false }));
   const cv = document.createElement("canvas"); cv.width = cv.height = 64;
   const g2 = cv.getContext("2d"), gr = g2.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, "rgba(190,255,90,1)"); gr.addColorStop(0.35, "rgba(120,220,40,0.5)"); gr.addColorStop(1, "rgba(60,160,20,0)");
+  gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.3, "rgba(255,200,150,0.6)"); gr.addColorStop(1, "rgba(255,120,60,0)"); // white-hot core; the sprite colour tints it amber / red
   g2.fillStyle = gr; g2.fillRect(0, 0, 64, 64);
   const glowTex = new THREE.CanvasTexture(cv); tex.push(glowTex);
-  const glow = M(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
-  return { geo, mat, tex, g: { limb, claw, vine, torso, rib, ball, box, cyl, gemG }, m: { bark, dark, moss, lmoss, bone, vineM, eye, lantern, wood, metal, beamM, gemM, glow } };
+  const glow = M(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true, color: 0xff8020 }));
+  const soft = (inner, outer) => { const c = document.createElement("canvas"); c.width = c.height = 64; const x = c.getContext("2d"), q = x.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, inner); q.addColorStop(1, outer); x.fillStyle = q; x.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(c); tex.push(t); return t; };
+  const auraM = M(new THREE.SpriteMaterial({ map: soft("rgba(4,3,5,0.95)", "rgba(4,3,5,0)"), transparent: true, depthWrite: false, opacity: W.aura.opacity }));
+  const groundM = M(new THREE.MeshBasicMaterial({ map: soft("rgba(0,0,0,0.9)", "rgba(0,0,0,0)"), transparent: true, depthWrite: false, opacity: W.aura.groundOpacity }));
+  const dustM = M(new THREE.PointsMaterial({ map: soft("rgba(255,255,255,1)", "rgba(255,255,255,0)"), size: W.dust.size, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }));
+  return { geo, mat, tex, groundG, g: { limb, claw, vine, torso, rib, ball, box, cyl, gemG }, m: { bark, dark, moss, lmoss, bone, vineM, eye, lantern, wood, metal, beamM, gemM, glow, auraM, groundM, dustM } };
 }
 
 // ── the creature: one Group, 55 meshes, ~3 m tall when upright (player ~1.8 m); front is +z ───────────────
@@ -116,19 +123,20 @@ function buildCreature(THREE, R) {
   mk(torso, g.torso, m.bark, 0, 0, 0, 1.15, 1.1, 0.95);
   for (let i = 0; i < 3; i++) mk(torso, g.rib, m.dark, 0, 0.3 + i * 0.2, 0, 1.15, 1, 0.98);
   for (const sx of [-1, 1]) { // wide knobbly shoulders, very long arms, oversized hands with three long claws
+    const L = sx < 0 ? W.arms.left : W.arms.right; // the left arm hangs much longer than the right
     mk(torso, g.ball, m.bark, sx * 0.5, 1.05, 0, 0.28, 0.2, 0.22);
-    const sh = grp(torso, sx * 0.56, 1.05, 0); mk(sh, g.limb, m.bark, 0, 0, 0, 0.14, 0.8, 0.14);
-    const el = grp(sh, 0, -0.8, 0); mk(el, g.limb, m.bark, 0, 0, 0, 0.12, 0.8, 0.12);
-    const hand = grp(el, 0, -0.8, 0); mk(hand, g.ball, m.dark, 0, 0, 0, 0.2, 0.14, 0.14);
-    for (let i = -1; i <= 1; i++) { const c = mk(hand, g.claw, m.bone, i * 0.08, -0.02, 0.03, 0.045, 0.58, 0.045); c.rotation.z = -i * 0.12; c.rotation.x = -0.25; }
+    const sh = grp(torso, sx * 0.56, 1.05, 0); mk(sh, g.limb, m.bark, 0, 0, 0, 0.14, 0.8 * L, 0.14);
+    const el = grp(sh, 0, -0.8 * L, 0); mk(el, g.limb, m.bark, 0, 0, 0, 0.12, 0.8 * L, 0.12); mk(el, g.ball, m.dark, 0, 0, 0.01, 0.09, 0.08, 0.09); // knobbly elbow
+    const hand = grp(el, 0, -0.8 * L, 0); mk(hand, g.ball, m.dark, 0, 0, 0, 0.2, 0.14, 0.14);
+    for (let i = -1; i <= 1; i++) { const c = mk(hand, g.claw, m.bone, i * 0.08, -0.02, 0.03, 0.045, 0.58 * W.arms.claw, 0.045); c.rotation.z = -i * 0.12; c.rotation.x = -0.25; }
     rig.arms.push({ sh, el, sx });
   }
   const neck = grp(torso, 0, 1.12, 0.05); rig.neck = neck; // hooded, narrow, faceless
   mk(neck, g.ball, m.bark, 0, 0.18, 0, 0.2, 0.28, 0.24);
   mk(neck, g.ball, m.dark, 0, 0.15, 0.14, 0.1, 0.14, 0.08);
   for (const sx of [-1, 1]) {
-    const e = mk(neck, g.ball, m.eye, sx * 0.055, 0.19, 0.235, 0.04, 0.034, 0.04); rig.eyes.push(e);
-    const s = new THREE.Sprite(m.glow); s.position.copy(e.position); s.raycast = () => { }; neck.add(s); rig.glows.push(s);
+    const e = mk(neck, g.ball, m.eye, sx * 0.055, 0.19, 0.235, W.eye.size, W.eye.size * 0.8, W.eye.size); rig.eyes.push(e);
+    const s = new THREE.Sprite(m.glow); s.position.copy(e.position); s.raycast = () => { }; s.renderOrder = 4; neck.add(s); rig.glows.push(s);
   }
   for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) { // antlers: bone-coloured spikes branching up and out of the hood
     const c = mk(neck, g.claw, m.bone, sx * (0.1 + i * 0.05), 0.36 + i * 0.04, -0.02, 0.035, 0.4 - i * 0.07, 0.035); c.rotation.set(Math.PI, 0, sx * (0.45 + i * 0.3));
@@ -145,6 +153,11 @@ function buildCreature(THREE, R) {
   vine(hips, -0.2, 0.02, 0.12, 0.07, 0.7, 4.4); vine(hips, 0.22, 0.02, 0.1, 0.06, 0.6, 2.2);
   vine(rig.arms[0].sh, -0.08, -0.2, 0.05, 0.07, 0.9, 5.2); vine(rig.arms[1].sh, 0.08, -0.15, 0.05, 0.06, 0.8, 0.9); vine(neck, 0, 0.3, -0.12, 0.06, 0.6, 3.8);
   rig.body = body;
+  // dark fog: soft black sprites orbiting the body + a pool of shadow on the ground (all in root space, so they scale with it)
+  const aura = [];
+  for (let i = 0; i < W.aura.count; i++) { const s = new THREE.Sprite(m.auraM); s.raycast = () => { }; s.renderOrder = 1; root.add(s); aura.push({ s, a: (i / W.aura.count) * Math.PI * 2, r: 0.5 + (i % 3) * 0.28, y: 0.3 + (i * 0.37) % 2.9 }); }
+  const ground = new THREE.Mesh(R.groundG, m.groundM); ground.rotation.x = -Math.PI / 2; ground.position.y = 0.04; ground.scale.setScalar(W.aura.groundSize); ground.renderOrder = 1; ground.raycast = () => { }; root.add(ground);
+  rig.aura = aura;
   return { root, rig };
 }
 
@@ -216,7 +229,7 @@ function findBaneSite() {
   const exit = C.boatSpot ? C.boatSpot.pos : null;
   for (let level = 0; level < 2; level++) {
     for (let i = 0; i < B.tries / 2; i++) {
-      const a = Math.random() * Math.PI * 2, r = 15 + Math.random() * 43, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const a = Math.random() * Math.PI * 2, r = (15 + Math.random() * 43) * MS, x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (H(x, z) < T.minLandHeight) continue;
       if (Math.hypot(x - T.spawnX, z - T.spawnZ) < B.minFromSpawn) continue;
       if (level === 0) {
@@ -276,6 +289,7 @@ function die(now) {
 function startHunt() { // from now on it chases the player anywhere on land; the Bane (beam + minimap icon) is revealed
   if (S.hunting || !W.hunt.enabled) return;
   S.hunting = true; revealBane();
+  if (!S.huntToasted) { S.huntToasted = true; C.pushToast(W.huntText, true); }
   if (!C.G.hasBane && !S.baneHinted) { S.baneHinted = true; C.pushToast(W.bane.hint, true); }
 }
 
@@ -288,7 +302,7 @@ function findTerritory() {
   let best = null, bestScore = Infinity;
   for (let level = 0; level < 4 && !best; level++) { // relax items -> relics -> exit standoff -> spawn distance, never the shelter / land rules
     for (let i = 0; i < T.tries / 4; i++) {
-      const a = Math.random() * Math.PI * 2, r = 22 + Math.random() * 36, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const a = Math.random() * Math.PI * 2, r = (22 + Math.random() * 36) * MS, x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (!land(x, z)) continue;
       let ring = 0; for (let k = 0; k < T.ringSamples; k++) { const b = (k / T.ringSamples) * Math.PI * 2; if (land(x + Math.cos(b) * R, z + Math.sin(b) * R)) ring++; }
       if (ring < T.ringLandMin) continue;
@@ -320,7 +334,7 @@ function buildWaypoints(T) {
   for (let i = 1; i < P.waypoints; i++) {
     const a = a0 + (i / P.waypoints) * Math.PI * 2;
     for (let k = 0; k < 20; k++) {
-      const r = P.ringMin + Math.random() * (P.ringMax - P.ringMin), x = Math.cos(a + (Math.random() - 0.5) * 0.3) * r, z = Math.sin(a + (Math.random() - 0.5) * 0.3) * r;
+      const r = (P.ringMin + Math.random() * (P.ringMax - P.ringMin)) * MS, x = Math.cos(a + (Math.random() - 0.5) * 0.3) * r, z = Math.sin(a + (Math.random() - 0.5) * 0.3) * r;
       if (H(x, z) >= W.territory.minLandHeight) { out.push({ x, z }); break; }
     }
   }
@@ -328,7 +342,7 @@ function buildWaypoints(T) {
 }
 function trySpawn() {
   if (!C.player) return false;
-  const T = findTerritory();
+  const T = S.forceT || findTerritory();
   if (!T) return false; // no safe land found: no Warden, rather than a guess
   const THREE = C.THREE, R = makeResources(THREE), H = C.islandHeight;
   const { root, rig } = buildCreature(THREE, R);
@@ -347,6 +361,13 @@ function trySpawn() {
   S.entry = { mesh: S.cache, pos: new THREE.Vector3(cxp, ch, czp), taken: false, amount: W.cache.ammo, isWardenCache: true };
   C.ammoBoxes.push(S.entry);
   S.clues = buildClues(THREE, R, T); C.scene.add(S.clues);
+  { // dust: a small pool of additive points, re-used forever (no allocation after this)
+    const N = W.dust.count, pos = new Float32Array(N * 3), col = new Float32Array(N * 3), g = new THREE.BufferGeometry(); R.geo.push(g);
+    for (let i = 0; i < N; i++) pos[i * 3 + 1] = -1000; // parked far below the world until emitted
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    const pts = new THREE.Points(g, R.m.dustM); pts.frustumCulled = false; pts.raycast = () => { }; C.scene.add(pts);
+    S.dust = { pts, pos, col, vx: new Float32Array(N), vy: new Float32Array(N), vz: new Float32Array(N), age: new Float32Array(N).fill(1e9), next: 0 };
+  }
   S.built = true; S.hp = W.health;
   S.wps = buildWaypoints(T); S.wpi = 0;
   pose(0.0001, performance.now()); S.posture = 0.9; pose(0.0001, performance.now()); // starts upright, patrolling
@@ -382,7 +403,7 @@ function enter(state, now) {
   } else if (state === STRIKE) {
     C.playNoiseBurst({ duration: 0.22, filterType: "bandpass", freq: 900, q: 0.7, gain: A.whooshGain });
     C.playTone({ freq: 420, type: "sawtooth", duration: 0.2, gain: 0.2, slideTo: 120 });
-    C.G.shakeUntil = now + 420; // existing camera shake
+    C.G.shakeW = false; C.G.shakeMag = 0.3; C.G.shakeUntil = now + 420; // existing camera shake (full strength for the strike)
   }
 }
 function disengage(now) { if (S.hunting) return; enter(PATROL, now); }
@@ -453,9 +474,57 @@ function pose(dt, now) {
   const target = (st === PATROL ? E.patrol : st === ALERT ? E.alert : st === STALK ? E.stalk : st === WINDUP ? E.windup : st === STRIKE ? E.strike : st === COOLDOWN ? E.cooldown : E.hidden)
     * (C.G.view && C.G.view.isNight ? E.nightMult : 1);
   S.eye += (target - S.eye) * Math.min(1, dt * E.fadeRate);
-  const g = S.eye, on = g > 0.05, c = rg.eyeBase;
-  S.res.m.eye.color.setRGB(c.r * g, c.g * g, c.b * g);
+  const g = S.eye, on = g > 0.05, EC = W.eyeColor;
+  const redT = st === DEAD ? 0 : (S.hunting || st === ALERT || st === WINDUP || st === STRIKE || st === STALK) ? 1 : 0;
+  S.red += (redT - S.red) * Math.min(1, dt * EC.redRate);
+  const er = EC.calm[0] + (EC.hunting[0] - EC.calm[0]) * S.red, eg = EC.calm[1] + (EC.hunting[1] - EC.calm[1]) * S.red, eb = EC.calm[2] + (EC.hunting[2] - EC.calm[2]) * S.red;
+  S.res.m.eye.color.setRGB(er * g, eg * g, eb * g);
+  S.res.m.glow.color.setRGB(er, eg, eb);
+  { // fog + dust ride along with the pose update
+    const aura = rg.aura, t2 = now / 1000, orbit = (Math.PI * 2) / W.aura.orbitSecs;
+    for (let i = 0; i < aura.length; i++) { const a = aura[i], ang = a.a + t2 * orbit * (i % 2 ? 1 : -1); a.s.position.set(Math.cos(ang) * a.r, a.y + Math.sin(t2 * 0.7 + i) * 0.15, Math.sin(ang) * a.r); a.s.scale.setScalar(W.aura.size * (0.8 + 0.2 * Math.sin(t2 * 0.9 + i * 1.7))); }
+    dustStep(dt);
+  }
   for (let i = 0; i < 2; i++) { rg.eyes[i].visible = on; rg.glows[i].visible = on; rg.glows[i].scale.setScalar(E.spriteSize * (0.4 + g)); }
+}
+
+// ── dust kicked up by the feet: emit while it walks, drift up and fade (additive points: colour fades to black = invisible) ──────────
+function dustStep(dt) {
+  const D = S.dust, cfg = W.dust; if (!D) return;
+  const rp = S.root.position;
+  if (S.moving && S.state !== DEAD) {
+    S.dustAcc += dt * cfg.ratePerSec * (S.curSpeed > 3 ? 1.6 : 1);
+    while (S.dustAcc >= 1) {
+      S.dustAcc -= 1;
+      const i = D.next; D.next = (D.next + 1) % cfg.count; const a = Math.random() * 6.283, r = Math.random() * 0.9;
+      D.pos[i * 3] = rp.x + Math.cos(a) * r; D.pos[i * 3 + 1] = rp.y + 0.1; D.pos[i * 3 + 2] = rp.z + Math.sin(a) * r;
+      D.vx[i] = Math.cos(a) * cfg.spread * 0.5; D.vy[i] = cfg.rise * (0.5 + Math.random() * 0.7); D.vz[i] = Math.sin(a) * cfg.spread * 0.5; D.age[i] = 0;
+    }
+  }
+  const cr = ((cfg.color >> 16) & 255) / 255, cg = ((cfg.color >> 8) & 255) / 255, cb = (cfg.color & 255) / 255;
+  for (let i = 0; i < cfg.count; i++) {
+    if (D.age[i] >= cfg.life) { D.col[i * 3] = D.col[i * 3 + 1] = D.col[i * 3 + 2] = 0; continue; }
+    D.age[i] += dt; const u = 1 - D.age[i] / cfg.life, f = u * u * 0.8;
+    D.pos[i * 3] += D.vx[i] * dt; D.pos[i * 3 + 1] += D.vy[i] * dt; D.pos[i * 3 + 2] += D.vz[i] * dt; D.vy[i] *= 1 - dt * 0.8;
+    D.col[i * 3] = cr * f; D.col[i * 3 + 1] = cg * f; D.col[i * 3 + 2] = cb * f;
+  }
+  D.pts.geometry.attributes.position.needsUpdate = true; D.pts.geometry.attributes.color.needsUpdate = true;
+}
+
+// ── fear: heartbeat from 30 m, screen vignette from 15 m, light camera shake when close. Runs whenever it is alive (patrolling too) ──────
+function fearFx(now, dist, inShelter) {
+  const F = W.fear, G = C.G;
+  const hb = vol(dist, F.heartbeatRange);
+  if (hb > 0 && now >= S.nextHeartAt) { // lub-dub: tempo and loudness both rise as it gets closer
+    const bpm = F.bpmFar + (F.bpmNear - F.bpmFar) * hb * hb, beat = 60000 / bpm, g = F.heartbeatGain * (0.3 + 0.7 * hb) * (inShelter ? 0.5 : 1);
+    C.playTone({ freq: S.heartStage ? 52 : 64, type: "sine", duration: S.heartStage ? 0.14 : 0.17, gain: g * (S.heartStage ? 0.7 : 1), slideTo: 34 });
+    S.nextHeartAt = now + (S.heartStage ? beat - 190 : 190); S.heartStage ^= 1; S.heartCount++;
+  }
+  const vt = vol(dist, F.vignetteRange);
+  G.wardenFear = vt > 0 ? F.vignetteMax * (0.15 + 0.85 * Math.pow(vt, 1.2)) * (inShelter ? 0.4 : 1) : 0; // visible from the first metre inside the range // client.js updateFear() mixes this into the red screen edge
+  const sk = vol(dist, F.shakeRange);
+  if (sk > 0 && !inShelter) { if (G.shakeW || now >= (G.shakeUntil || 0)) { G.shakeW = true; G.shakeMag = F.shakeMag * sk * 1.2; G.shakeUntil = now + 420; } }
+  else if (G.shakeW) G.shakeW = false;
 }
 
 // ── per-frame update (called right after updateCreatures) ─────────────────────────────────────────────────
@@ -470,7 +539,7 @@ export function updateWarden(dt) {
   if (!S.banner) { S.banner = true; C.pushToast(W.bannerText); } // once per game session
   if (!S.built && !trySpawn()) return;
   if (dt > 0.1) dt = 0.1;
-  if (S.state === DEAD) { pose(dt, now); return; }
+  if (S.state === DEAD) { pose(dt, now); C.G.wardenFear = 0; C.G.shakeW = false; return; }
 
   const D = W.difficulty[G.level] || W.difficulty[2], pl = C.player;
   const px = pl.position.x, pz = pl.position.z, r = S.root, rp = r.position;
@@ -515,7 +584,7 @@ export function updateWarden(dt) {
       lookAtPlayer = true;
       if (dist > W.hunt.loseRange || inShelter) {
         S.lostTimer += dt;
-        if (S.lostTimer > W.hunt.loseSecs) { S.hunting = false; S.enraged = false; S.lostTimer = 0; enter(PATROL, now); break; }
+        if (S.lostTimer > W.hunt.loseSecs) { S.hunting = false; S.enraged = false; S.lostTimer = 0; S.huntToasted = false; enter(PATROL, now); break; }
       } else S.lostTimer = 0;
       if (dist < W.detect.windupRadius && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered) { enter(WINDUP, now); break; }
       if (!staggered && dist > W.detect.minApproach) step(px, pz, W.hunt.speed * D.stalk * (S.enraged ? W.enrage.speedMult : 1), dt);
@@ -552,6 +621,14 @@ export function updateWarden(dt) {
   rp.y = C.islandHeight(rp.x, rp.z) + 0.02;
   if (S.moving) { const st = Math.floor(S.phase / Math.PI); if (st !== S.lastStep) { S.lastStep = st; stomp(dist); } }
   pose(dt, now);
+  fearFx(now, dist, inShelter);
   ambientAudio(now, homeDist, dist);
   if (S.state !== PATROL) C.threat(dist); // adds to the shared fear / growl system once it has noticed the player
 }
+
+// ?debug=1 only (client.js __dbg.spawnWarden): put the Warden's home at (x, z). Builds it now if it is not built yet, otherwise moves it.
+export function debugPlaceWarden(x, z) {
+  S.forceT = { cx: x, cz: z };
+  if (S.built) { S.root.position.set(x, C.islandHeight(x, z) + 0.02, z); S.cx = x; S.cz = z; if (S.state === DEAD) return; S.hunting = false; enter(PATROL, performance.now()); }
+}
+export function wardenDebug() { return { built: S.built, state: S.state, hunting: S.hunting, red: +S.red.toFixed(2), eye: +S.eye.toFixed(2), hp: S.hp, yaw: +S.yaw.toFixed(2), enraged: S.enraged, lost: +S.lostTimer.toFixed(2), heartStage: S.heartStage, heartCount: S.heartCount, heartIn: Math.round(S.nextHeartAt - performance.now()), dust: S.dust ? Array.from(S.dust.age).filter((a) => a < W.dust.life).length : -1 }; } // ?debug=1 only

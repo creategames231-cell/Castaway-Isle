@@ -45,7 +45,7 @@ function nightInSecs(day, time) {
 }
 function isFirstNight(s) {
   if (s.level !== B.firstNight.level) return false;
-  return (s.day === 1 && s.time >= B.time.nightStart) || (s.day === 2 && s.time < B.firstNight.endsAtTime);
+  return (s.day === 1 && (B.firstNight.coversDay1 || s.time >= B.time.nightStart)) || (s.day === 2 && s.time < B.firstNight.endsAtTime);
 }
 
 export function setup(players) {
@@ -54,7 +54,7 @@ export function setup(players) {
     day: 1, time: B.time.startTime, isNight: false, nightIn: nightInSecs(1, B.time.startTime),
     health: 100, stamina: 100, hunger: 100, thirst: 100,
     wood: 0, food: 0, water: 0, shelters: [], hasGun: false, hasSpear: false, boatBuilt: false, ammo: 0,
-    clock: 0, lastHitAt: -999, shelterSurviveFor: 0,
+    clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [],
     level: 1, map: "forest", levelLocked: false,
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
@@ -112,6 +112,10 @@ export function validateAction(state, playerId, action) {
     case "craft_spear":
       if (state.hasSpear) return { ok: false, error: "already have spear" };
       if (state.wood < SPEAR_WOOD_COST) return { ok: false, error: "not enough wood" };
+      return { ok: true };
+    case "hut_supplies":
+      if (typeof action.id !== "string" || !action.id) return { ok: false, error: "id required" };
+      if ((state.hutsLooted || []).includes(action.id)) return { ok: false, error: "already looted" };
       return { ok: true };
     case "build_boat":
       if (state.boatBuilt) return { ok: false, error: "already built" };
@@ -234,7 +238,7 @@ export function applyAction(state, playerId, action) {
     if (isFirstNight(s)) s.health = Math.max(s.health, Math.min(state.health, B.firstNight.minHealth)); // night 1 on Calm Shores: harass and drain, never kill
     s.lastHitAt = s.clock;
     s.message = "A creature attacked you!";
-    if (s.health <= 0) { s.gameOver = true; s.win = false; s.message = "You did not survive the night."; }
+    if (s.health <= 0) { s.gameOver = true; s.win = false; s.message = s.isNight ? "You did not survive the night." : "You did not survive."; } // was always "the night", even at midday
     return s;
   }
   if (action.type === "find_artifact") {
@@ -272,6 +276,12 @@ export function applyAction(state, playerId, action) {
     s.wood = s.wood - SPEAR_WOOD_COST;
     s.hasSpear = true;
     s.message = "Crafted a spear. Get close and strike creatures down.";
+    return s;
+  }
+  if (action.type === "hut_supplies") { // a supply hut's crate: one-off food + water
+    s.hutsLooted = [...(s.hutsLooted || []), action.id];
+    s.food = (s.food || 0) + B.huts.supplies.food; s.water = (s.water || 0) + B.huts.supplies.water;
+    s.message = "Found food and water in a hut.";
     return s;
   }
   if (action.type === "build_boat") {

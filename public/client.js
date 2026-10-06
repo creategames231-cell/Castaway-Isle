@@ -5,9 +5,10 @@ import { RenderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postpro
 import { UnrealBloomPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/OutputPass.js";
 import { BALANCE as B } from "/balance.js";
+const MAP_S = B.map.scale; // island size multiplier (balance.js)
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
-import { enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow } from "/terrain-visuals.js";
-import { initWarden, updateWarden, resetWarden, hitWarden, createBaneHeld } from "/warden.js";
+import { enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain-visuals.js";
+import { initWarden, updateWarden, resetWarden, hitWarden, createBaneHeld, debugPlaceWarden, wardenDebug } from "/warden.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
 const LEVEL_COUNT = { 1: 2, 2: 3, 3: 6 };
@@ -81,7 +82,7 @@ function forestHeight(x, z) {
   return Math.max(h, -1.6);
 }
 function ruinsHeight(x, z) { return ruinsTerraceHeight(x, z); } // stepped terraces, stairs and walls: see terrain-visuals.js
-function islandHeight(x, z) { return G.map === "ruins" ? ruinsHeight(x, z) : forestHeight(x, z); }
+function islandHeight(x, z) { return G.map === "ruins" ? ruinsHeight(x, z) : forestHeight(x / MAP_S, z / MAP_S); } // forest: the same island shape, stretched. ruins: terrace radii are scaled inside terrain-visuals.js
 // Deterministic value noise (does NOT touch the seeded rnd() used for object placement,
 // so adding terrain variety never shifts where trees/water/parts spawn).
 function hash2(ix, iz) {
@@ -99,6 +100,7 @@ function fbm(x, z) { return vnoise(x, z) * 0.6 + vnoise(x * 2.3 + 11, z * 2.3 + 
 function smooth01(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 // Winding dirt tracks radiating from the island centre. Returns 0..1.
 function pathFactor(x, z) {
+  x /= MAP_S; z /= MAP_S; // tracks are drawn in the original (unscaled) map and stretched with it
   const r = Math.hypot(x, z);
   if (r < 4 || r > 63) return 0;
   const ang = Math.atan2(z, x);
@@ -1175,7 +1177,7 @@ function placeDecor(radiusMin, radiusMax, factory) {
 }
 function placeArtifact(id, factory) {
   for (let tries = 0; tries < 60; tries++) {
-    const a = rnd() * Math.PI * 2, r = 6 + rnd() * 58;
+    const a = rnd() * Math.PI * 2, r = (6 + rnd() * 58) * MAP_S;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const h = islandHeight(x, z);
     if (h < 0.15) continue;
@@ -1202,7 +1204,7 @@ function addScatter(name, geo, mat, count, place, tint) {
   mesh.frustumCulled = false;
   let n = 0;
   for (let tries = 0; n < count && tries < count * 14; tries++) {
-    const a = srnd() * Math.PI * 2, r = Math.sqrt(srnd()) * 66;
+    const a = srnd() * Math.PI * 2, r = Math.sqrt(srnd()) * 66 * MAP_S;
     const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     const spec = place(x, z, h);
     if (!spec) continue;
@@ -1231,7 +1233,7 @@ function buildScatter(mapId) {
   const tuftGeo = new THREE.ConeGeometry(0.035, 0.42, 3, 1); tuftGeo.translate(0, 0.21, 0);
   const tuftMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
   const grassTints = ruins ? [0xa89a62, 0x93894f, 0xb5a56f, 0x7d8548] : [0x5ca845, 0x4a9a3a, 0x7ab24c, 0x3f8a36, 0x9bb850];
-  addScatter("tufts", tuftGeo, tuftMat, ruins ? 1800 : 9000,
+  addScatter("tufts", tuftGeo, tuftMat, Math.round((ruins ? 1800 : 9000) * MAP_S),
     (x, z, h) => {
       if (h < 0.5 || !notPath(x, z)) return null;
       if (fbm(x * 0.12 + 5, z * 0.12 - 9) < (ruins ? 0.5 : 0.28)) return null; // clumpy, not uniform
@@ -1241,7 +1243,7 @@ function buildScatter(mapId) {
     (c) => c.setHex(grassTints[Math.floor(srnd() * grassTints.length)]));
   const rockGeo = new THREE.DodecahedronGeometry(0.4, 0);
   const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true });
-  addScatter("rocks", rockGeo, rockMat, ruins ? 260 : 150,
+  addScatter("rocks", rockGeo, rockMat, Math.round((ruins ? 260 : 150) * MAP_S),
     (x, z, h) => {
       if (h < 0.3 || Math.hypot(x, z) < 6) return null;
       const s = 0.25 + srnd() * srnd() * 1.1;
@@ -1252,7 +1254,7 @@ function buildScatter(mapId) {
     const flowerGeo = new THREE.SphereGeometry(0.075, 6, 4);
     const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
     const petals = [0xffffff, 0xffd84a, 0xff7eb6, 0xb58bff, 0xff8a4a];
-    addScatter("flowers", flowerGeo, flowerMat, 380,
+    addScatter("flowers", flowerGeo, flowerMat, Math.round(380 * MAP_S),
       (x, z, h) => {
         if (h < 0.7 || !notPath(x, z) || fbm(x * 0.1 - 30, z * 0.1 + 12) < 0.62) return null; // flowers grow in patches
         const s = 0.8 + srnd() * 0.6;
@@ -1306,6 +1308,7 @@ function buildWorld(mapId) {
   guards.length = 0;
   resetWarden();
   resetTorch();
+  resetHuts();
   scars.length = 0;
   if (island) scene.remove(island);
   if (player) scene.remove(player);
@@ -1316,7 +1319,7 @@ function buildWorld(mapId) {
   if (boatSpot) { scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); if (boatSpot.beacon) scene.remove(boatSpot.beacon); if (boatSpot.pillar) scene.remove(boatSpot.pillar); }
   boatSpot = null;
 
-  const seg = 180, size = 150; // finer mesh = smoother slopes (heights unchanged)
+  const size = 150 * MAP_S, seg = Math.round(190 * MAP_S * 0.9); // ~1 m vertex spacing (was 0.83 m; finer mesh = smoother slopes)
   const geo = new THREE.PlaneGeometry(size, size, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const posAttr = geo.attributes.position;
@@ -1340,7 +1343,7 @@ function buildWorld(mapId) {
     let x = 0, z = 0, h = 0;
     for (let tries = 0; tries < 30; tries++) {
       const a = baseAngle + (rnd() - 0.5) * 0.6;
-      const r = 28 + rnd() * 22;
+      const r = (28 + rnd() * 22) * MAP_S;
       x = Math.cos(a) * r; z = Math.sin(a) * r;
       h = islandHeight(x, z);
       if (h > 0.3) break;
@@ -1363,15 +1366,16 @@ function buildWorld(mapId) {
   const woodFactory = isRuins ? createRubble : createTreeReal;
   const foodFactory = isRuins ? createVineCluster : createBush;
   const waterFactory = isRuins ? createFountain : createWaterMarker;
-  for (let i = 0; i < (isRuins ? 34 : 46); i++) {
+  const CNT = (n) => Math.round(n * MAP_S); // object counts grow with the island's width, so walks between resources stay comparable
+  for (let i = 0; i < CNT(isRuins ? 34 : 46); i++) {
     const before = nodes.length;
-    placeNode("wood", 5, 70, woodFactory);
+    placeNode("wood", 5 * MAP_S, 70 * MAP_S, woodFactory);
     // Whispering Forest: only a few living trees give wood (the rest stay as scenery); the main wood comes from fallen logs
-    if (!isRuins && i >= 4 && nodes.length > before) decor.push(nodes.pop().mesh);
+    if (!isRuins && i >= CNT(4) && nodes.length > before) decor.push(nodes.pop().mesh);
   }
-  for (let i = 0; i < (isRuins ? 24 : 28); i++) placeNode("food", 4, 62, foodFactory);
+  for (let i = 0; i < CNT(isRuins ? 24 : 28); i++) placeNode("food", 4 * MAP_S, 62 * MAP_S, foodFactory);
   for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + 0.4, r = 55;
+    const a = (i / 4) * Math.PI * 2 + 0.4, r = 55 * MAP_S;
     const x = Math.cos(a) * r, z = Math.sin(a) * r, h = Math.max(islandHeight(x, z), 0);
     const mesh = waterFactory(); mesh.position.set(x, h + 0.05, z);
     scene.add(mesh); nodes.push({ mesh, type: "water", pos: new THREE.Vector3(x, h, z) });
@@ -1379,19 +1383,19 @@ function buildWorld(mapId) {
   spawnGuards();
   if (isRuins) {
     const decor0 = decor.length;
-    for (let i = 0; i < 22; i++) placeDecor(5, 70, createPillarReal);
+    for (let i = 0; i < CNT(22); i++) placeDecor(5 * MAP_S, 70 * MAP_S, createPillarReal);
     // the plain pillars are swapped for modular, damaged ones (same spots, same random sequence)
     pillarSpots = decor.splice(decor0).map((m) => { scene.remove(m); return m.position.clone(); });
-    for (let i = 0; i < 13; i++) placeDecor(6, 65, createStatue);
-    for (let i = 0; i < 20; i++) placeDecor(5, 68, createWallChunk);
+    for (let i = 0; i < CNT(13); i++) placeDecor(6 * MAP_S, 65 * MAP_S, createStatue);
+    for (let i = 0; i < CNT(20); i++) placeDecor(5 * MAP_S, 68 * MAP_S, createWallChunk);
   } else {
-    for (let i = 0; i < 36; i++) placeDecor(5, 70, createTreeReal);
+    for (let i = 0; i < CNT(36); i++) placeDecor(5 * MAP_S, 70 * MAP_S, createTreeReal);
   }
   const partFactory = isRuins ? createCarPart : createBoatPart;
   for (let i = 0; i < 5; i++) placeArtifact("part-" + i, partFactory);
 
   for (let tries = 0; tries < 60; tries++) {
-    const a = rnd() * Math.PI * 2, r = 8 + rnd() * 55;
+    const a = rnd() * Math.PI * 2, r = (8 + rnd() * 55) * MAP_S;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const h = islandHeight(x, z);
     if (h < 0.15) continue;
@@ -1411,9 +1415,9 @@ function buildWorld(mapId) {
     gunPickup = { mesh, pos: new THREE.Vector3(fx, fh, fz) };
   }
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < CNT(4); i++) {
     for (let tries = 0; tries < 40; tries++) {
-      const a = rnd() * Math.PI * 2, r = 6 + rnd() * 56;
+      const a = rnd() * Math.PI * 2, r = (6 + rnd() * 56) * MAP_S;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       const h = islandHeight(x, z);
       if (h < 0.15) continue;
@@ -1426,9 +1430,9 @@ function buildWorld(mapId) {
     }
   }
 
-  let bx = 0, bz = 60, bFound = false;
+  let bx = 0, bz = 60 * MAP_S, bFound = false;
   for (let tries = 0; tries < 60; tries++) {
-    const a = rnd() * Math.PI * 2, r = 56 + rnd() * 8;
+    const a = rnd() * Math.PI * 2, r = (56 + rnd() * 8) * MAP_S;
     bx = Math.cos(a) * r; bz = Math.sin(a) * r;
     const bh2 = islandHeight(bx, bz);
     if (bh2 > 0.2 && bh2 < 3) { bFound = true; break; }
@@ -1446,9 +1450,10 @@ function buildWorld(mapId) {
   const bPillar = createExitPillar(); bPillar.position.copy(bPos); scene.add(bPillar);
   boatSpot = { pos: bPos, frame: bFrame, boat: bBoat, beacon: bBeacon, pillar: bPillar };
   buildScatter(mapId);
+  const hutClear = placeHuts(); // after the rocks exist (so huts avoid them), before the grass pass (so it keeps off the footprints)
   enhanceTerrain({
     THREE, scene, island, islandHeight, pathFactor, fbm, smooth01, mapId, scatter, sun, hemi, camera, ocean, nodes, pillarSpots, woodCharges: B.wood.chargesPerTree, artifacts, campSpots,
-    extraClear: [gunPickup && gunPickup.pos, ...ammoBoxes.map((a) => a.pos), boatSpot && boatSpot.pos].filter(Boolean)
+    extraClear: [gunPickup && gunPickup.pos, ...ammoBoxes.map((a) => a.pos), boatSpot && boatSpot.pos, ...hutClear].filter(Boolean)
   });
 }
 
@@ -1540,15 +1545,24 @@ function createCar() {
   }
   return g;
 }
+// A point on land B.map.spawnRing metres from the player (the old fixed 20-38 m ring around the island centre would leave a player at the far edge of the bigger island alone).
+function placeCreatureNear(c) {
+  const R = B.map.spawnRing, px = player ? player.position.x : 10, pz = player ? player.position.z : 18;
+  let x = px, z = pz + R[0];
+  for (let tries = 0; tries < 40; tries++) {
+    const a = Math.random() * Math.PI * 2, r = R[0] + Math.random() * (R[1] - R[0]);
+    x = px + Math.cos(a) * r; z = pz + Math.sin(a) * r;
+    if (islandHeight(x, z) > 0.3) break;
+  }
+  c.position.set(x, islandHeight(x, z) + 0.02, z);
+}
 function spawnCreatures() {
   if (creatures.length) return;
   const n = LEVEL_COUNT[G.level] || 3;
   for (let i = 0; i < n; i++) {
     const kind = Math.random() < 0.4 ? "stalker" : "brute";
     const c = createCreature(kind);
-    const a = Math.random() * Math.PI * 2, r = 20 + Math.random() * 18;
-    const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    c.position.set(x, islandHeight(x, z) + 0.02, z);
+    placeCreatureNear(c);
     scene.add(c); creatures.push(c);
   }
 }
@@ -1643,9 +1657,9 @@ function updateGuards(dt) {
 // Getters because player / boatSpot / gunPickup are re-assigned on every world rebuild.
 const radarExtra = [];
 initTorch({ // buried torch + hidden spade (terrain-visuals.js)
-  THREE, scene, G, islandHeight, campSpots, ammoBoxes, artifacts,
+  THREE, scene, G, islandHeight, campSpots, ammoBoxes, artifacts, creatures, guards, radarExtra, nodes, decor, scatter, send,
   get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
-  pushToast, playTone, playNoiseBurst,
+  pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n),
 });
 initWarden({
   THREE, scene, G, SAFE_RADIUS, islandHeight, campSpots, ammoBoxes, artifacts, radar: radarExtra,
@@ -1736,6 +1750,7 @@ function updateCamera() {
   camera.position.set(camX + offX, camY + AIM_RISE * ab, camZ + offZ);
   camera.lookAt(player.position.x + offX, player.position.y - (G.jumpY || 0) * 0.6 + 1.3 + AIM_LOOK_UP * ab, player.position.z + offZ);
   player.rotation.y = G.yaw + (G.relYaw || 0);
+  if (DEBUG && G.dbgCam) G.dbgCam(camera, player); // ?debug=1 only: test camera
 }
 
 let sitSeat = null;
@@ -1817,6 +1832,7 @@ function updateMovement(dt) {
     if (sp > speed * 0.5) { vel.x *= speed * 0.5 / sp; vel.z *= speed * 0.5 / sp; }
   }
   player.position.x += vel.x * dt; player.position.z += vel.z * dt;
+  hutCollide(player.position, 0.35); // hut walls (the doorway is open)
   if (performance.now() < (G.lungeUntil || 0)) {
     const lx = player.position.x + forward.x * 6 * dt, lz = player.position.z + forward.z * 6 * dt;
     if (islandHeight(lx, lz) > -0.4) { player.position.x = lx; player.position.z = lz; }
@@ -1961,7 +1977,9 @@ function sendDamage(kind, from, fixedAmount) {
   lastDamageSent = now;
   if (from) { G.hitX = from.x; G.hitZ = from.z; G.hitUntil = now + 1400; }
   const range = kind === "stalker" ? [6, 12] : [10, 20];
-  const amount = fixedAmount !== undefined ? fixedAmount : range[0] + Math.random() * (range[1] - range[0]); // the Warden passes its own bounded amount
+  G.lastHitKind = kind; G.lastHitAtMs = now; // who landed the latest bite (the end screen explains a Warden death)
+  let amount = fixedAmount !== undefined ? fixedAmount : range[0] + Math.random() * (range[1] - range[0]); // the Warden passes its own bounded amount
+  if (G.level === 1 && fixedAmount === undefined) amount *= B.calmShoresDamageMult; // Calm Shores: gentler bites
   send({ type: "action", action: { type: "take_damage", amount } });
   triggerHitFeedback(amount);
   sfxHurt();
@@ -2011,7 +2029,8 @@ function updateCreatures(dt) {
   for (let i = creatures.length - 1; i >= 0; i--) {
     const c = creatures[i];
     const toPlayer = new THREE.Vector3().subVectors(player.position, c.position); toPlayer.y = 0;
-    const dist = toPlayer.length();
+    let dist = toPlayer.length();
+    if (dist > B.map.creatureLeash) { placeCreatureNear(c); c.userData.warned = false; toPlayer.subVectors(player.position, c.position); toPlayer.y = 0; dist = toPlayer.length(); } // outran it on the big map: it turns up again near you
     nearestThreatDist = Math.min(nearestThreatDist, dist);
     if (!c.userData.warned && dist < B.radar.warnGrowlRange) { c.userData.warned = true; sfxGrowlAt(c, 0.85); } // short warning before it ever strikes
     if (c.userData.retreatUntil && now < c.userData.retreatUntil) {
@@ -2570,7 +2589,8 @@ function updateThreat(dt, now) {
 // Screen vignette (and the heartbeat in updateAudio) ramps up as threats close in; calmer inside a shelter.
 function updateFear(dt) {
   const near = Math.max(0, Math.min(1, 1 - nearestThreatDist / 14));
-  const target = near * (isNearAnyShelter() ? 0.25 : G.view && G.view.isNight ? 1 : 0.7);
+  let target = near * (isNearAnyShelter() ? 0.25 : G.view && G.view.isNight ? 1 : 0.7);
+  if (G.wardenFear > target) target = G.wardenFear; // the Hollow Warden within vignetteRange (public/warden.js)
   G.fear += (target - G.fear) * Math.min(1, dt * 3);
   const o = G.fear < 0.02 ? "0" : G.fear.toFixed(2);
   if (fearEl.dataset.o !== o) { fearEl.dataset.o = o; fearEl.style.opacity = o; }
@@ -3063,17 +3083,18 @@ function updateHud() {
 
   const overlay = document.getElementById("overlay");
   if (v.gameOver) {
-    if (!deathSoundPlayed) { deathSoundPlayed = true; if (v.win) sfxVictory(); else sfxDeath(); }
+    if (!deathSoundPlayed) { G.deathByWarden = !v.win && G.lastHitKind === "warden" && performance.now() - (G.lastHitAtMs || 0) < 6000; deathSoundPlayed = true; if (v.win) sfxVictory(); else sfxDeath(); }
     finishRun(v);
     app.classList.remove("playing"); // hide the in-game HUD behind the end screen
     overlay.classList.remove("hidden");
     showScreen("screen-gameover");
     const titleEl = document.getElementById("overlayTitle");
-    titleEl.textContent = v.win ? "You Survived!" : "Game Over";
+    const byWarden = G.deathByWarden; // latched on the first game-over frame
+    titleEl.textContent = v.win ? "You Survived!" : byWarden ? "Killed by the Hollow Warden" : "Game Over";
     titleEl.style.color = v.win ? "var(--accent)" : "var(--danger)";
     document.getElementById("overlayText").textContent = v.win
       ? (v.message || "You made it off Castaway Isle.")
-      : "You were unable to survive. " + (v.message || "");
+      : byWarden ? B.warden.deathText : "You were unable to survive. " + (v.message || "");
     document.getElementById("playAgain").onclick = () => {
       send({ type: "reset" });
       document.querySelectorAll(".pick-btn").forEach((b) => b.classList.remove("selected"));
@@ -3089,7 +3110,7 @@ function updateHud() {
 // Markers only show what the player has discovered: the exit spot (marked from the start),
 // parts already collected, shelters they built and water they have walked up to.
 // World convention: north = -z (top of the minimap), east = +x.
-const EX_CELL = 6, EX_HALF = 75, EX_N = Math.ceil((EX_HALF * 2) / EX_CELL);
+const EX_CELL = 6, EX_HALF = 75 * MAP_S, EX_N = Math.ceil((EX_HALF * 2) / EX_CELL);
 const EX_SECTORS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const EX_HINT_AFTER = 75; // seconds of play before we start pointing at unexplored ground
 const EX = {
@@ -3174,13 +3195,17 @@ function updateExploreHint() {
   if (!exHintShown) { exploreHintEl.style.display = "block"; exHintShown = true; }
 }
 
-const MARK = { exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
+const MARK = { hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
 function drawIcon(ctx, kind, x, y, s) {
+  if (kind === "hint") { // a faint "?" (the unfound spade is somewhere close)
+    ctx.fillStyle = MARK.hint; ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = 2.5; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "bold " + Math.round(s * 2.6) + "px ui-sans-serif, system-ui, sans-serif"; ctx.strokeText("?", x, y); ctx.fillText("?", x, y); return;
+  }
   ctx.fillStyle = MARK[kind]; ctx.strokeStyle = "rgba(0,0,0,0.7)"; ctx.lineWidth = Math.max(1, s * 0.18);
   ctx.beginPath();
   if (kind === "exit") { // flag
     ctx.moveTo(x - s * 0.5, y + s); ctx.lineTo(x - s * 0.5, y - s); ctx.lineTo(x + s, y - s * 0.4); ctx.lineTo(x - s * 0.5, y + s * 0.15);
-  } else if (kind === "shelter") { // house
+  } else if (kind === "shelter" || kind === "hut") { // house
     ctx.moveTo(x - s, y + s * 0.8); ctx.lineTo(x - s, y - s * 0.1); ctx.lineTo(x, y - s); ctx.lineTo(x + s, y - s * 0.1); ctx.lineTo(x + s, y + s * 0.8);
   } else if (kind === "water") { // drop
     ctx.moveTo(x, y - s); ctx.quadraticCurveTo(x + s, y + s * 0.2, x, y + s); ctx.quadraticCurveTo(x - s, y + s * 0.2, x, y - s);
@@ -3250,7 +3275,7 @@ function drawCompass() {
 
 const minimapCanvas = document.getElementById("minimap");
 const mmCtx = minimapCanvas ? minimapCanvas.getContext("2d") : null;
-const MM_RANGE = 60, MM_R = 72;
+const MM_RANGE = B.map.minimapRange, MM_R = 72;
 function updateMinimap() {
   if (!mmCtx || !player) return;
   const ctx = mmCtx;
@@ -3279,6 +3304,7 @@ function updateMinimap() {
     }
   }
   for (const p of EX.foundParts) plot("part", p.x, p.z, 5, false);
+  for (const h of hutsInfo()) if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); // huts show up on the map only when you are close
   if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, ab.mapKind ? 3.6 : 4.5, true);
   if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true);
@@ -3766,7 +3792,7 @@ function connect() {
     if (ev.data === PONG) return;
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === "state") {
-      G.view = msg.view; G.status = msg.status;
+      G.view = dbgView(msg.view); G.status = msg.status;
       G.spectator = !!(msg.you && Array.isArray(msg.seats) && !msg.seats.includes(msg.you));
     }
     else if (msg.type === "error") console.warn("game error:", msg.error);
@@ -4055,6 +4081,7 @@ function animate() {
   updateCreatures(dt);
   updateWarden(dt);
   updateTorch(dt);
+  updateHuts();
   updateKnockbacks(dt);
   updateCrosshair();
   updateGuards(dt);
@@ -4084,6 +4111,7 @@ function animate() {
     if (isNearShelterEntrance(spot, 1.6)) hideChar = true;
     if (isNearShelterEntrance(spot, SAFE_RADIUS)) inShelterNow = true;
   }
+  if (G.inStormHut) inShelterNow = true; // the storm hut shelters from storms only (not from creatures)
   if (player) player.visible = !hideChar;
   const stormyNow = !!(G.view && G.view.weather === "storm");
   updateStormFeedback(stormyNow && !inShelterNow);
@@ -4101,3 +4129,30 @@ showScreen("screen-menu");
 menuLoop();
 loadMenuCharacters();
 
+
+// ── ?debug=1: test hooks (window.__dbg). Nothing below exists in normal play. ──────────────────────────────────
+// The server stays authoritative; skipToDay only changes what the client sees (same trick as ?warden=1), so no multiplayer / server code is touched.
+const DEBUG = new URLSearchParams(location.search).get("debug") === "1";
+function dbgView(v) { return DEBUG && v && G.dbg ? Object.assign({}, v, G.dbg) : v; }
+if (DEBUG) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  window.__dbg = {
+    G, THREE, torch: () => { const t = torchDebug(); return t && { shovel: t.shovel && t.shovel.pos.toArray(), mound: t.mound && t.mound.pos.toArray(), torchItem: !!t.torchItem, dig: !!t.dig, hasShovel: !!G.hasShovel, hasTorch: !!G.hasTorch, spadeHint: !!t.shovel && !t.shovel.hidden && t.shovel.mapKind === "hint", moundMap: t.mound && !t.mound.hidden ? t.mound.mapKind : null, light: +t.light.toFixed(2), heldVisible: !!(torchHeldObject() && torchHeldObject().visible) }; },
+    height: islandHeight, exit: () => boatSpot && boatSpot.pos.toArray(), nodes: () => nodes.map((n) => ({ t: n.type, x: n.pos.x, z: n.pos.z })), camps: () => campSpots.map((c) => c.pos.toArray()), pos: () => player.position.toArray(), huts: hutsInfo, pickups: () => ammoBoxes.map((a) => ({ label: typeof a.label === "function" ? a.label() : a.label, pos: a.pos.toArray(), taken: a.taken })), warden: () => radarExtra[0], wardenState: wardenDebug, send, creatures: () => creatures, camera: () => camera, setCam(fn) { G.dbgCam = fn; }, key(k) { window.dispatchEvent(new KeyboardEvent("keydown", { key: k })); window.dispatchEvent(new KeyboardEvent("keyup", { key: k })); },
+    skipToDay(n, night = false) { // show day n (optionally at night); n = 7 enables the Warden
+      G.dbg = Object.assign({ day: n }, night ? { time: 0.95, isNight: true, nightIn: 0 } : {});
+      lastDay = n; G.view = dbgView(G.view); return G.view && G.view.day; // lastDay: no "Day complete" popup for the jump
+    },
+    tpTo(x, z) { if (!player) return false; player.position.set(x, islandHeight(x, z), z); return true; },
+    async giveAll() { // gun + ammo + spear + wood through real actions, plus the client-side items (spade, torch, Bane)
+      send({ type: "action", action: { type: "pickup_gun" } }); send({ type: "action", action: { type: "pickup_ammo", amount: 40 } });
+      for (let i = 0; i < 30 && (!G.view || G.view.wood < 40); i++) { if (G.view && G.view.stamina >= 12) send({ type: "action", action: { type: "gather", resource: "wood" } }); await sleep(450); if (G.view && G.view.wood >= 15 && !G.view.hasSpear) send({ type: "action", action: { type: "craft_spear" } }); }
+      G.hasShovel = true; G.hasTorch = true; G.hasBane = true; return G.view && { wood: G.view.wood, ammo: G.view.ammo, gun: G.view.hasGun, spear: G.view.hasSpear };
+    },
+    spawnWarden(dist = 22) { // Day 7 + night, Warden home `dist` metres in front of the player (it patrols from there)
+      this.skipToDay(7, true);
+      const a = G.yaw, x = player.position.x + Math.sin(a) * dist, z = player.position.z + Math.cos(a) * dist;
+      debugPlaceWarden(x, z); return { x, z };
+    },
+  };
+}

@@ -1,6 +1,12 @@
 // Tunables for the new survival / onboarding rules. Imported by the browser (public/client.js) AND the server rules (src/logic.js),
 // so a number changed here changes both. Pre-existing constants that were not touched live where they always did.
 export const BALANCE = {
+  map: {
+    scale: 1.5,              // the island is this many times larger than the original 150 m map. Every radius, count and mesh size that depends on island size reads this.
+    creatureLeash: 75,       // a night creature further than this from the player is moved to a spot spawnRing away (so the big map never leaves the player alone)
+    spawnRing: [26, 40],     // night creatures appear this far from the player (min, max metres), on land
+    minimapRange: 72,        // metres shown on the minimap (was 60 on the small map)
+  },
   time: {
     startTime: 0.3,          // time of day when a run starts (0..1)
     nightStart: 0.75,        // time of day when night begins
@@ -10,11 +16,13 @@ export const BALANCE = {
   calmShores: {
     firstStorm: 540,         // was 180 s: an unsheltered new player died to the storm (3.2 hp/s for up to 35 s) before the first dusk. 540 s = morning of day 2
   },
-  firstNight: {              // Calm Shores only: creatures harass and drain but cannot finish the run on night 1
+  firstNight: {              // Calm Shores only: creatures harass and drain but cannot finish the run on day 1 or night 1
     level: 1,
-    minHealth: 6,            // creature hits never take health below this during night 1
+    minHealth: 6,            // creature hits never take health below this from landing until the end of night 1
     endsAtTime: 0.28,        // night 1 is over this far into day 2
+    coversDay1: true,        // the water guards bite in daylight too: a new player was killed on day 1 before the first night's protection began
   },
+  calmShoresDamageMult: 0.7, // Calm Shores only: every creature bite is this fraction of normal (levels 2 and 3 are untouched)
   radar: {
     range: 25,               // metres: creatures closer than this show on the minimap + as a screen-edge arrow. Nothing beyond it.
     warnGrowlRange: 16,      // one short warning growl the first time a creature gets this close
@@ -78,7 +86,18 @@ export const BALANCE = {
     },
     cache: { ammo: 10, offsetMin: 4, offsetMax: 6 }, // paid through the normal pickup_ammo action
     clues: { count: 10, ringInset: 0.6, poleHeight: 1.5 },
-    eye: { patrol: 0.8, hidden: 0, alert: 1.2, stalk: 1.4, windup: 2.4, strike: 2.6, cooldown: 0.5, nightMult: 1.35, spriteSize: 0.12, fadeRate: 5 },
+    eye: { patrol: 0.9, hidden: 0, alert: 1.3, stalk: 1.5, windup: 2.4, strike: 2.6, cooldown: 0.9, nightMult: 1.35, spriteSize: 0.15, fadeRate: 5, size: 0.075 },
+    eyeColor: { calm: [1.0, 0.5, 0.08], hunting: [1.0, 0.03, 0.02], redRate: 4 }, // dim amber while it patrols, burning red the moment it has noticed you
+    arms: { left: 1.32, right: 1.05, claw: 1.25 }, // length multipliers: the arms are long and uneven, the hands nearly drag
+    aura: { count: 7, size: 5.2, opacity: 0.55, orbitSecs: 16, groundSize: 7.5, groundOpacity: 0.5 }, // dark fog around it
+    dust: { count: 40, ratePerSec: 26, life: 1.2, size: 0.6, color: 0x7a6548, rise: 0.9, spread: 1.1 }, // kicked up by its feet while it walks
+    fear: {
+      heartbeatRange: 30, bpmFar: 54, bpmNear: 132, heartbeatGain: 0.4,  // lub-dub heartbeat from 30 m, faster and louder as it closes in
+      vignetteRange: 15, vignetteMax: 0.95,                              // red-black screen edges from 15 m
+      shakeRange: 9, shakeMag: 0.12,                                    // light continuous camera shake when it is close
+    },
+    huntText: "Its eyes burn red \u2014 it is hunting you! Run, hide in a shelter, or find the Warden's Bane.",
+    deathText: "The Hollow Warden caught you. Its eyes glow red once it hunts \u2014 a lit torch lets it spot you from further away, and only the Warden's Bane can hurt it.",
     anim: {
       postureRate: 2.4, windRate: 8, breatheHz: 0.8, breatheAmp: 0.012, phaseRate: 3.4, stepSwing: 0.45, kneeLift: 0.5, armSwing: 0.12,
       vineHz: 1.3, vineAmp: 0.12, vineMoveBoost: 0.12,
@@ -95,6 +114,9 @@ export const BALANCE = {
     light: { color: 0xffa94d, range: 28, intensity: 60, flicker: 0.25, dayLevel: 0.6, nightLevel: 0.2, height: 1.9, ahead: 3.4 }, // dayLevel / nightLevel: atmosphere light at which the torch is off / full
     place: { tries: 600, minLandHeight: 0.8, shovelFromSpawn: 25, moundFromSpawn: 35, moundFromShovel: 25, clear: 8 },
     digSecs: 2.5, digCancelDist: 3.2, tickMs: 420,
+    digCreatureDist: 7,      // digging stops if any creature (or the Warden) comes this close to the player
+    spadeHint: { range: 20, pulseHz: 1.4, glowMin: 0.12, glowMax: 0.4 }, // within this many metres the unfound spade shows as a faint "?" on the minimap / compass and its glow pulses
+    dust: { color: 0x8a6a44, count: 10 },
     text: {
       hint: "Nights are dark. A torch lies buried on this island \u2014 find a digging tool, then look for disturbed earth.",
       shovel: "You found a spade! A faint ring on the map marks freshly disturbed earth \u2014 dig there.",
@@ -102,8 +124,22 @@ export const BALANCE = {
       noShovel: "The earth is freshly turned\u2026 you need something to dig with.",
       needShovel: "[E] Disturbed earth \u2014 you need a digging tool",
       digLabel: "[E] Dig here", digging: "Digging\u2026", digStopped: "You stopped digging.",
-      dugUp: "You dug something up!", torchLabel: "[E] Take the torch",
+      dugUp: "You dug something up!", digInterrupted: "Something is coming — you stopped digging!", torchLabel: "[E] Take the torch",
       torch: "Torch found! It lights the night \u2014 but the Warden can see the light too.",
+    },
+  },
+  huts: {                    // 3 small huts: storm shelter, supply hut (food + water), cache hut (ammo + a note that marks the spade). public/terrain-visuals.js
+    count: 3, tries: 900, ringMin: 16, ringMax: 62, spawn: { x: 10, z: 18 },
+    minLandHeight: 0.8, maxSlope: 0.7,          // flat, dry ground under the whole footprint
+    fromSpawn: 12, fromPickups: 8, fromTrees: 6, fromRocks: 4, fromWater: 8, apart: 26, // metres
+    size: { w: 4.4, d: 3.8, wallH: 2.3, wallT: 0.3, door: 1.4 },
+    cacheAmmo: 6, supplies: { food: 2, water: 2 },
+    text: {
+      stormEnter: "A storm shelter — stay inside and storms can't hurt you.", supplyEnter: "A supply hut — someone left a crate here.", cacheEnter: "An abandoned cache hut.",
+      stormSafe: "The walls hold — the storm can't reach you in here.",
+      supplyLabel: "[E] Open the supply crate (food + water)", supplyTaken: "You found food and water!",
+      ammoLabel: "[E] Take the ammo", ammoTaken: "Flare ammo found!",
+      noteLabel: "[E] Read the scribbled note", noteRead: "\"The digging tool is out there — I marked it.\" A \"?\" now shows the spade on your map.",
     },
   },
   camera: {

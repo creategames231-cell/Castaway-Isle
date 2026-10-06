@@ -190,7 +190,8 @@ export function shoreLimit(pos, vel, islandHeight, dt) {
 }
 
 // ── Water: depth-based colour, fresnel, animated ripples, shore foam and sun glint (one material, both islands) ──
-const WATER_Y = -0.35, WH_RES = 384, WH_SPAN = 150, WH_LO = -1.8, WH_HI = 0.8;
+const MS = BALANCE.map.scale; // island size multiplier
+const WATER_Y = -0.35, WH_RES = 512, WH_SPAN = 150 * MS, WH_LO = -1.8, WH_HI = 0.8;
 let waterTex = null, waterMat = null;
 function updateWaterHeights(THREE, islandHeight) {
   const data = new Uint8Array(WH_RES * WH_RES * 4);
@@ -231,7 +232,7 @@ function setupWater(ctx) {
         return vec2(dx, dz);
       }
       void main(){
-        vec2 uv = (vW.xz + 75.0) / 150.0;
+        vec2 uv = (vW.xz + ${(WH_SPAN / 2).toFixed(1)}) / ${WH_SPAN.toFixed(1)};
         float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
         float hh = mix(-1.8, 0.8, texture2D(uH, clamp(uv, 0.0, 1.0)).r);
         float depth = mix(1.6, max(${WATER_Y.toFixed(2)} - hh, 0.0), inside);   // outside the island map = open sea
@@ -406,13 +407,13 @@ function buildForest(ctx, H) {
         { float sw = smoothstep(1.8, 5.0, transformed.y); vec3 wp = vec3(instanceMatrix[3][0], 0.0, instanceMatrix[3][2]);
           transformed.x += sin(uTime * 0.9 + wp.x * 0.21 + wp.z * 0.13) * 0.06 * sw; transformed.z += cos(uTime * 0.7 + wp.z * 0.19) * 0.045 * sw; }`);
   };
-  const BROAD = 60, PINE = 30;
+  const BROAD = Math.round(60 * MS), PINE = Math.round(30 * MS); // trees are the heavy instances: they grow with width, not area
   const broad = new THREE.InstancedMesh(geos.broad, treeMat, BROAD), pine = new THREE.InstancedMesh(geos.pine, treeMat, PINE);
   for (const m of [broad, pine]) { m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; }
   let nb = 0, np = 0;
   const taken = new Set();
   for (let tries = 0; (nb < BROAD || np < PINE) && tries < 60000; tries++) {
-    const a = rnd() * Math.PI * 2, r = 5 + Math.sqrt(rnd()) * 62;
+    const a = rnd() * Math.PI * 2, r = 5 + Math.sqrt(rnd()) * 62 * MS;
     const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.9 || pathFactor(x, z) > 0.2) continue;
     if (rnd() > groveAt(ctx, x, z) * 0.95 + 0.015) continue;
@@ -431,27 +432,27 @@ function buildForest(ctx, H) {
   for (const [m, n] of [[broad, nb], [pine, np]]) { m.count = n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; add(m); regQ(m, n, 0.6); }
 
   // ── undergrowth: ferns, mushrooms, fallen logs ──
-  const FERN = 600;
+  const FERN = Math.round(600 * MS);
   const ferns = new THREE.InstancedMesh(fernGeometry(THREE), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), FERN);
   ferns.frustumCulled = false; ferns.receiveShadow = true;
   const fernCols = [0x2f7a3a, 0x3c8a40, 0x27643a, 0x4a9446];
   let nf = 0;
   for (let tries = 0; nf < FERN && tries < FERN * 30; tries++) {
-    const a = rnd() * Math.PI * 2, r = 3 + Math.sqrt(rnd()) * 63, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+    const a = rnd() * Math.PI * 2, r = 3 + Math.sqrt(rnd()) * 63 * MS, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.8 || pathFactor(x, z) > 0.2 || groveAt(ctx, x, z) < 0.3 || nearObject(x, z, 1.2) || slopeAt(x, z, h) > 0.8) continue;
     const sc = 0.8 + rnd() * 0.8; p.set(x, h - 0.01, z); e.set(0, rnd() * 6.28, 0); q.setFromEuler(e); s.set(sc, sc * (0.8 + rnd() * 0.5), sc);
     m4.compose(p, q, s); ferns.setMatrixAt(nf, m4); ferns.setColorAt(nf, c.setHex(fernCols[Math.floor(rnd() * fernCols.length)])); nf++;
   }
   ferns.count = nf; ferns.instanceMatrix.needsUpdate = true; if (ferns.instanceColor) ferns.instanceColor.needsUpdate = true; add(ferns); regQ(ferns, nf, 0.3);
 
-  const MUSH = 260;
+  const MUSH = Math.round(260 * MS);
   const stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.02, 0.028, 0.1, 6).translate(0, 0.05, 0), new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.8 }), MUSH);
   const caps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.065, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.095, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), MUSH);
   stems.frustumCulled = caps.frustumCulled = false;
   const capCols = [0xb83a2a, 0xb83a2a, 0x8a5a34, 0xd9a441, 0xe9e2d0, 0x7c4a8c];
   let nm = 0;
   for (let tries = 0; nm < MUSH && tries < 20000; tries++) {
-    const a = rnd() * Math.PI * 2, r = 3 + Math.sqrt(rnd()) * 63, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+    const a = rnd() * Math.PI * 2, r = 3 + Math.sqrt(rnd()) * 63 * MS, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.8 || pathFactor(x, z) > 0.2 || groveAt(ctx, x, z) < 0.45 || nearObject(x, z, 1.0)) continue;
     const k = 3 + Math.floor(rnd() * 3), capHex = capCols[Math.floor(rnd() * capCols.length)];
     for (let j = 0; j < k && nm < MUSH; j++) {
@@ -608,7 +609,7 @@ function applyQK() { for (const r of qReg) r.mesh.count = Math.floor(r.n * (r.fl
 // ── Lost Civilization: real terraces ────────────────────────────────────────
 // Four stepped platforms (centre plaza on top). Three retaining-wall rings between them, with a stone stair on each of
 // four axes. The same function drives the walkable ground, so players, props and walls always agree on the height.
-const R_LEVELS = [4.6, 3.4, 2.2, 1.0], R_BOUND = [13, 27, 41], R_STAIR0 = 0.35;
+const R_LEVELS = [4.6, 3.4, 2.2, 1.0], R_BOUND = [13 * MS, 27 * MS, 41 * MS], R_STAIR0 = 0.35; // terrace rings grow with the island; heights and stair widths stay
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 function stairFactor(x, z, d) {
   const ang = Math.atan2(z, x); let best = 0;
@@ -623,7 +624,7 @@ export function ruinsTerraceHeight(x, z) {
   let h = R_LEVELS[3];
   for (let i = 0; i < 3; i++) h += (R_LEVELS[i] - R_LEVELS[i + 1]) * (1 - sstep(R_BOUND[i] - w, R_BOUND[i] + w, d));
   h += Math.sin(x * 0.09) * Math.cos(z * 0.08) * 0.22 + Math.sin(x * 0.31 + z * 0.17) * 0.05;
-  if (d > 62) h -= (d - 62) * 0.6;
+  if (d > 62 * MS) h -= (d - 62 * MS) * 0.6;
   return Math.max(h, -1.6);
 }
 
@@ -910,7 +911,7 @@ function buildRuins(ctx, H) {
   const shells = inst(shellGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }), 22, false);
   { let n = 0; const sc = [0xf6e7d4, 0xf3c6b8, 0xfff3e0, 0xe8cfa8];
     for (let t = 0; t < 600 && n < 22; t++) {
-      const a = rnd() * 6.28, r = 61 + rnd() * 4, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+      const a = rnd() * 6.28, r = (61 + rnd() * 4) * MS, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
       if (h < 0.0 || h > 0.55) continue;
       p.set(x, h + 0.03, z); e.set((rnd() - 0.5) * 0.4, rnd() * 6.28, (rnd() - 0.5) * 0.4); q.setFromEuler(e); s.setScalar(0.8 + rnd() * 1.1); m4.compose(p, q, s);
       shells.setMatrixAt(n, m4); shells.setColorAt(n, c.setHex(sc[Math.floor(rnd() * sc.length)])); n++;
@@ -1120,12 +1121,12 @@ function buildForestDetails(ctx, H, slopeAt) {
   const finish = (m, n, floorK = 0.3) => { m.count = n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; add(m); regQ(m, n, floorK); };
 
   // leaf litter: flat scraps on the forest floor under the groves
-  const LIT = 1600, litter = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.2, 0.13).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, side: THREE.DoubleSide }), LIT);
+  const LIT = Math.round(1600 * MS), litter = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.2, 0.13).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, side: THREE.DoubleSide }), LIT);
   litter.frustumCulled = false; litter.receiveShadow = true;
   const lcols = [0x8a5a2a, 0xa8742f, 0x6d4a22, 0x7a8a3a, 0x9a6a30];
   let nl = 0;
   for (let t = 0; nl < LIT && t < LIT * 12; t++) {
-    const a = rnd() * 6.28, r = 3 + Math.sqrt(rnd()) * 63, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+    const a = rnd() * 6.28, r = 3 + Math.sqrt(rnd()) * 63 * MS, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.8 || pathFactor(x, z) > 0.3 || groveAt(ctx, x, z) < 0.35) continue;
     for (let k = 0; k < 4 && nl < LIT; k++) {
       const px = x + (rnd() - 0.5) * 1.8, pz = z + (rnd() - 0.5) * 1.8, sc = 0.7 + rnd() * 0.9;
@@ -1359,7 +1360,7 @@ export function enhanceTerrain(ctx) {
     mesh.frustumCulled = false; mesh.receiveShadow = true;
     let n = 0;
     for (let tries = 0; n < total && tries < total * 10; tries++) {
-      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66;
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66 * MS;
       const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
       if (h < 0.55 || pathFactor(x, z) > 0.3) continue;
       const dens = fbm(x * 0.1 + 21, z * 0.1 - 4);
@@ -1381,7 +1382,7 @@ export function enhanceTerrain(ctx) {
     layers.push({ mesh, n });
     scene.add(mesh); extras.push(mesh);
   };
-  growGrass(ruins ? 2500 : 9000, 0.3, 0.6, ruins ? 0.5 : 0.18, 0, 0.75);          // short ground grass
+  growGrass(Math.round((ruins ? 2500 : 9000) * MS), 0.3, 0.6, ruins ? 0.5 : 0.18, 0, 0.75);          // short ground grass
   // (tall meadow grass layer removed: it looked too long)
   layers[0].mesh.onBeforeRender = () => {
     timeU.value = performance.now() / 1000;
@@ -1406,12 +1407,13 @@ export function enhanceTerrain(ctx) {
     const shrubGeo = new THREE.BufferGeometry();
     shrubGeo.setAttribute("position", new THREE.BufferAttribute(P, 3)); shrubGeo.setAttribute("color", new THREE.BufferAttribute(Cc, 3));
     shrubGeo.computeVertexNormals();
-    const shrubs = new THREE.InstancedMesh(shrubGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), 60);
+    const SHR = Math.round(60 * MS);
+    const shrubs = new THREE.InstancedMesh(shrubGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), SHR);
     shrubs.frustumCulled = false; shrubs.castShadow = true; shrubs.receiveShadow = true;
     const shrubCols = [0x2f7a2c, 0x3f9235, 0x4f9a3a, 0x6aa83e, 0x2c6e30];
     let sn = 0;
-    for (let tries = 0; sn < 60 && tries < 6000; tries++) {
-      const a = rnd() * Math.PI * 2, r = 4 + Math.sqrt(rnd()) * 62;
+    for (let tries = 0; sn < SHR && tries < 6000; tries++) {
+      const a = rnd() * Math.PI * 2, r = 4 + Math.sqrt(rnd()) * 62 * MS;
       const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
       if (h < 0.7 || pathFactor(x, z) > 0.2 || nearObject(x, z, 2.6)) continue;
       if (fbm(x * 0.08 - 13, z * 0.08 + 31) < 0.4) continue;
@@ -1428,13 +1430,13 @@ export function enhanceTerrain(ctx) {
     scene.add(shrubs); extras.push(shrubs); regQ(shrubs, sn, 0.4);
 
     // tiny white and yellow wildflowers dotted through the grass
-    const flowerN = 1800;
+    const flowerN = Math.round(1800 * MS);
     const flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.035, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, emissive: 0x555544 }), flowerN);
     flowers.frustumCulled = false;
     const fcols = [0xffffff, 0xffffff, 0xfff6d8, 0xffe27a, 0xf4b6d2];
     let fnn = 0;
     for (let tries = 0; fnn < flowerN && tries < flowerN * 12; tries++) {
-      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66;
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66 * MS;
       const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
       if (h < 0.8 || pathFactor(x, z) > 0.25 || fbm(x * 0.14 + 70, z * 0.14 - 20) < 0.55) continue;
       for (let k = 0; k < 5 && fnn < flowerN; k++) {
@@ -1457,13 +1459,13 @@ export function enhanceTerrain(ctx) {
   }
 
   // pebbles: tiny stones scattered over soil, paths and rocky ground
-  const pebTotal = ruins ? 1400 : 900;
+  const pebTotal = Math.round((ruins ? 1400 : 900) * MS);
   const pebbles = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), pebTotal);
   pebbles.frustumCulled = false; pebbles.receiveShadow = true;
   const stoneCols = [0x8a8a86, 0x9b9488, 0x76736d, 0xa39b88, 0x6d675c];
   let pn = 0;
   for (let tries = 0; pn < pebTotal && tries < pebTotal * 20; tries++) {
-    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66;
+    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66 * MS;
     const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.25) continue;
     const rocky = Math.max(pathFactor(x, z), smooth01(0.6, 0.8, fbm(x * 0.3 + 50, z * 0.3 - 8)), ruins ? 0.5 : 0);
@@ -1657,6 +1659,12 @@ export function initTorch(ctx) {
   resetTorch();
 }
 export function torchHeldObject() { return torchHeld; }
+export function torchDebug() { return TS; } // ?debug=1 only: spade / mound positions for testing
+function nearestThreat(p) { // metres to the closest creature, water guard or awake Warden
+  let best = Infinity;
+  for (const list of [TL.creatures, TL.guards, TL.radarExtra]) for (const c of list) { const d = Math.hypot(c.position.x - p.x, c.position.z - p.z); if (d < best) best = d; }
+  return best;
+}
 export function createTorchStow(THREE) { const b = buildTorch(THREE, (m) => m, (g) => g); b.flame.visible = false; return b.g; } // the unlit torch carried on the rucksack
 export function resetTorch() {
   if (TL && TS && TS.placed) {
@@ -1675,11 +1683,11 @@ export function resetTorch() {
 
 function torchSites() {
   const P = TC.place, H = TL.islandHeight, far = (x, z, p, d) => !p || Math.hypot(x - p.x, z - p.z) >= d;
-  const pickups = () => TL.ammoBoxes.map((a) => a.pos).concat(TL.campSpots.map((c) => c.pos), TL.artifacts.map((a) => a.pos), TL.boatSpot ? [TL.boatSpot.pos] : [], TL.gunPickup ? [TL.gunPickup.pos] : []);
+  const pickups = () => TL.ammoBoxes.map((a) => a.pos).concat(TL.campSpots.map((c) => c.pos), TL.artifacts.map((a) => a.pos), TL.boatSpot ? [TL.boatSpot.pos] : [], TL.gunPickup ? [TL.gunPickup.pos] : [], hutPositions());
   const pick = (minSpawn, other, otherDist) => {
     for (let level = 0; level < 2; level++) {
       for (let i = 0; i < P.tries / 2; i++) {
-        const a = Math.random() * Math.PI * 2, r = 14 + Math.random() * 44, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        const a = Math.random() * Math.PI * 2, r = (14 + Math.random() * 44) * MS, x = Math.cos(a) * r, z = Math.sin(a) * r;
         if (H(x, z) < P.minLandHeight || Math.hypot(x - 10, z - 18) < minSpawn) continue;
         if (other && !far(x, z, other, otherDist)) continue;
         if (level === 0 && !pickups().every((p) => far(x, z, p, P.clear))) continue;
@@ -1735,7 +1743,8 @@ function tbuild(THREE, kind) { // small hand-made props; geometries / materials 
   if (kind === "shovel") {
     const o = mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.0, 6), new THREE.MeshStandardMaterial({ color: 0x5a4126, roughness: 0.9 }), 0, 0.06, 0); o.rotation.z = Math.PI / 2 - 0.1;
     const b = mesh(new THREE.BoxGeometry(0.22, 0.03, 0.28), new THREE.MeshStandardMaterial({ color: 0x6d7378, metalness: 0.6, roughness: 0.45 }), 0.58, 0.05, 0); b.rotation.z = -0.1;
-    mesh(new THREE.SphereGeometry(0.28, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.1, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), 0.2, 0.3, 0).raycast = () => { };
+    const sg = mesh(new THREE.SphereGeometry(0.28, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.1, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), 0.2, 0.3, 0);
+    sg.raycast = () => { }; g.userData.glow = sg;
   } else if (kind === "mound") { // freshly turned earth with a leaning stick
     const m = mesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0x3b2a1a, roughness: 1, flatShading: true }), 0, 0.12, 0); m.scale.set(0.9, 0.32, 0.8);
     for (let i = 0; i < 4; i++) { const s = mesh(new THREE.IcosahedronGeometry(0.1, 0), new THREE.MeshStandardMaterial({ color: 0x55493c, roughness: 1, flatShading: true }), Math.cos(i * 1.6) * 0.8, 0.05, Math.sin(i * 1.6) * 0.7); s.scale.y = 0.6; }
@@ -1792,10 +1801,22 @@ export function updateTorch(dt) {
     const m = TS.mound, p = TL.player.position;
     if (Math.hypot(p.x - m.pos.x, p.z - m.pos.z) > TC.digCancelDist) { TS.dig = null; TL.pushToast(TC.text.digStopped, true); }
     else {
-      if (now >= TS.dig.nextTick) { TS.dig.nextTick = now + TC.tickMs; TL.playNoiseBurst({ duration: 0.12, filterType: "lowpass", freq: 500, q: 0.6, gain: 0.3 }); TL.playTone({ freq: 90, type: "sine", duration: 0.1, gain: 0.2, slideTo: 60 }); }
+      if (now >= TS.dig.nextTick) { TS.dig.nextTick = now + TC.tickMs; TL.playNoiseBurst({ duration: 0.12, filterType: "lowpass", freq: 500, q: 0.6, gain: 0.3 }); TL.playTone({ freq: 90, type: "sine", duration: 0.1, gain: 0.2, slideTo: 60 }); TL.dust(m.pos.x, m.pos.y, m.pos.z, TC.dust.color, TC.dust.count); }
+      const near = nearestThreat(p);
+      if (near < TC.digCreatureDist) { // something is coming: drop the spade work, kick up dust, and the player can run or fight
+        TS.dig = null; TL.pushToast(TC.text.digInterrupted, true);
+        TL.playTone({ freq: 220, type: "sawtooth", duration: 0.25, gain: 0.25, slideTo: 90 }); TL.playNoiseBurst({ duration: 0.2, filterType: "bandpass", freq: 700, q: 0.8, gain: 0.3 });
+        TL.dust(p.x, m.pos.y, p.z, TC.dust.color, TC.dust.count * 2); return;
+      }
       m.mesh.userData.hump.position.x = (Math.random() - 0.5) * 0.04;
       if (now >= TS.dig.until) finishDig();
     }
+  }
+  const sh = TS.shovel;
+  if (sh && !sh.taken) { // the "?" appears only when the player is close: not free, but not easy to miss
+    const near = TS.shovelRevealed || Math.hypot(TL.player.position.x - sh.pos.x, TL.player.position.z - sh.pos.z) <= TC.spadeHint.range; // a hut note reveals it for good
+    sh.hidden = !near; sh.mapKind = near ? "hint" : undefined;
+    if (near) { const u = 0.5 + 0.5 * Math.sin(now / 1000 * Math.PI * 2 * TC.spadeHint.pulseHz); sh.mesh.userData.glow.material.opacity = TC.spadeHint.glowMin + (TC.spadeHint.glowMax - TC.spadeHint.glowMin) * u; }
   }
   const lying = TS.torchItem && !TS.torchItem.taken && TS.torchItem.mesh.userData.flame;
   if (lying) { const f = 1 + Math.sin(now / 1000 * 11) * 0.12 + Math.sin(now / 1000 * 17) * 0.08; TS.torchItem.mesh.userData.flame.scale.set(1, f, 1); }
@@ -1812,4 +1833,171 @@ export function updateTorch(dt) {
     torchLight.position.set(_tv.x + Math.sin(yaw) * TC.light.ahead, _tv.y + 0.2, _tv.z + Math.cos(yaw) * TC.light.ahead);
     torchLight.intensity = TS.light;
   } else { torchHeld.visible = false; torchLight.intensity = 0; }
+}
+
+// ── 7. Small huts ─────────────────────────────────────────────────────────────────────────────────────────────
+// Two or three low-poly huts (primitives only), each with a job: a STORM hut (no storm damage while you stand inside), a SUPPLY hut
+// (a crate of food + water, once) and a CACHE hut (ammo + a note that marks the spade on the minimap). Placed once per world on flat land,
+// away from the spawn, other pickups, trees, rocks, ponds and shelters. The game has no collision for scenery, so huts get a tiny wall-push
+// (hutCollide) with an open doorway; the roof hides while you are inside so the camera can see in.
+const HC = BALANCE.huts;
+let HS = { huts: [], res: null };
+const hutRes = () => HS.res || (HS.res = { geo: [], mat: [] });
+export function hutPositions() { return HS.huts.map((h) => h.pos); }
+export function hutsInfo() { return HS.huts.map((h) => ({ kind: h.kind, x: h.pos.x, z: h.pos.z, h: h.pos.y, yaw: h.yaw })); } // minimap + ?debug=1
+export function resetHuts() {
+  if (TL) for (const h of HS.huts) { TL.scene.remove(h.group); for (const e of h.pickups) { const i = TL.ammoBoxes.indexOf(e); if (i !== -1) TL.ammoBoxes.splice(i, 1); } }
+  if (HS.res) { for (const g of HS.res.geo) g.dispose(); for (const m of HS.res.mat) m.dispose(); }
+  if (TL) TL.G.inStormHut = false;
+  HS = { huts: [], res: null };
+}
+
+function buildHut(THREE, kind) {
+  const R = hutRes(), M = (m) => { R.mat.push(m); return m; }, Ge = (g) => { R.geo.push(g); return g; };
+  const Wd = HC.size.w, Dp = HC.size.d, Ht = HC.size.wallH, T = HC.size.wallT, DG = HC.size.door;
+  const g = new THREE.Group(), roof = new THREE.Group(); g.add(roof);
+  const col = kind === "storm" ? 0x77746c : kind === "supply" ? 0x7a5a36 : 0x5a4330, dcol = kind === "storm" ? 0x4f4d48 : 0x3a2a1a;
+  const wallM = M(new THREE.MeshStandardMaterial({ color: col, roughness: 0.95, flatShading: true }));
+  const darkM = M(new THREE.MeshStandardMaterial({ color: dcol, roughness: 1, flatShading: true }));
+  const thatchM = M(new THREE.MeshStandardMaterial({ color: kind === "storm" ? 0x6b5a34 : 0x8a7240, roughness: 1, flatShading: true }));
+  const floorM = M(new THREE.MeshStandardMaterial({ color: 0x6a5238, roughness: 1 }));
+  const bx = (parent, w, h, d, m, x, y, z) => { const o = new THREE.Mesh(Ge(new THREE.BoxGeometry(w, h, d)), m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  bx(g, Wd + 0.5, 0.2, Dp + 0.5, darkM, 0, 0.05, 0); // raised stone / timber foundation (walkable: 0.2 m)
+  bx(g, Wd - T, 0.05, Dp - T, floorM, 0, 0.17, 0);
+  bx(g, Wd, Ht, T, wallM, 0, 0.15 + Ht / 2, -Dp / 2 + T / 2);                       // back wall
+  bx(g, T, Ht, Dp, wallM, -Wd / 2 + T / 2, 0.15 + Ht / 2, 0);                         // left wall
+  bx(g, T, Ht, Dp, wallM, Wd / 2 - T / 2, 0.15 + Ht / 2, 0);                          // right wall
+  const seg = (Wd - DG) / 2;                                                          // front wall in two parts: the doorway is open
+  bx(g, seg, Ht, T, wallM, -(DG / 2 + seg / 2), 0.15 + Ht / 2, Dp / 2 - T / 2); bx(g, seg, Ht, T, wallM, DG / 2 + seg / 2, 0.15 + Ht / 2, Dp / 2 - T / 2);
+  bx(g, DG + 0.3, 0.3, T + 0.1, darkM, 0, 0.15 + Ht - 0.15, Dp / 2 - T / 2);          // lintel
+  for (const sx of [-1, 1]) bx(g, 0.14, Ht, T + 0.1, darkM, sx * (DG / 2 + 0.07), 0.15 + Ht / 2, Dp / 2 - T / 2); // door posts
+  for (const sx of [-1, 1]) bx(g, T + 0.05, 0.7, 0.9, M(new THREE.MeshStandardMaterial({ color: 0x0c0a08, roughness: 1 })), sx * (Wd / 2 - T / 2), 0.15 + Ht * 0.62, -0.4); // dark window slits
+  // four-sided thatched roof + ridge beams (hides while the player is inside)
+  const rr = (Math.max(Wd, Dp) / 2 + 0.7) * Math.SQRT2, rh = 1.7;
+  const cone = new THREE.Mesh(Ge(new THREE.ConeGeometry(rr, rh, 4)), thatchM); cone.rotation.y = Math.PI / 4; cone.scale.set((Wd / 2 + 0.7) / (rr / Math.SQRT2), 1, (Dp / 2 + 0.7) / (rr / Math.SQRT2)); cone.position.y = 0.15 + Ht + rh / 2; cone.castShadow = true; roof.add(cone);
+  bx(roof, 0.12, 0.12, Dp + 1.6, darkM, 0, 0.15 + Ht + 0.05, 0);
+  // interior (+ pickups' meshes)
+  const pickups = [];
+  if (kind === "storm") { // bench along the back wall + a hanging lantern shape (emissive only: no extra lights)
+    bx(g, Wd - 1.2, 0.12, 0.5, darkM, 0, 0.55, -Dp / 2 + 0.55); bx(g, 0.1, 0.4, 0.4, darkM, -(Wd / 2 - 0.9), 0.35, -Dp / 2 + 0.55); bx(g, 0.1, 0.4, 0.4, darkM, Wd / 2 - 0.9, 0.35, -Dp / 2 + 0.55);
+    const lan = new THREE.Mesh(Ge(new THREE.CylinderGeometry(0.1, 0.12, 0.28, 8)), M(new THREE.MeshStandardMaterial({ color: 0xffc46a, emissive: 0xff9a30, emissiveIntensity: 1.6 }))); lan.position.set(0, 0.84, -Dp / 2 + 0.55); g.add(lan);
+  } else if (kind === "supply") {
+    const crate = new THREE.Group(); crate.position.set(-Wd / 2 + 0.9, 0.2, -Dp / 2 + 0.8); g.add(crate);
+    bx(crate, 0.9, 0.55, 0.65, M(new THREE.MeshStandardMaterial({ color: 0x8a6a3a, roughness: 0.9, flatShading: true })), 0, 0.28, 0);
+    bx(crate, 0.94, 0.06, 0.7, darkM, 0, 0.58, 0);
+    for (const [x, c] of [[-0.18, 0xd24a3a], [0.12, 0x6fb5e8], [0.3, 0x8bd04a]]) { const o = new THREE.Mesh(Ge(new THREE.SphereGeometry(0.1, 8, 6)), M(new THREE.MeshStandardMaterial({ color: c, roughness: 0.6 }))); o.position.set(x, 0.66, 0.05); crate.add(o); }
+    const barrel = new THREE.Mesh(Ge(new THREE.CylinderGeometry(0.28, 0.3, 0.7, 10)), M(new THREE.MeshStandardMaterial({ color: 0x5b4023, roughness: 0.9, flatShading: true }))); barrel.position.set(Wd / 2 - 0.8, 0.55, -Dp / 2 + 0.7); barrel.castShadow = true; g.add(barrel);
+    bx(g, 0.62, 0.05, 0.62, darkM, Wd / 2 - 0.8, 0.9, -Dp / 2 + 0.7);
+    pickups.push({ mesh: crate, at: new THREE.Vector3(-Wd / 2 + 0.9, 0.2, -Dp / 2 + 0.8) });
+  } else { // cache: a table with an ammo crate and a pinned note
+    bx(g, 1.5, 0.08, 0.8, darkM, 0, 0.78, -Dp / 2 + 0.8); for (const sx of [-1, 1]) for (const sz of [-1, 1]) bx(g, 0.08, 0.6, 0.08, darkM, sx * 0.65, 0.5, -Dp / 2 + 0.8 + sz * 0.3);
+    const ammo = new THREE.Group(); ammo.position.set(-0.4, 0.86, -Dp / 2 + 0.8); g.add(ammo);
+    bx(ammo, 0.42, 0.22, 0.3, M(new THREE.MeshStandardMaterial({ color: 0x5a4830, roughness: 0.85 })), 0, 0.11, 0);
+    for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(Ge(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 6)), M(new THREE.MeshStandardMaterial({ color: 0xc79a3f, metalness: 0.7, roughness: 0.3 }))); b.position.set(-0.1 + i * 0.1, 0.27, 0); ammo.add(b); }
+    const note = new THREE.Group(); note.position.set(0.45, 0.86, -Dp / 2 + 0.8); g.add(note);
+    const paper = bx(note, 0.34, 0.02, 0.26, M(new THREE.MeshStandardMaterial({ color: 0xe8dcb4, roughness: 1 })), 0, 0.02, 0); paper.rotation.y = 0.3;
+    const glow = new THREE.Mesh(Ge(new THREE.SphereGeometry(0.22, 8, 6)), M(new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }))); glow.position.y = 0.1; glow.raycast = () => { }; note.add(glow);
+    pickups.push({ mesh: ammo, at: new THREE.Vector3(-0.4, 0.86, -Dp / 2 + 0.8), what: "ammo" }, { mesh: note, at: new THREE.Vector3(0.45, 0.86, -Dp / 2 + 0.8), what: "note" });
+  }
+  return { group: g, roof, pickups };
+}
+
+function hutSites() {
+  const THREE = TL.THREE, H = TL.islandHeight, far = (x, z, p, d) => !p || Math.hypot(x - p.x, z - p.z) >= d;
+  const hw = HC.size.w / 2 + 1.6, hd = HC.size.d / 2 + 1.6, foot = Math.hypot(hw, hd);
+  const pts = [], trees = [], add = (list, to) => { for (const o of list) if (o && (o.pos || o.position)) to.push(o.pos || o.position); };
+  add(TL.nodes, trees); add(TL.decor, trees); add(TL.artifacts, pts); add(TL.campSpots, pts); add(TL.ammoBoxes, pts);
+  if (TL.boatSpot) pts.push(TL.boatSpot.pos); if (TL.gunPickup) pts.push(TL.gunPickup.pos);
+  const rocks = TL.scatter && TL.scatter.full.rocks ? TL.scatter.full.rocks : null, ra = rocks ? rocks.mesh.instanceMatrix.array : null;
+  const ok = (x, z, others) => {
+    if (H(x, z) < HC.minLandHeight || Math.hypot(x - HC.spawn.x, z - HC.spawn.z) < HC.fromSpawn) return false;
+    for (let k = 0; k < 8; k++) { // flat, dry ground under the whole footprint
+      const a = (k / 8) * Math.PI * 2, hx = x + Math.cos(a) * foot, hz = z + Math.sin(a) * foot, hh = H(hx, hz);
+      if (hh < HC.minLandHeight - 0.2 || Math.abs(hh - H(x, z)) > HC.maxSlope) return false;
+    }
+    for (const p of pts) if (!far(x, z, p, HC.fromPickups)) return false;
+    for (const p of trees) if (!far(x, z, p, HC.fromTrees)) return false;
+    for (const n of TL.nodes) if (n.type === "water" && !far(x, z, n.pos, HC.fromWater)) return false;
+    for (const o of others) if (!far(x, z, o, HC.apart)) return false;
+    if (ra) for (let i = 0; i < rocks.mesh.count; i++) { const dx = ra[i * 16 + 12] - x, dz = ra[i * 16 + 14] - z; if (dx * dx + dz * dz < HC.fromRocks * HC.fromRocks) return false; }
+    return true;
+  };
+  const out = [];
+  for (let n = 0; n < HC.count; n++) {
+    let best = null;
+    for (let i = 0; i < HC.tries && !best; i++) {
+      const a = Math.random() * Math.PI * 2, r = (HC.ringMin + Math.random() * (HC.ringMax - HC.ringMin)) * MS, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (ok(x, z, out)) best = { x, z, yaw: Math.random() * Math.PI * 2 };
+    }
+    if (best) out.push(Object.assign(new THREE.Vector3(best.x, H(best.x, best.z), best.z), { yaw: best.yaw }));
+  }
+  return out;
+}
+
+export function placeHuts() {
+  resetHuts();
+  const THREE = TL.THREE, kinds = ["storm", "supply", "cache"], sites = hutSites();
+  for (let i = 0; i < sites.length; i++) {
+    const s = sites[i], kind = kinds[i], b = buildHut(THREE, kind), g = b.group;
+    g.position.copy(s); g.rotation.y = s.yaw; TL.scene.add(g);
+    g.updateMatrixWorld(true);
+    const hut = { kind, id: "hut-" + i, pos: s.clone(), yaw: s.yaw, group: g, roof: b.roof, pickups: [], entered: false };
+    const world = (p) => p.clone().applyMatrix4(g.matrixWorld);
+    for (const pk of b.pickups) {
+      const wp = world(pk.at);
+      const e = { mesh: pk.mesh, pos: wp, taken: false, hidden: true };
+      if (kind === "supply") {
+        e.label = HC.text.supplyLabel;
+        e.onTake = () => { TL.send({ type: "action", action: { type: "hut_supplies", id: hut.id } }); TL.pushToast(HC.text.supplyTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 }); };
+      } else if (pk.what === "ammo") {
+        e.label = HC.text.ammoLabel;
+        e.onTake = () => { TL.send({ type: "action", action: { type: "pickup_ammo", amount: HC.cacheAmmo } }); TL.pushToast(HC.text.ammoTaken, true); };
+      } else {
+        e.label = HC.text.noteLabel;
+        e.onTake = () => { revealSpade(); TL.pushToast(HC.text.noteRead, true); TL.playTone({ freq: 300, type: "sine", duration: 0.35, gain: 0.2, slideTo: 520 }); };
+      }
+      hut.pickups.push(e); TL.ammoBoxes.push(e);
+    }
+    HS.huts.push(hut);
+  }
+  return HS.huts.flatMap((h) => [h.pos, ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b2]) => ({ x: h.pos.x + a * 2.4, z: h.pos.z + b2 * 2.0 }))]); // keep grass / shrubs off the footprint
+}
+
+function revealSpade() { if (TS && TS.shovel && !TS.shovel.taken) { TS.shovelRevealed = true; } }
+
+// push the player out of the walls (the doorway stays open); skipped when above the roof line (jumping) or far away
+const _hl = { x: 0, z: 0 };
+export function hutCollide(pos, rad) {
+  for (const h of HS.huts) {
+    const dx = pos.x - h.pos.x, dz = pos.z - h.pos.z;
+    if (dx * dx + dz * dz > 49) continue;
+    if (pos.y > h.pos.y + HC.size.wallH + 0.4) continue;
+    const c = Math.cos(h.yaw), s = Math.sin(h.yaw);
+    let lx = dx * c - dz * s, lz = dx * s + dz * c; // world -> hut-local (rotation about Y by yaw)
+    const Wd = HC.size.w, Dp = HC.size.d, T = HC.size.wallT, DG = HC.size.door, seg = (Wd - DG) / 2;
+    const rects = [[-Wd / 2, Wd / 2, -Dp / 2, -Dp / 2 + T], [-Wd / 2, -Wd / 2 + T, -Dp / 2, Dp / 2], [Wd / 2 - T, Wd / 2, -Dp / 2, Dp / 2], [-Wd / 2, -DG / 2, Dp / 2 - T, Dp / 2], [DG / 2, Wd / 2, Dp / 2 - T, Dp / 2]];
+    for (const [x0, x1, z0, z1] of rects) {
+      const ex0 = x0 - rad, ex1 = x1 + rad, ez0 = z0 - rad, ez1 = z1 + rad;
+      if (lx > ex0 && lx < ex1 && lz > ez0 && lz < ez1) {
+        const pxn = lx - ex0, pxp = ex1 - lx, pzn = lz - ez0, pzp = ez1 - lz, m = Math.min(pxn, pxp, pzn, pzp);
+        if (m === pxn) lx = ex0; else if (m === pxp) lx = ex1; else if (m === pzn) lz = ez0; else lz = ez1;
+      }
+    }
+    pos.x = h.pos.x + lx * c + lz * s; pos.z = h.pos.z - lx * s + lz * c; // hut-local -> world
+  }
+}
+
+export function updateHuts() {
+  if (!TL || !HS.huts.length) { if (TL) TL.G.inStormHut = false; return; }
+  const G = TL.G, p = TL.player; if (!p) return;
+  let inStorm = false;
+  for (const h of HS.huts) {
+    const dx = p.position.x - h.pos.x, dz = p.position.z - h.pos.z, c = Math.cos(h.yaw), s = Math.sin(h.yaw);
+    const lx = dx * c - dz * s, lz = dx * s + dz * c;
+    const inside = Math.abs(lx) < HC.size.w / 2 - 0.15 && Math.abs(lz) < HC.size.d / 2 - 0.15 && Math.abs(p.position.y - h.pos.y) < 2.2;
+    if (h.roof.visible === inside) h.roof.visible = !inside; // see into the hut from the third-person camera
+    if (inside && !h.entered) { h.entered = true; TL.pushToast(HC.text[h.kind + "Enter"], true); }
+    if (inside && h.kind === "storm") inStorm = true;
+  }
+  if (inStorm !== !!G.inStormHut) { G.inStormHut = inStorm; if (inStorm && G.view && G.view.weather === "storm") TL.pushToast(HC.text.stormSafe, true); }
 }
