@@ -209,6 +209,8 @@ Newest first. Format: **Added** (new), **Changed** (existing behaviour or number
 
 ### Unreleased
 - **Added** `overview.md` (this file): one project overview and change log, kept up to date with every change.
+- **Changed** the rucksack on the player's back now follows the reference image (olive canvas, brown leather pocket and back straps, two metal flasks, bedroll) and is smaller (`RUCKSACK_SCALE = 0.7` in `client.js`); stowed weapon offsets scale with it.
+- **Fixed** jump pose: legs swung sideways (to the left) instead of tucking forward, and arms/torso rolled sideways, because the pose rotated bones about their local X axis, which is the forward axis on the `castaway` rig. Bones are now posed about the model's own left-right and forward axes, read from the skeleton bind pose (`applyJumpPose`, `setBoneQ`, `boneAxisQ` in `client.js`). Checked with screenshots of both characters at the top of a jump.
 
 ### 2026-10-07: world scale, huts and a harder Warden (`26ef434`)
 - **Added** 3 huts per world (storm, supply, cache), see section 5.

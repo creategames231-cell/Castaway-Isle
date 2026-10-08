@@ -541,12 +541,18 @@ function updateLocomotionFx(tpl, dt) {
 // Jump pose, layered on top of whatever the mixer left on the bones: knees up and bent, arms thrown up while airborne,
 // then a quick knees-bent crouch on landing. Offsets are removed again as soon as the pose ends (same trick as setBoneOffset).
 const _jqE = new THREE.Euler(), _jqQ = new THREE.Quaternion();
-function setBoneRot(bone, x, y, z) {
+function setBoneQ(bone, off) { // off: a Quaternion (or null) multiplied onto the bone's local rotation this frame; our previous offset is removed first
   const u = bone.userData.jq || (bone.userData.jq = { off: new THREE.Quaternion(), out: new THREE.Quaternion(), has: false });
   if (u.has && bone.quaternion.equals(u.out)) bone.quaternion.multiply(_jqQ.copy(u.off).invert()); // the mixer did not overwrite it: take our last offset off first
   u.has = false;
-  if (x || y || z) { u.off.setFromEuler(_jqE.set(x, y, z)); bone.quaternion.multiply(u.off); u.out.copy(bone.quaternion); u.has = true; }
+  if (off) { u.off.copy(off); bone.quaternion.multiply(u.off); u.out.copy(bone.quaternion); u.has = true; }
 }
+function setBoneRot(bone, x, y, z) { setBoneQ(bone, x || y || z ? _jqQ2.setFromEuler(_jqE.set(x, y, z)) : null); }
+const _jqQ2 = new THREE.Quaternion(), _jqA = new THREE.Quaternion(), _jqB = new THREE.Quaternion(), _jqC = new THREE.Quaternion();
+// The two survivors are Mixamo-style rigs whose bones have different local axes (on 'castaway' the bone's local X is the character's forward axis, so rotating
+// about local X rolls a leg sideways). Bones are therefore posed about the MODEL's own axes: X = left-right (pitch), Z = forward (roll). The matching local
+// axis of every bone is read once from the skeleton's bind pose (see applyJumpPose). Positive pitch about +X swings the limb's tip toward -Z (backwards).
+function boneAxisQ(out, bone, axis, angle) { const ax = bone.userData.mAx; return out.setFromAxisAngle(ax[axis], angle); }
 // Per-rig tweaks: the two survivors use different skeletons, so every axis sign / strength can be set per character.
 const JUMP_RIGS = {
   castaway: { thigh: 1, knee: -1, ankle: 1, spine: 1, arm: 1, armSide: 0.4, lean: 1 },
@@ -560,6 +566,18 @@ function applyJumpPose(tpl, dt) {
     const names = { uL: /LeftUpLeg$/, uR: /RightUpLeg$/, kL: /LeftLeg$/, kR: /RightLeg$/, fL: /LeftFoot$/, fR: /RightFoot$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, sp: /Spine$/, nk: /(Neck|neck)$/ };
     tpl.scene.traverse((o) => { for (const k in names) if (!jb[k] && names[k].test(o.name)) jb[k] = o; });
     tpl.baseY = tpl.scene.position.y;
+    const skins = []; tpl.scene.traverse((o) => { if (o.isSkinnedMesh) skins.push(o); });
+    const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _q = new THREE.Quaternion();
+    for (const k in jb) {
+      const bone = jb[k];
+      for (const sk of skins) {
+        const i = sk.skeleton.bones.indexOf(bone); if (i < 0) continue;
+        _m.copy(sk.skeleton.boneInverses[i]).invert().decompose(_p, _q, _s); _q.invert(); // bind-pose orientation of the bone, inverted: model axes -> bone-local axes
+        bone.userData.mAx = { x: new THREE.Vector3(1, 0, 0).applyQuaternion(_q).normalize(), z: new THREE.Vector3(0, 0, 1).applyQuaternion(_q).normalize() };
+        break;
+      }
+      if (!bone.userData.mAx) delete jb[k]; // not part of a skin: leave this bone alone
+    }
   }
   const jb = tpl.jb, rig = JUMP_RIGS[attachedCharacterKey] || JUMP_RIGS.castaway;
   // channels, 0..1: crouch (knees bent, hips low), tuck (knees drawn up in the air), reach (legs stretching toward the ground),
@@ -584,24 +602,28 @@ function applyJumpPose(tpl, dt) {
     crouch = s * 1.05; lean = s; armsUp = s * 0.45; brace = s;
   }
   const R_ = rig;
+  // angles in radians about the model's left-right axis: thighs swing forward (negative), knees bend so the heel goes back (positive), toes up (positive)
   const thighL = 0.8 * crouch + 1.05 * tuck - 0.25 * reach;
   const thighR = 0.8 * crouch + 0.7 * tuck - 0.25 * reach;
   const kneeL = 1.3 * crouch + 1.55 * tuck + 0.1 * point, kneeR = 1.3 * crouch + 1.1 * tuck + 0.1 * point;
   const ankle = (0.45 * crouch - 0.6 * point + 0.35 * tuck + 0.45 * reach + 0.25 * brace);
-  if (jb.uL) setBoneRot(jb.uL, R_.thigh * thighL, 0, 0);
-  if (jb.uR) setBoneRot(jb.uR, R_.thigh * thighR, 0, 0);
-  if (jb.kL) setBoneRot(jb.kL, R_.knee * kneeL, 0, 0);
-  if (jb.kR) setBoneRot(jb.kR, R_.knee * kneeR, 0, 0);
-  if (jb.fL) setBoneRot(jb.fL, R_.ankle * ankle, 0, 0);
-  if (jb.fR) setBoneRot(jb.fR, R_.ankle * ankle, 0, 0);
-  if (jb.sp) setBoneRot(jb.sp, R_.spine * R_.lean * 0.3 * lean, 0, 0);
-  const armX = R_.arm * (1.7 * armsUp - 0.9 * armsBack);
+  const pitch = (k, a) => { if (jb[k]) setBoneQ(jb[k], a ? boneAxisQ(_jqA, jb[k], "x", a) : null); };
+  pitch("uL", -thighL); pitch("uR", -thighR);
+  pitch("kL", kneeL); pitch("kR", kneeR);
+  pitch("fL", ankle); pitch("fR", ankle);
+  pitch("sp", R_.lean * 0.3 * lean);                      // torso leans forward
+  const armX = R_.arm * (1.7 * armsUp - 0.9 * armsBack);  // + = swing forward / up, - = back
   holdPoseStep(dt);
   const hp = gear.pose;
-  if (jb.aL) setBoneRot(jb.aL, armX + hp.l[0], hp.l[1], -R_.armSide * 0.55 * armsOut + hp.l[2]);
-  if (jb.aR) setBoneRot(jb.aR, armX + hp.r[0], hp.r[1], R_.armSide * 0.55 * armsOut + hp.r[2]);
-  if (jb.eL) setBoneRot(jb.eL, -0.5 * armsUp - 0.2 * crouch + hp.lf[0], hp.lf[1], hp.lf[2]);
-  if (jb.eR) setBoneRot(jb.eR, -0.5 * armsUp - 0.2 * crouch + hp.rf[0], hp.rf[1], hp.rf[2]);
+  const side = R_.armSide * 0.55 * armsOut;               // arms open outwards a little at the top of the jump
+  const arm = (k, sgn, hpa) => { // pitch about the left-right axis, abduct about the forward axis, then the hold-pose offset (gun / torch arm)
+    const b = jb[k]; if (!b) return;
+    const q = boneAxisQ(_jqA, b, "x", -armX).multiply(boneAxisQ(_jqB, b, "z", sgn * side)).multiply(_jqC.setFromEuler(_jqE.set(hpa[0], hpa[1], hpa[2])));
+    setBoneQ(b, q);
+  };
+  arm("aL", 1, hp.l); arm("aR", -1, hp.r);                // left arm opens towards +X (the character's left), right towards -X
+  const elbow = (k, hpf) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch)).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
+  elbow("eL", hp.lf); elbow("eR", hp.rf);
   tpl.scene.position.y = tpl.baseY - 0.28 * crouch;       // the hips sink with the crouch
 }
 let pendingCharacterKey = null;
@@ -2173,34 +2195,40 @@ function createGunHeld() { // a chunky flare pistol: wooden handle, dark body, b
   return g;
 }
 function createBaneGrip() { const g = new THREE.Group(), b = createBaneHeld(THREE); b.scale.setScalar(0.55); b.position.y = -0.055; g.add(b); return g; }
-function createRucksack() { // rounded leather rucksack: dome flap, pockets, bottles, brass buckles, bedroll, tin cup and shoulder straps
+const RUCKSACK_OFFSET = [0, 0.04, -0.14]; // pack position behind the upper-back bone, in player space (x, y up, z back is negative); raise y to wear it higher
+const RUCKSACK_SCALE = 0.7; // overall size of the pack on the player's back (stowed-weapon offsets in ensureGear are scaled by the same factor)
+function createRucksack() { // olive canvas pack with a brown leather flap + back pocket, two metal flasks and a bedroll underneath (matches public/assests/player-backpack.png.jpeg)
   const g = new THREE.Group();
   const mat = (c, r = 0.85, extra) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: r }, extra || {}));
-  const leather = mat(0x7a5230), dark = mat(0x3f2815, 0.9), mid = mat(0x5c3b20), cloth = mat(0x8c7d56, 1), rope = mat(0xb08a4c, 1);
-  const brass = mat(0xd2a84a, 0.35, { metalness: 0.8 }), tin = mat(0x9aa0a6, 0.4, { metalness: 0.7 });
+  const canvas = mat(0x7b7448, 1), leather = mat(0x6b3a22, 0.8), dark = mat(0x3f2815, 0.9), roll = mat(0x6e6650, 1), tan = mat(0xa8803f, 0.9);
+  const brass = mat(0xc9a24a, 0.35, { metalness: 0.8 }), steel = mat(0x8d9096, 0.4, { metalness: 0.7 });
   const add = (geo, m, x, y, z, sx, sy, sz) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); if (sx) o.scale.set(sx, sy, sz); o.castShadow = true; g.add(o); return o; };
-  add(new THREE.CapsuleGeometry(0.12, 0.17, 6, 14), leather, 0, -0.01, 0, 1.18, 1, 0.62);          // rounded main body
-  const flap = add(new THREE.SphereGeometry(0.145, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), dark, 0, 0.1, 0.0, 1.0, 0.7, 0.64); // dome flap over the top
+  add(new THREE.CapsuleGeometry(0.12, 0.2, 6, 14), canvas, 0, -0.01, 0, 1.05, 1, 0.7);                // tall canvas body
+  const flap = add(new THREE.SphereGeometry(0.135, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), canvas, 0, 0.13, 0.0, 1.02, 0.75, 0.72); // flap over the top
   flap.rotation.x = -0.12;
-  add(new THREE.BoxGeometry(0.045, 0.2, 0.012), dark, 0, 0.06, 0.098);                               // strap down the front of the flap
-  add(new THREE.BoxGeometry(0.04, 0.035, 0.016), brass, 0, -0.02, 0.1);                              // buckle
-  add(new THREE.CapsuleGeometry(0.055, 0.07, 4, 10), mid, 0, -0.07, -0.088, 1.5, 1, 0.5);           // big pocket on the back
-  add(new THREE.BoxGeometry(0.1, 0.016, 0.014), dark, 0, -0.025, -0.108);
-  for (const x of [-0.17, 0.17]) {
-    add(new THREE.CapsuleGeometry(0.04, 0.1, 4, 10), mid, x, -0.07, 0.0, 1, 1, 0.9);                 // side pockets / water bottles
-    add(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 10), brass, x, 0.03, 0.0);                      // their caps
+  add(new THREE.BoxGeometry(0.28, 0.025, 0.1), leather, 0, 0.1, -0.005).rotation.x = -0.1;            // leather trim under the flap
+  add(new THREE.CapsuleGeometry(0.06, 0.09, 4, 10), leather, 0, -0.07, -0.088, 1.5, 1, 0.45);         // leather pocket on the back
+  add(new THREE.BoxGeometry(0.09, 0.012, 0.012), dark, 0, -0.045, -0.104);                            // its slot
+  add(new THREE.CylinderGeometry(0.115, 0.125, 0.03, 14), leather, 0, -0.19, 0, 1.05, 1, 0.7);        // leather base
+  for (const x of [-0.065, 0.065]) {                                                                 // two long straps down the back with buckles
+    add(new THREE.BoxGeometry(0.026, 0.3, 0.01), leather, x, -0.02, -0.09);
+    add(new THREE.BoxGeometry(0.03, 0.02, 0.014), steel, x, 0.04, -0.097);
+    add(new THREE.BoxGeometry(0.03, 0.02, 0.014), steel, x, -0.1, -0.097);
   }
-  const roll = add(new THREE.CylinderGeometry(0.058, 0.058, 0.36, 12), cloth, 0, -0.24, 0.01); roll.rotation.z = Math.PI / 2; // bedroll
-  for (const x of [-0.19, 0.19]) add(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 12), dark, x, -0.24, 0.01).rotation.z = Math.PI / 2;
-  for (const x of [-0.1, 0.1]) { const r = add(new THREE.TorusGeometry(0.06, 0.008, 5, 12), rope, x, -0.24, 0.01); r.rotation.y = Math.PI / 2; }
-  const cup = add(new THREE.CylinderGeometry(0.032, 0.026, 0.05, 10), tin, -0.1, -0.31, 0.05);       // tin cup hanging off the bedroll
-  add(new THREE.TorusGeometry(0.018, 0.004, 4, 8, Math.PI), tin, -0.1, -0.31, 0.083).rotation.y = Math.PI / 2;
-  cup.rotation.z = 0.2;
-  for (const x of [-0.095, 0.095]) {                                                                // shoulder straps over the shoulders and down the chest
-    add(new THREE.BoxGeometry(0.04, 0.03, 0.2), dark, x, 0.15, 0.1);
-    const d = add(new THREE.BoxGeometry(0.04, 0.3, 0.018), dark, x, 0.0, 0.2); d.rotation.x = 0.12;
-    add(new THREE.BoxGeometry(0.044, 0.02, 0.022), brass, x, -0.1, 0.205);
+  for (const x of [-0.17, 0.17]) {                                                                   // metal flasks on both sides
+    add(new THREE.CylinderGeometry(0.04, 0.04, 0.16, 12), steel, x, -0.06, 0.0);
+    add(new THREE.CylinderGeometry(0.03, 0.036, 0.04, 12), brass, x, 0.04, 0.0);
   }
+  const bed = add(new THREE.CylinderGeometry(0.058, 0.058, 0.36, 14), roll, 0, -0.25, 0.0); bed.rotation.z = Math.PI / 2; // bedroll
+  for (const x of [-0.19, 0.19]) add(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 14), dark, x, -0.25, 0.0).rotation.z = Math.PI / 2;
+  for (const x of [-0.1, 0.1]) { const r = add(new THREE.TorusGeometry(0.06, 0.009, 5, 14), tan, x, -0.25, 0.0); r.rotation.y = Math.PI / 2; }
+  for (const x of [-0.1, 0.1]) {                                                                    // wide flat shoulder straps: up from the pack top, over the shoulder, a short drop on the chest hugging the body
+    add(new THREE.BoxGeometry(0.06, 0.022, 0.26), dark, x, 0.19, 0.07).rotation.x = 0.06;
+    add(new THREE.BoxGeometry(0.06, 0.022, 0.12), dark, x, 0.2, 0.24);
+    const d = add(new THREE.BoxGeometry(0.06, 0.2, 0.014), dark, x, 0.11, 0.305); d.rotation.x = 0.05;
+    add(new THREE.BoxGeometry(0.05, 0.026, 0.02), steel, x, 0.02, 0.31);
+  }
+  g.scale.setScalar(RUCKSACK_SCALE);
   return g;
 }
 function resetGear() {
@@ -2230,16 +2258,16 @@ function ensureGear(tpl) {
   // rucksack: parented to the upper-back bone (so it follows the run cycle's body motion), placed once behind the shoulder blades
   const bag = new THREE.Group(), host = sp || tpl.scene;
   const qp = player.getWorldQuaternion(new THREE.Quaternion()), qh = host.getWorldQuaternion(new THREE.Quaternion());
-  const at = host.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, -0.1, -0.15).applyQuaternion(qp));
+  const at = host.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(...RUCKSACK_OFFSET).applyQuaternion(qp));
   bag.scale.setScalar(1 / (host.getWorldScale(_gv).x || 1));
   bag.quaternion.copy(qh).invert().multiply(qp);              // keep it upright and facing like the player at idle
   bag.position.copy(host.worldToLocal(at));
   bag.add(createRucksack());
   // weapons that are not in hand stick out of the bag
-  const sp0 = createSpearHeld(); sp0.scale.setScalar(0.75); sp0.position.set(0.1, -0.04, -0.02); sp0.rotation.set(0.05, 0, -0.3);
-  const bn0 = createBaneGrip(); bn0.scale.setScalar(0.8); bn0.position.set(-0.08, 0.02, -0.02); bn0.rotation.set(0.05, 0, 0.26);
-  const gun0 = createGunHeld(); gun0.rotation.x = Math.PI / 2 - 0.3; const gn0 = new THREE.Group(); gn0.add(gun0); gn0.rotation.y = Math.PI; gn0.position.set(-0.09, 0.0, -0.1); // holstered barrel-down in the back pocket, handle out
-  const tr0 = createTorchStow(THREE); tr0.scale.setScalar(0.85); tr0.position.set(0.19, -0.02, -0.03); tr0.rotation.set(0, 0, -0.12);
+  const sp0 = createSpearHeld(); sp0.scale.setScalar(0.75); sp0.position.set(0.1, -0.04, -0.02).multiplyScalar(RUCKSACK_SCALE); sp0.rotation.set(0.05, 0, -0.3);
+  const bn0 = createBaneGrip(); bn0.scale.setScalar(0.8); bn0.position.set(-0.08, 0.02, -0.02).multiplyScalar(RUCKSACK_SCALE); bn0.rotation.set(0.05, 0, 0.26);
+  const gun0 = createGunHeld(); gun0.rotation.x = Math.PI / 2 - 0.3; const gn0 = new THREE.Group(); gn0.add(gun0); gn0.rotation.y = Math.PI; gn0.position.set(-0.09, 0.0, -0.1).multiplyScalar(RUCKSACK_SCALE); // holstered barrel-down in the back pocket, handle out
+  const tr0 = createTorchStow(THREE); tr0.scale.setScalar(0.85); tr0.position.set(0.19, -0.02, -0.03).multiplyScalar(RUCKSACK_SCALE); tr0.rotation.set(0, 0, -0.12);
   gear.stow = { spear: sp0, bane: bn0, gun: gn0, torch: tr0 };
   for (const k in gear.stow) { bag.add(gear.stow[k]); gear.stow[k].visible = false; }
   host.add(bag); gear.bag = bag; gear.tpl = tpl;
