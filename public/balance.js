@@ -3,7 +3,7 @@
 export const BALANCE = {
   map: {
     scale: 1.5,              // LIVE value: the island is this many times larger than the original 150 m map. Every radius, count and mesh size that depends on island size reads this. client.js sets it from `scales` when a world is built.
-    scales: { forest: 1.5, ruins: 2.0 }, // island size per map (Lost Civilization is the bigger desert island)
+    scales: { forest: 2.2, ruins: 2.8 }, // island size per map (Lost Civilization is the bigger desert island)
     creatureLeash: 75,       // a night creature further than this from the player is moved to a spot spawnRing away (so the big map never leaves the player alone)
     spawnRing: [26, 40],     // night creatures appear this far from the player (min, max metres), on land
     minimapRange: 72,        // metres shown on the minimap (was 60 on the small map)
@@ -136,10 +136,86 @@ export const BALANCE = {
       torch: "Torch found! It lights the night \u2014 but the Warden can see the light too.",
     },
   },
+  zones: {                   // fixed areas on both islands (public/zones.js). a = angle in degrees (x = cos a, z = sin a), r = distance from the island centre in unscaled metres (multiplied by map.scale). The player always starts at (10, 18).
+    pad: { radius: 12, blend: 8 }, // ground is levelled to the area centre height within radius, then blends back over blend metres
+    cliff: { radius: 11, height: 7.5, edge: 4, ramp: 26, rampWidth: 0.6, steepBlock: 1.9 }, // a plateau with a steep face everywhere except one long gentle ramp; slopes steeper than steepBlock stop the player
+    maps: {
+      forest: {
+        shipwreck: { a: 75, r: 66, shore: 0.3, pad: 17 }, // beach where the vehicle wreck and the first supplies are (shore = ground height that counts as dry land)
+        camp: { a: 200, r: 44 },        // abandoned expedition camp: the Battery
+        wreckage: { a: 155, r: 54 },    // crashed vehicle in the forest: the Engine part
+        hidden: { a: 115, r: 54 },      // small hidden cave entrance (the Small cave)
+        settlement: { a: 265, r: 52 },  // old abandoned settlement: the Wheel
+        cliffs: { a: 330, r: 56 },      // cliffs with the big cave entrance (the Deep cave)
+        circle: { a: 40, r: 56 },       // ancient stone circle: the Starter / alternator
+      },
+      ruins: {
+        shipwreck: { a: 75, r: 66, shore: 0.3, pad: 17 },
+        camp: { a: 185, r: 58 },        // oasis camp
+        wreckage: { a: 155, r: 56 },
+        hidden: { a: 120, r: 57 },
+        settlement: { a: 265, r: 56 },  // old sandstone settlement
+        cliffs: { a: 330, r: 58 },      // a mesa
+      },
+    },
+    parts: { camp: "Battery", wreckage: "Engine part", settlement: "Wheel" }, // which area holds which part (BALANCE.parts name); the Fuel component and the Starter are in the caves (BALANCE.caves.parts)
+    text: {
+      found: { shipwreck: "The wreck on the beach", camp: "An abandoned expedition camp", wreckage: "Wreckage in the forest", settlement: "An old abandoned settlement", cliffs: "The cliffs", hidden: "A hidden cave entrance", circle: "An ancient stone circle" },
+      sealed: "The entrance is sealed. Something heavy blocks the way — maybe later.",
+      sealedLabel: "[E] Examine the entrance",
+      flashlightLabel: "[E] Search the crate", flashlight: "A flashlight! It will light the dark places.", crateEmpty: "Nothing else useful in the crate.",
+    },
+    names: {                 // shown next to the area marker on the minimap and compass (places only; food, water and weapons are not labelled)
+      forest: { shipwreck: "Beach wreck", camp: "Camp", wreckage: "Wreckage", settlement: "Settlement", cliffs: "Cliffs", hidden: "Hidden cave", circle: "Stone circle" },
+      ruins: { shipwreck: "Beach wreck", camp: "Oasis camp", wreckage: "Wreckage", settlement: "Old village", cliffs: "Mesa", hidden: "Hidden cave" },
+    },
+    exitName: "Vehicle",    // label on the exit marker (the broken vehicle next to the beach wreck)
+    discoverRadius: 15,      // metres: the first time you get this close, the area is announced
+  },
+  caves: {                   // three caves under the island (public/caves.js). Each is a separate dark level far away from the island; the player is moved there and back.
+    cell: 1.8,               // metres per grid cell
+    scale: 2,                // every cell of a plan becomes scale x scale cells: tunnels are at least 2 cells (3.6 m) wide and the chambers are big
+    origin: { x: 4000, z: 4000, gap: 300 }, // where the caves live in the world (far outside the island); cave i starts at x + i * gap
+    radius: 0.4,             // the player is kept this far from the walls
+    entrances: { hidden: "cave1", cliffs: "cave2" }, // island entrance -> cave. Cave 3 is reached by the ancient stairs at the far end of Cave 2
+    parts: { cave2: "Fuel component", cave3: "Starter / alternator" }, // which cave holds which vehicle part (Cave 1 holds the can of fuel)
+    flash: { color: 0xfff1d2, intensity: 170, range: 50, angle: 0.55, penumbra: 0.55, key: "l" }, // the flashlight (key L): one SpotLight created once
+    sky: { hemi: 0.3, fogDensity: 0.02, fogColor: 0x1c130b }, // dim warm brown ambient: shapes are readable, the flashlight and lanterns do the rest
+    lamps: { count: 3, color: 0xffa24d, intensity: 15, range: 11, near: 20 }, // lantern light pool: the nearest lanterns glow (lights are created once)
+    loot: { medkit: 35, wood: 8, ammo: 6, supplies: { food: 3, water: 3 } }, // one-off finds in the caves (server action cave_loot). A medkit goes into the backpack (key G heals), the rest is used at once
+    fadeMs: 380,             // black fade when going in or out
+    names: { cave1: "Small cave", cave2: "Deep cave", cave3: "Ancient cave" },
+    drip: { minSecs: 2.5, maxSecs: 6 },              // dripping water sound
+    rumble: { minSecs: 16, maxSecs: 34 },            // Cave 2: something large moves somewhere in the dark
+    text: {
+      enter: "[E] Enter the cave", exit: "[E] Leave the cave", down: "[E] Go down the ancient stairs", up: "[E] Climb the stairs back up",
+      needLight: "It is pitch dark in there. You need a light \u2014 the flashlight from the beach, or a torch.",
+      flashOn: "Flashlight on", flashOff: "Flashlight off", noFlash: "You do not have a flashlight yet.",
+      pool: "[E] Drink from the pool", mushroom: "[E] Pick the cave mushrooms", mushroomTaken: "Pale cave mushrooms. Edible, probably.", crate: "[E] Open the old crate", crateTaken: "Old supplies: some food and water.",
+      note: "[E] Read the note", door: "[E] Examine the stone door", doorText: "A huge stone door covered in symbols. It does not move. There must be a key, or a mechanism, somewhere.",
+      exhausted: "Too exhausted \u2014 rest a moment",
+      notes: {
+        cave1: "Scratched on the wall: \"Marks like these are carved all over the island. The deeper cave is by the cliffs.\"",
+        cave2a: "A torn journal page: \"Something big lives down here. The footprints are twice the size of a man.\"",
+        cave2b: "Destroyed equipment, claw marks in the stone. Something tore this camp apart.",
+        cave3: "A carved tablet: \"Those who guard the heart of the island were not always monsters.\"",
+      },
+      medkit: "[E] Take the medkit", medkitTaken: "Medkit taken. Press G to heal.", medkitUsed: "Medkit used: +35 health.", medkitNone: "You have no medkit.", medkitFull: "You are already at full health.", wood: "[E] Take the old timbers", woodTaken: "Old timbers: +8 wood.", ammo: "[E] Take the ammo box", ammoTaken: "Flare ammo found!",
+      fuelcan: "[E] Take the can of fuel", fuelcanTaken: "A can of fuel! The vehicle will need it.",
+      pack: "[E] Search the backpack", packTaken: "Supplies: some food and water.", gun: "[E] Take the old flare gun", gunTaken: "An old flare gun, still loaded.", gunAmmo: "[E] Take the spare flares",
+      rumble: "Something large moves in the dark\u2026",
+    },
+  },
+  vehicle: {                 // the escape car and the causeway it drives out on (public/client.js)
+    bridgeLength: 300,       // metres of causeway leading off the island from the car
+    bridgeWidth: 7,
+    maxSpeed: 24, accel: 9, brake: 14, steer: 5.5, // m/s, m/s^2, m/s^2, m/s of sideways movement at speed
+    text: { drive: "Hold W to drive, A / D to steer. Follow the causeway out of the island!", back: "The storm wrecks the car on the causeway and drags you back to shore…", needFuel: "The car needs fuel \u2014 find a can of fuel first.", needParts: "Need all parts before you can build the car" },
+  },
   huts: {                    // 3 small huts: storm shelter, supply hut (food + water), cache hut (ammo + a note that marks the spade). public/terrain-visuals.js
     count: 3, tries: 900, ringMin: 16, ringMax: 62, spawn: { x: 10, z: 18 },
     minLandHeight: 0.8, maxSlope: 0.7,          // flat, dry ground under the whole footprint
-    fromSpawn: 12, fromPickups: 8, fromTrees: 6, fromRocks: 4, fromWater: 8, apart: 26, // metres
+    fromSpawn: 12, fromZone: 22, fromPickups: 8, fromTrees: 6, fromRocks: 4, fromWater: 8, apart: 26, // metres
     size: { w: 4.4, d: 3.8, wallH: 2.3, wallT: 0.3, door: 1.4 },
     cacheAmmo: 6, supplies: { food: 2, water: 2 },
     text: {

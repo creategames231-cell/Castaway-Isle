@@ -53,8 +53,8 @@ export function setup(players) {
     playerId: players[0],
     day: 1, time: B.time.startTime, isNight: false, nightIn: nightInSecs(1, B.time.startTime),
     health: 100, stamina: 100, hunger: 100, thirst: 100,
-    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, hasSpear: false, boatBuilt: false, ammo: 0,
-    clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [],
+    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, hasSpear: false, boatBuilt: false, hasFuel: false, ammo: 0,
+    clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], medkits: 0,
     level: 1, map: "forest", levelLocked: false,
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
@@ -117,9 +117,22 @@ export function validateAction(state, playerId, action) {
       if (typeof action.id !== "string" || !action.id) return { ok: false, error: "id required" };
       if ((state.hutsLooted || []).includes(action.id)) return { ok: false, error: "already looted" };
       return { ok: true };
+    case "find_fuel": // the can of fuel the escape car needs (found in a cave)
+      if (state.hasFuel) return { ok: false, error: "already have fuel" };
+      return { ok: true };
+    case "use_medkit": // heal with a medkit carried in the backpack
+      if (!(state.medkits > 0)) return { ok: false, error: "no medkit" };
+      if (state.health >= 100) return { ok: false, error: "already healthy" };
+      return { ok: true };
+    case "cave_loot": // one-off finds in the caves: medkit, old timbers, ammo, a backpack of supplies
+      if (typeof action.id !== "string" || !action.id) return { ok: false, error: "id required" };
+      if (!["medkit", "wood", "ammo", "supplies"].includes(action.kind)) return { ok: false, error: "unknown loot" };
+      if ((state.caveLooted || []).includes(action.id)) return { ok: false, error: "already looted" };
+      return { ok: true };
     case "build_boat":
       if (state.boatBuilt) return { ok: false, error: "already built" };
       if (state.artifactsFound < state.artifactsTotal) return { ok: false, error: "missing parts" };
+      if (!state.hasFuel) return { ok: false, error: "no fuel" };
       return { ok: true };
     case "board_boat":
       if (!state.boatBuilt) return { ok: false, error: "no boat" };
@@ -248,7 +261,7 @@ export function applyAction(state, playerId, action) {
     const part = B.parts[parseInt(String(action.id).split("-")[1], 10)]; // part-0..4: Battery, Engine part, Wheel, Fuel component, Starter / alternator
     const what = part ? "the " + part.name : "a " + nmap.partWord;
     if (s.artifactsFound >= s.artifactsTotal) {
-      s.message = "Found " + what + ". All parts found! Get to the exit and construct your escape.";
+      s.message = "Found " + what + ". All parts found!" + (s.hasFuel ? " Get to the car on the beach and build it." : " You still need a can of fuel.");
     } else {
       s.message = "Found " + what + " (" + s.artifactsFound + "/" + s.artifactsTotal + ").";
     }
@@ -286,18 +299,35 @@ export function applyAction(state, playerId, action) {
     s.message = "Found food and water in a hut.";
     return s;
   }
+  if (action.type === "find_fuel") {
+    s.hasFuel = true; s.message = s.artifactsFound >= s.artifactsTotal ? "A can of fuel! You have everything: build the car at the beach." : "A can of fuel! The car will need it.";
+    return s;
+  }
+  if (action.type === "use_medkit") {
+    s.medkits = s.medkits - 1; s.health = clamp(s.health + B.caves.loot.medkit, 0, 100); s.message = "Medkit used: +" + B.caves.loot.medkit + " health.";
+    return s;
+  }
+  if (action.type === "cave_loot") {
+    const L = B.caves.loot;
+    s.caveLooted = [...(s.caveLooted || []), action.id];
+    if (action.kind === "medkit") { s.medkits = (s.medkits || 0) + 1; s.message = "Medkit taken. Press G to heal."; }
+    else if (action.kind === "wood") { s.wood = (s.wood || 0) + L.wood; s.message = "Old timbers: +" + L.wood + " wood."; }
+    else if (action.kind === "ammo") { s.ammo = (s.ammo || 0) + L.ammo; s.message = "Found " + L.ammo + " rounds of ammo (" + s.ammo + " total)."; }
+    else { s.food = (s.food || 0) + L.supplies.food; s.water = (s.water || 0) + L.supplies.water; s.message = "Supplies: +" + L.supplies.food + " food, +" + L.supplies.water + " water."; }
+    return s;
+  }
   if (action.type === "build_boat") {
     s.boatBuilt = true;
-    s.message = "It's built. Board it when you are ready to leave.";
+    s.message = "The car is built. Get in and drive out along the causeway.";
     return s;
   }
   if (action.type === "board_boat") {
     if (s.level === 3) {
-      s.message = "You climb aboard, but Storm's Fury tears the boat apart before you clear the reef.";
+      s.message = "You floor it, but Storm's Fury wrecks the car on the causeway before you get off the island.";
       return s;
     }
     s.gameOver = true; s.win = true;
-    s.message = "You set sail and escaped Castaway Isle!";
+    s.message = "You drove off the island and escaped Castaway Isle!";
     return s;
   }
   return s;

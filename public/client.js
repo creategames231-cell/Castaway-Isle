@@ -7,7 +7,9 @@ import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postpro
 import { BALANCE as B } from "/balance.js";
 let MAP_S = B.map.scale; // island size multiplier: set per map in buildWorld (balance.js map.scales)
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
-import { syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain-visuals.js";
+import { initCaves, buildCaves, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, CAVE } from "/caves.js";
+import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, zoneTintAt, ZN } from "/zones.js";
+import { setOutdoorsVisible, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain-visuals.js";
 import { initWarden, updateWarden, resetWarden, hitWarden, createBaneHeld, debugPlaceWarden, wardenDebug } from "/warden.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
@@ -82,7 +84,8 @@ function forestHeight(x, z) {
   return Math.max(h, -1.6);
 }
 function ruinsHeight(x, z) { return ruinsTerraceHeight(x, z); } // stepped terraces, stairs and walls: see terrain-visuals.js
-function islandHeight(x, z) { return G.map === "ruins" ? ruinsHeight(x, z) : forestHeight(x / MAP_S, z / MAP_S); } // forest: the same island shape, stretched. ruins: terrace radii are scaled inside terrain-visuals.js
+function islandHeight(x, z) { if (G.inCave) return 0; return zoneHeightMod(x, z, baseIslandHeight(x, z)); } // the natural terrain plus the levelled pads under the areas and the cliff plateau (zones.js)
+function baseIslandHeight(x, z) { return G.map === "ruins" ? ruinsHeight(x, z) : forestHeight(x / MAP_S, z / MAP_S); } // forest: the same island shape, stretched. ruins: terrace radii are scaled inside terrain-visuals.js
 // Deterministic value noise (does NOT touch the seeded rnd() used for object placement,
 // so adding terrain variety never shifts where trees/water/parts spawn).
 function hash2(ix, iz) {
@@ -112,7 +115,7 @@ function pathFactor(x, z) {
   return m * smooth01(4, 9, r) * (1 - smooth01(56, 63, r));
 }
 function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
-const _tc = { a: new THREE.Color(), b: new THREE.Color(), out: new THREE.Color() };
+const _tc = { a: new THREE.Color(), b: new THREE.Color(), out: new THREE.Color() }, _zt = new THREE.Color();
 const FOREST_PAL = {
   sand: new THREE.Color(0xe6d699), wet: new THREE.Color(0xb9a671),
   g1: new THREE.Color(0x66b24e), g2: new THREE.Color(0x4e9a3e), g3: new THREE.Color(0x3d8535), dry: new THREE.Color(0x86ad50), deep: new THREE.Color(0x3f8a38),
@@ -138,6 +141,7 @@ function terrainColor(mapId, h, x, z) {
     out.lerp(P.paved, path * 0.75);
     out.lerp(P.rock, Math.max(smooth01(0.66, 0.8, n2) * 0.8, smooth01(0.5, 0.9, slope) * 0.7));
     out.lerp(P.moss, smooth01(0.74, 0.88, fbm(x * 0.15 + 90, z * 0.15 + 33)) * 0.55 * (1 - path));
+    { const zw = zoneTintAt(x, z, _zt); if (zw > 0) out.lerp(_zt, zw); } // each area has its own ground colour
     return out;
   }
   const P = FOREST_PAL;
@@ -152,6 +156,7 @@ function terrainColor(mapId, h, x, z) {
   out.lerp(detail > 0.5 ? P.dirt : P.dirt2, path * 0.85);
   const rockness = Math.max(smooth01(0.66, 0.8, fbm(x * 0.3 + 50, z * 0.3 - 8)) * smooth01(0.6, 1.4, h), smooth01(0.45, 0.85, slope) * 0.9);
   out.lerp(detail > 0.55 ? P.rock2 : P.rock, rockness * (1 - path));
+  { const zw = zoneTintAt(x, z, _zt); if (zw > 0) out.lerp(_zt, zw); } // each area has its own ground colour
   return out;
 }
 
@@ -1195,7 +1200,7 @@ function placeNode(type, radiusMin, radiusMax, factory) {
     const a = rnd() * Math.PI * 2, r = radiusMin + rnd() * (radiusMax - radiusMin);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const h = islandHeight(x, z);
-    if (h < 0.15) continue;
+    if (h < 0.15 || zoneBlocked(x, z)) continue;
     const mesh = factory();
     mesh.position.set(x, h, z);
     scene.add(mesh);
@@ -1208,7 +1213,7 @@ function placeDecor(radiusMin, radiusMax, factory) {
     const a = rnd() * Math.PI * 2, r = radiusMin + rnd() * (radiusMax - radiusMin);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const h = islandHeight(x, z);
-    if (h < 0.1) continue;
+    if (h < 0.1 || zoneBlocked(x, z)) continue;
     const mesh = factory();
     mesh.position.set(x, h, z);
     scene.add(mesh); decor.push(mesh);
@@ -1220,7 +1225,7 @@ function placeArtifact(id, factory, sector) { // sector: {a0, a1, r0, r1} (angle
     const a = sector ? sector.a0 + rnd() * (sector.a1 - sector.a0) : rnd() * Math.PI * 2, r = (sector ? sector.r0 + rnd() * (sector.r1 - sector.r0) : 6 + rnd() * 58) * MAP_S;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const h = islandHeight(x, z);
-    if (h < 0.15) continue;
+    if (h < 0.15 || zoneBlocked(x, z)) continue;
     const mesh = (factory || createArtifact)();
     mesh.position.set(x, h, z);
     scene.add(mesh);
@@ -1247,6 +1252,7 @@ function addScatter(name, geo, mat, count, place, tint) {
   for (let tries = 0; n < count && tries < count * 14; tries++) {
     const a = srnd() * Math.PI * 2, r = Math.sqrt(srnd()) * 66 * MAP_S;
     const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+    if (Math.hypot(islandHeight(x + 1, z) - h, islandHeight(x, z + 1) - h) > 1.1 || (name === "rocks" && zoneBlocked(x, z))) continue; // nothing grows on a cliff face; no loose rocks inside the landmarks
     const spec = place(x, z, h);
     if (!spec) continue;
     const k = spec.cluster || 1;
@@ -1351,6 +1357,8 @@ function buildWorld(mapId) {
   resetWarden();
   resetTorch();
   resetHuts();
+  resetZones();
+  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none";
   scars.length = 0;
   if (island) scene.remove(island);
   if (player) scene.remove(player);
@@ -1358,9 +1366,10 @@ function buildWorld(mapId) {
   gunPickup = null;
   for (const ab of ammoBoxes) scene.remove(ab.mesh);
   ammoBoxes.length = 0;
-  if (boatSpot) { scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); if (boatSpot.beacon) scene.remove(boatSpot.beacon); if (boatSpot.pillar) scene.remove(boatSpot.pillar); }
+  if (boatSpot) { if (boatSpot.bridge) scene.remove(boatSpot.bridge.group); scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); if (boatSpot.beacon) scene.remove(boatSpot.beacon); if (boatSpot.pillar) scene.remove(boatSpot.pillar); }
   boatSpot = null;
 
+  layoutZones(mapId, baseIslandHeight); // fixed areas + levelled pads + the cliff plateau: before the terrain mesh is built (islandHeight includes them from here on)
   const size = 150 * MAP_S, seg = Math.round(190 * MAP_S * 0.9); // ~1 m vertex spacing (was 0.83 m; finer mesh = smoother slopes)
   const geo = new THREE.PlaneGeometry(size, size, seg, seg);
   geo.rotateX(-Math.PI / 2);
@@ -1388,7 +1397,7 @@ function buildWorld(mapId) {
       const r = (28 + rnd() * 22) * MAP_S;
       x = Math.cos(a) * r; z = Math.sin(a) * r;
       h = islandHeight(x, z);
-      if (h > 0.3) break;
+      if (h > 0.3 && !zoneBlocked(x, z)) break;
     }
     const pos = new THREE.Vector3(x, h, z);
     const flagMesh = createTentFlag(); flagMesh.position.copy(pos); scene.add(shadowify(flagMesh));
@@ -1400,6 +1409,8 @@ function buildWorld(mapId) {
     campSpots.push({ id: i, pos, flag: flagMesh, tent: tentMesh, fire: fireLight });
   }
 
+  buildCaves(mapId); // the three caves, far from the island
+  buildZones(mapId); // landmarks: wreck, camp, wreckage, settlement, stone circle, sealed cave entrances
   player = createPlayer();
   const startH = islandHeight(10, 18);
   player.position.set(10, startH, 18);
@@ -1436,14 +1447,16 @@ function buildWorld(mapId) {
   const sectorOffset = rnd() * Math.PI * 2; // the five parts sit in five different directions, from near the start (battery) to far away (starter)
   for (let i = 0; i < 5; i++) {
     const pd = B.parts[i], ring = isRuins && pd.ringRuins ? pd.ringRuins : pd.ring, a0 = sectorOffset + (i / 5) * Math.PI * 2;
-    placeArtifact("part-" + i, () => createVehiclePart(i), { a0, a1: a0 + (Math.PI * 2) / 5 * 0.8, r0: ring[0], r1: ring[1] });
+    const at = partSpot(pd.name) || cavePartSpot(pd.name); // Battery: abandoned camp, Engine part: wreckage, Wheel: settlement, Fuel component: cliffs, Starter: stone circle (forest)
+    if (at) { const mesh = createVehiclePart(i); mesh.position.copy(at); scene.add(mesh); artifacts.push({ mesh, id: "part-" + i, pos: at.clone() }); }
+    else placeArtifact("part-" + i, () => createVehiclePart(i), { a0, a1: a0 + (Math.PI * 2) / 5 * 0.8, r0: ring[0], r1: ring[1] });
   }
 
   for (let tries = 0; tries < 60; tries++) {
     const a = rnd() * Math.PI * 2, r = (8 + rnd() * 55) * MAP_S;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const h = islandHeight(x, z);
-    if (h < 0.15) continue;
+    if (h < 0.15 || zoneBlocked(x, z)) continue;
     const mesh = createGunPickup();
     mesh.position.set(x, h, z);
     addPickupBeam(mesh, 0xff9f43);
@@ -1465,7 +1478,7 @@ function buildWorld(mapId) {
       const a = rnd() * Math.PI * 2, r = (6 + rnd() * 56) * MAP_S;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       const h = islandHeight(x, z);
-      if (h < 0.15) continue;
+      if (h < 0.15 || zoneBlocked(x, z)) continue;
       const mesh = createAmmoBox();
       mesh.position.set(x, h, z);
       addPickupBeam(mesh, 0x7dff6b, true);
@@ -1476,7 +1489,8 @@ function buildWorld(mapId) {
   }
 
   let bx = 0, bz = 60 * MAP_S, bFound = false;
-  for (let tries = 0; tries < 60; tries++) {
+  if (ZN.vehicle) { bx = ZN.vehicle.x; bz = ZN.vehicle.z; bFound = true; }
+  for (let tries = 0; tries < 60 && !bFound; tries++) {
     const a = rnd() * Math.PI * 2, r = (56 + rnd() * 8) * MAP_S;
     bx = Math.cos(a) * r; bz = Math.sin(a) * r;
     const bh2 = islandHeight(bx, bz);
@@ -1484,8 +1498,7 @@ function buildWorld(mapId) {
   }
   const bh = bFound ? islandHeight(bx, bz) : Math.max(islandHeight(bx, bz), 0.3);
   const bPos = new THREE.Vector3(bx, bh, bz);
-  const frameFactory = isRuins ? createCarFrame : createBoatFrame;
-  const vehicleFactory = isRuins ? createCar : createBoat;
+  const frameFactory = createCarFrame, vehicleFactory = createCar; // the escape vehicle is a car on both islands
   const bFrame = frameFactory(); bFrame.position.copy(bPos); scene.add(shadowify(bFrame));
   const bBoat = vehicleFactory(); bBoat.position.copy(bPos); bBoat.visible = false; scene.add(shadowify(bBoat));
   const bBeacon = createBoatBeacon();
@@ -1494,11 +1507,12 @@ function buildWorld(mapId) {
   scene.add(bBeacon);
   const bPillar = createExitPillar(); bPillar.position.copy(bPos); scene.add(bPillar);
   boatSpot = { pos: bPos, frame: bFrame, boat: bBoat, beacon: bBeacon, pillar: bPillar };
+  boatSpot.bridge = buildCauseway(bPos); // the road out of the island
   buildScatter(mapId);
   const hutClear = placeHuts(); // after the rocks exist (so huts avoid them), before the grass pass (so it keeps off the footprints)
   enhanceTerrain({
     THREE, scene, island, islandHeight, pathFactor, fbm, smooth01, mapId, scatter, sun, hemi, camera, ocean, nodes, pillarSpots, woodCharges: B.wood.chargesPerTree, artifacts, campSpots,
-    extraClear: [gunPickup && gunPickup.pos, ...ammoBoxes.map((a) => a.pos), boatSpot && boatSpot.pos, ...hutClear].filter(Boolean)
+    extraClear: [gunPickup && gunPickup.pos, ...ammoBoxes.map((a) => a.pos), boatSpot && boatSpot.pos, ...hutClear, ...zoneClearPoints()].filter(Boolean)
   });
 }
 
@@ -1557,39 +1571,6 @@ function createBoatBeacon() {
   return g;
 }
 
-function createCarFrame() {
-  const g = new THREE.Group();
-  const metal = new THREE.MeshStandardMaterial({ color: 0x6b6a62, roughness: 0.7, metalness: 0.3 });
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.15, 1.3), metal);
-  chassis.position.y = 0.35;
-  g.add(chassis);
-  for (let i = 0; i < 4; i++) {
-    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.08, 6, 10), new THREE.MeshStandardMaterial({ color: 0x222222 }));
-    wheel.rotation.y = Math.PI / 2;
-    wheel.position.set(i < 2 ? -1 : 1, 0.32, i % 2 === 0 ? -0.65 : 0.65);
-    g.add(wheel);
-  }
-  return g;
-}
-function createCar() {
-  const g = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x8a4030, roughness: 0.55, metalness: 0.3 });
-  const lower = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.6, 1.3), bodyMat);
-  lower.position.y = 0.6;
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.55, 1.2), bodyMat);
-  cabin.position.set(-0.1, 1.05, 0);
-  const glass = new THREE.MeshStandardMaterial({ color: 0x9fd1ff, transparent: true, opacity: 0.5 });
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.4, 1.1), glass);
-  windshield.position.set(-0.1, 1.05, 0);
-  g.add(lower, cabin, windshield);
-  for (let i = 0; i < 4; i++) {
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.25, 12), new THREE.MeshStandardMaterial({ color: 0x1a1a1a }));
-    wheel.rotation.z = Math.PI / 2;
-    wheel.position.set(i < 2 ? -1 : 1, 0.32, i % 2 === 0 ? -0.7 : 0.7);
-    g.add(wheel);
-  }
-  return g;
-}
 // A point on land B.map.spawnRing metres from the player (the old fixed 20-38 m ring around the island centre would leave a player at the far edge of the bigger island alone).
 function placeCreatureNear(c) {
   const R = B.map.spawnRing, px = player ? player.position.x : 10, pz = player ? player.position.z : 18;
@@ -1702,9 +1683,18 @@ function updateGuards(dt) {
 // Getters because player / boatSpot / gunPickup are re-assigned on every world rebuild.
 const radarExtra = [];
 initTorch({ // buried torch + hidden spade (terrain-visuals.js)
-  THREE, scene, G, islandHeight, campSpots, ammoBoxes, artifacts, creatures, guards, radarExtra, nodes, decor, scatter, send,
+  THREE, scene, G, islandHeight, campSpots, ammoBoxes, artifacts, creatures, guards, radarExtra, nodes, decor, scatter, send, zoneCentres,
   get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
   pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n),
+});
+initZones({ // fixed areas (zones.js)
+  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave,
+  get player() { return player; },
+});
+initCaves({ // the three caves (caves.js)
+  THREE, scene, G, ammoBoxes, pushToast, playTone, playNoiseBurst, send, islandHeight,
+  entrance: (k) => ZN.entrances.find((e) => e.key === k),
+  get player() { return player; },
 });
 initWarden({
   THREE, scene, G, SAFE_RADIUS, islandHeight, campSpots, ammoBoxes, artifacts, radar: radarExtra,
@@ -1779,6 +1769,7 @@ function updateCamera() {
   let camX = player.position.x - Math.sin(G.yaw) * Math.cos(G.pitch) * distance;
   let camZ = player.position.z - Math.cos(G.yaw) * Math.cos(G.pitch) * distance;
   let camY = player.position.y - (G.jumpY || 0) * 0.6 + height + Math.sin(G.pitch) * distance * 0.6 + 1.2;
+  if (G.inCave) { const pc = caveCameraPull(player.position.x, player.position.z, camX, camZ); camX = pc[0]; camZ = pc[1]; camY = Math.min(camY, caveHeight() - 0.3); } // tunnels are tight: pull the camera in, keep it under the ceiling
   const now = performance.now();
   if (G.shakeUntil && now < G.shakeUntil) {
     const remain = (G.shakeUntil - now) / 420;
@@ -1876,13 +1867,17 @@ function updateMovement(dt) {
     const sp = Math.hypot(vel.x, vel.z);
     if (sp > speed * 0.5) { vel.x *= speed * 0.5 / sp; vel.z *= speed * 0.5 / sp; }
   }
+  const prevX = player.position.x, prevZ = player.position.z;
   player.position.x += vel.x * dt; player.position.z += vel.z * dt;
+  if (cliffClamp(player.position, prevX, prevZ)) { vel.x = (player.position.x - prevX) / Math.max(dt, 1e-3); vel.z = (player.position.z - prevZ) / Math.max(dt, 1e-3); } // cliff face: only the ramp is walkable
+  if (G.inCave && caveClamp(player.position, prevX, prevZ)) { vel.x = vel.z = 0; } // cave walls
   hutCollide(player.position, 0.35); // hut walls (the doorway is open)
   if (performance.now() < (G.lungeUntil || 0)) {
     const lx = player.position.x + forward.x * 6 * dt, lz = player.position.z + forward.z * 6 * dt;
     if (islandHeight(lx, lz) > -0.4) { player.position.x = lx; player.position.z = lz; }
   }
   shoreLimit(player.position, vel, islandHeight, dt); // soft push-back at the waterline
+  if (G.inCave) caveClamp(player.position, prevX, prevZ);
   const h = islandHeight(player.position.x, player.position.z);
   if (h < -1.1) player.position.multiplyScalar(0.985);
   // jump: simple ballistic arc on top of the ground height (about 1 m high, 0.7 s in the air)
@@ -1994,7 +1989,7 @@ function updateInteraction() {
     promptEl.textContent = G.nearAmmo.label ? (typeof G.nearAmmo.label === "function" ? G.nearAmmo.label() : G.nearAmmo.label) : G.nearAmmo.isWardenCache ? "[E] Open Warden's Cache (+" + G.nearAmmo.amount + ")" : "[E] Pick Up Ammo (+5)";
     promptEl.style.display = "block";
   } else if (G.nearBoat) {
-    promptEl.textContent = G.map === "ruins" ? "[E] Drive Away and Escape" : "[E] Set Sail and Escape";
+    promptEl.textContent = "[E] Get in and drive away";
     promptEl.style.display = "block";
   } else if (G.nearNode) {
     const label = { wood: "Gather Wood", food: "Gather Food", water: "Collect Water" }[G.nearNode.type];
@@ -2006,8 +2001,8 @@ function updateInteraction() {
     promptEl.style.display = "block";
   } else if (G.nearBoatSpot && G.view) {
     const found = G.view.artifactsFound, total = G.view.artifactsTotal;
-    const label = G.map === "ruins" ? "Construct Car" : "Construct Boat";
-    promptEl.textContent = found >= total ? "[B] " + label + " — Ready!" : "[B] " + label + " (parts " + found + "/" + total + ")";
+    const ready = found >= total && G.view.hasFuel;
+    promptEl.textContent = ready ? "[B] Build the car \u2014 ready!" : "[B] Build the car (parts " + found + "/" + total + ", fuel " + (G.view.hasFuel ? 1 : 0) + "/1)";
     promptEl.style.display = "block";
   } else {
     promptEl.style.display = "none";
@@ -2151,6 +2146,64 @@ function toggleHolster() {
   playTone({ freq: G.holstered ? 420 : 560, type: "triangle", duration: 0.08, gain: 0.2, slideTo: G.holstered ? 300 : 760 });
   showHint(G.holstered ? "Weapon put away \u2014 [H] to draw" : WEAPON_NAMES[activeWeapon(v)] + " in hand");
 }
+function useMedkit() { // key G: heal with a medkit from the backpack
+  const v = G.view; if (!v || v.gameOver) return;
+  if (!(v.medkits > 0)) { pushToast(B.caves.text.medkitNone, true); sfxDenied(); return; }
+  if (v.health >= 100) { pushToast(B.caves.text.medkitFull, true); return; }
+  send({ type: "action", action: { type: "use_medkit" } }); pushToast(B.caves.text.medkitUsed, true); playTone({ freq: 520, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 880 });
+}
+// ── Big map: key M, or click the minimap ───────────────────────────────────────────────────────────────────────
+const bigEl = document.getElementById("bigmap"), bigCv = document.getElementById("bigmapCanvas"), bigCtx = bigCv ? bigCv.getContext("2d") : null;
+let bigTerrain = null;
+function buildBigTerrain() { // the whole island painted once (height shading + the same ground colours as the world)
+  const N = 300, cv = document.createElement("canvas"); cv.width = cv.height = N;
+  const c = cv.getContext("2d"), img = c.createImageData(N, N), half = 75 * MAP_S, sv = G.inCave; G.inCave = null;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = (i / (N - 1) - 0.5) * 2 * half, z = (j / (N - 1) - 0.5) * 2 * half, h = islandHeight(x, z), o = (j * N + i) * 4;
+    let r, g, b;
+    if (h < -0.2) { const d = Math.min(1, (-0.2 - h) / 1.4); r = 26 - 10 * d; g = 86 - 24 * d; b = 128 - 24 * d; }
+    else { const col = terrainColor(G.map, h, x, z), sh = THREE.MathUtils.clamp(1 + (islandHeight(x - 2, z - 2) - islandHeight(x + 2, z + 2)) * 0.11, 0.72, 1.3); r = Math.min(255, col.r * 255 * sh); g = Math.min(255, col.g * 255 * sh); b = Math.min(255, col.b * 255 * sh); }
+    img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
+  }
+  G.inCave = sv; c.putImageData(img, 0, 0); bigTerrain = cv;
+}
+function mapLabel(ctx, text, x, y, color) { ctx.font = "bold 15px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = color || "#fff3d2"; ctx.strokeText(text, x, y); ctx.fillText(text, x, y); }
+function drawBigMap() {
+  if (!bigCtx || !player) return;
+  const ctx = bigCtx, W = bigCv.width, px = player.position.x, pz = player.position.z;
+  const arrow = (x, y) => { ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI - G.yaw); ctx.fillStyle = "#c8fa4b"; ctx.strokeStyle = "rgba(0,0,0,0.8)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(9, 10); ctx.lineTo(-9, 10); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); };
+  ctx.clearRect(0, 0, W, W);
+  if (G.inCave) { // underground: the plan of the cave you are in
+    const def = CAVE.current; ctx.fillStyle = "#120d09"; ctx.fillRect(0, 0, W, W); if (!def) return;
+    const cs = W / Math.max(def.g.w, def.g.h), sc = cs / B.caves.cell; ctx.fillStyle = "rgba(214,190,150,0.55)";
+    for (let j = 0; j < def.g.h; j++) for (let i = 0; i < def.g.w; i++) if (def.g.c[j * def.g.w + i]) ctx.fillRect(i * cs, j * cs, cs + 0.6, cs + 0.6);
+    for (const e of ammoBoxes) if (e.caveKey === def.key && e.isExit) { const ex = (e.pos.x - def.ox) * sc, ez = (e.pos.z - def.oz) * sc; drawIcon(ctx, "zone", ex, ez, 9); mapLabel(ctx, "Exit", ex, ez + 11); }
+    arrow((px - def.ox) * sc, (pz - def.oz) * sc); mapLabel(ctx, caveName(), W / 2, 8); return;
+  }
+  if (!bigTerrain) buildBigTerrain();
+  ctx.drawImage(bigTerrain, 0, 0, W, W);
+  const half = 75 * MAP_S, tx = (x) => (x / half * 0.5 + 0.5) * W, tz = (z) => (z / half * 0.5 + 0.5) * W;
+  for (const n of nodes) if (n.type === "water") drawIcon(ctx, "water", tx(n.pos.x), tz(n.pos.z), 7);
+  for (const h of hutsInfo()) { drawIcon(ctx, "hut", tx(h.x), tz(h.z), 8); mapLabel(ctx, "Hut", tx(h.x), tz(h.z) + 9); }
+  for (const k in ZN.spots) { // named places
+    if (k === "shipwreck" || false) continue;
+    const s = ZN.spots[k]; drawIcon(ctx, "zone", tx(s.x), tz(s.z), 9); mapLabel(ctx, zoneName(k), tx(s.x), tz(s.z) + 11);
+  }
+  if (boatSpot) { drawIcon(ctx, "exit", tx(boatSpot.pos.x), tz(boatSpot.pos.z), 12); mapLabel(ctx, B.zones.exitName, tx(boatSpot.pos.x), tz(boatSpot.pos.z) + 13, "#ffd9a0"); }
+  for (const p of EX.foundParts) drawIcon(ctx, "part", tx(p.x), tz(p.z), 8);
+  const built = (G.view && G.view.shelters) || [];
+  for (const sp of campSpots) if (built.includes(sp.id)) drawIcon(ctx, "shelter", tx(sp.pos.x), tz(sp.pos.z), 8);
+  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "torch") { drawIcon(ctx, "torch", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Torch", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffd9a0"); }
+  arrow(tx(px), tz(pz));
+}
+function toggleBigMap(force) {
+  const open = force !== undefined ? force : !G.mapOpen;
+  if (open && (!G.view || !player || G.paused || G.escaping)) return;
+  G.mapOpen = open; if (bigEl) bigEl.style.display = open ? "flex" : "none";
+  if (open) { if (document.exitPointerLock) document.exitPointerLock(); drawBigMap(); }
+}
+if (bigEl) bigEl.addEventListener("click", () => toggleBigMap(false));
+{ const mm = document.getElementById("minimap"); if (mm) { mm.addEventListener("click", (e) => { e.stopPropagation(); toggleBigMap(); }); mm.addEventListener("mousedown", (e) => e.stopPropagation()); } }
 function toggleTorchStow() {
   if (!G.view || !G.hasTorch || G.paused || G.sitting) return;
   G.torchStowed = !G.torchStowed;
@@ -2345,6 +2398,7 @@ const _waypointTmp = new THREE.Vector3();
 function updateBoatWaypoint() {
   const hudEl = document.getElementById("boatWaypoint");
   if (!hudEl) return;
+  if (G.inCave) { hudEl.style.display = "none"; return; }
   const v = G.view;
   if (!boatSpot || !player || !v) { hudEl.style.display = "none"; if (boatSpot && boatSpot.beacon) setBeaconShown(boatSpot.beacon, false); return; }
   const allParts = v.artifactsFound >= v.artifactsTotal;
@@ -2950,7 +3004,15 @@ function meleeAttack() {
 }
 
 const DESERT_HAZE = new THREE.Color(0xe8cfa2), DAY_COL = new THREE.Color(0x9fd1ff), DUSK_COL = new THREE.Color(0xf0955c), NIGHT_COL = new THREE.Color(0x050914), STORM_COL = new THREE.Color(0x2b3038);
+const CAVE_BG = new THREE.Color(B.caves.sky.fogColor);
+function caveSky() { // inside a cave: no sky, no sun, a little ambient so the walls are barely there; the flashlight and torch do the rest
+  scene.background = CAVE_BG; scene.fog.color.copy(CAVE_BG); scene.fog.density = B.caves.sky.fogDensity;
+  skyDome.visible = false; rain.visible = false; setOutdoorsVisible(false);
+  sun.intensity = 0; fill.intensity = 0; hemi.intensity = B.caves.sky.hemi; sun.position.set(0, -50, 12); sun.target.position.copy(player.position);
+}
 function updateSky(dt) {
+  if (G.inCave && player) { caveSky(); return; }
+  skyDome.visible = true; setOutdoorsVisible(true);
   const v = G.view;
   const time = v ? v.time : 0.3;
   let sky;
@@ -3106,17 +3168,19 @@ function updateHud() {
   document.getElementById("inv-wood").textContent = v.wood;
   document.getElementById("inv-food").textContent = v.food;
   document.getElementById("inv-water").textContent = v.water;
+  { const mk = document.getElementById("inv-medkit"); if (mk) mk.textContent = v.medkits || 0; }
   let exitLine = "";
-  if (boatSpot && player) {
+  if (G.inCave) exitLine = "  \u00b7  \u{1F573} " + caveName();
+  else if (boatSpot && player) {
     const ex = boatSpot.pos.x - player.position.x, ez = boatSpot.pos.z - player.position.z;
     exitLine = "  \u00b7  \u{1F6A9} Exit: " + Math.round(Math.hypot(ex, ez)) + " m " + EX_SECTORS[sectorOf(bearingOf(ex, ez))];
   }
-  document.getElementById("relics").textContent = "Parts " + v.artifactsFound + "/" + v.artifactsTotal + exitLine;
+  document.getElementById("relics").textContent = "Parts " + v.artifactsFound + "/" + v.artifactsTotal + "  \u00b7  \u26FD Fuel " + (v.hasFuel ? "\u2713" : "0/1") + exitLine;
   updateHeldWeapon(v);
   updateWeaponPanel(v);
   if (isTouch) document.getElementById("btnFire").classList.toggle("hidden", !(v.hasGun || v.hasSpear || G.hasBane));
   if (boatSpot) {
-    boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt;
+    boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt; refreshCarParts(v);
     if (boatSpot.pillar) { const ready = v.artifactsFound >= v.artifactsTotal; boatSpot.pillar.userData.shaft.material.opacity = (ready ? B.exit.pillarOpacityReady : B.exit.pillarOpacityIdle) * (0.85 + 0.15 * Math.sin(performance.now() * 0.003)); }
   }
   const phase = v.isNight ? "Night" : v.time < 0.3 ? "Morning" : v.time < 0.6 ? "Midday" : "Evening";
@@ -3187,7 +3251,7 @@ function resetExploration() {
   }
 }
 function updateExploration(dt) {
-  if (!player || !G.view) return;
+  if (!player || !G.view || G.inCave) return;
   EX.time += dt;
   const px = player.position.x, pz = player.position.z;
   const ci = Math.floor((px + EX_HALF) / EX_CELL), cj = Math.floor((pz + EX_HALF) / EX_CELL);
@@ -3240,6 +3304,7 @@ const exArrowEl = document.getElementById("exArrow");
 const exTextEl = document.getElementById("exText");
 let exHintShown = false;
 function updateExploreHint() {
+  if (G.inCave) { if (exHintShown) { exploreHintEl.style.display = "none"; exHintShown = false; } return; }
   const t = EX.target;
   if (!t || !player) { if (exHintShown) { exploreHintEl.style.display = "none"; exHintShown = false; } return; }
   const dx = t.x - player.position.x, dz = t.z - player.position.z;
@@ -3250,7 +3315,7 @@ function updateExploreHint() {
   if (!exHintShown) { exploreHintEl.style.display = "block"; exHintShown = true; }
 }
 
-const MARK = { hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
+const MARK = { torch: "#ffb13d", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
 function drawIcon(ctx, kind, x, y, s) {
   if (kind === "hint") { // a faint "?" (the unfound spade is somewhere close)
     ctx.fillStyle = MARK.hint; ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = 2.5; ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -3268,6 +3333,10 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.moveTo(x, y - s); ctx.lineTo(x + s, y + s * 0.8); ctx.lineTo(x - s, y + s * 0.8);
   } else if (kind === "dig") { // faint ring: disturbed earth (shown once the player has a spade)
     ctx.arc(x, y, s * 0.7, 0, Math.PI * 2);
+  } else if (kind === "torch") { // a flame: the buried torch (shown once the player has a spade)
+    ctx.moveTo(x, y - s * 1.3); ctx.quadraticCurveTo(x + s * 1.0, y - s * 0.1, x, y + s * 0.95); ctx.quadraticCurveTo(x - s * 1.0, y - s * 0.1, x, y - s * 1.3);
+  } else if (kind === "zone") { // a discovered area: ring with a dot
+    ctx.arc(x, y, s * 0.85, 0, Math.PI * 2); ctx.closePath(); ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, s * 0.3, 0, Math.PI * 2);
   } else if (kind === "ammo") { // square
     ctx.rect(x - s * 0.7, y - s * 0.7, s * 1.4, s * 1.4);
   } else { // part: diamond
@@ -3275,6 +3344,7 @@ function drawIcon(ctx, kind, x, y, s) {
   }
   ctx.closePath(); ctx.stroke(); ctx.fill();
 }
+const zoneName = (k) => (B.zones.names[G.map] || B.zones.names.forest)[k] || k;
 const compassCanvas = document.getElementById("compass");
 const cmpCtx = compassCanvas ? compassCanvas.getContext("2d") : null;
 const CMP_W = 840, CMP_H = 60, CMP_SPAN = (Math.PI * 2) / 3; // 120 degree window
@@ -3304,6 +3374,10 @@ function drawCompass() {
       ctx.fillText(EX_SECTORS[deg / 45], x, CMP_H - 15);
     }
   }
+  if (G.inCave) { // underground: no places to point at, just the way you face and where you are
+    ctx.fillStyle = "#f6edcf"; ctx.font = "bold 22px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.fillText(caveName(), CMP_W / 2, 30);
+    ctx.fillStyle = "#c8fa4b"; ctx.beginPath(); ctx.moveTo(CMP_W / 2 - 8, 0); ctx.lineTo(CMP_W / 2 + 8, 0); ctx.lineTo(CMP_W / 2, 11); ctx.closePath(); ctx.fill(); return;
+  }
   const px = player.position.x, pz = player.position.z, v = G.view;
   const icon = (kind, wx, wz, clamp) => {
     const x = compassX(bearingOf(wx - px, wz - pz), heading, clamp);
@@ -3312,9 +3386,20 @@ function drawCompass() {
   for (const n of EX.knownWater) icon("water", n.pos.x, n.pos.z, false);
   const built = (v && v.shelters) || [];
   for (const s of campSpots) if (built.includes(s.id)) icon("shelter", s.pos.x, s.pos.z, false);
+  for (const k in ZN.spots) { // named areas (places only)
+    if (k === "shipwreck" || false) continue;
+    const zx = compassX(bearingOf(ZN.spots[k].x - px, ZN.spots[k].z - pz), heading, false);
+    if (zx === null) continue;
+    drawIcon(ctx, "zone", zx, 15, 9);
+    ctx.font = "bold 17px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#f6edcf";
+    ctx.strokeText(zoneName(k), zx + 14, 21); ctx.fillText(zoneName(k), zx + 14, 21); ctx.textAlign = "center";
+  }
   for (const p of EX.foundParts) icon("part", p.x, p.z, false);
   if (gunPickup && !(v && v.hasGun)) icon("gun", gunPickup.pos.x, gunPickup.pos.z, false);
-  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) icon(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, false);
+  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) {
+    icon(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, false);
+    if (ab.mapKind === "torch") { const tx = compassX(bearingOf(ab.pos.x - px, ab.pos.z - pz), heading, false); if (tx !== null) { ctx.font = "bold 17px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#ffd9a0"; ctx.strokeText("Torch", tx + 14, 21); ctx.fillText("Torch", tx + 14, 21); ctx.textAlign = "center"; } }
+  }
   if (boatSpot) { // big, glowing exit marker
     const ex = compassX(bearingOf(boatSpot.pos.x - px, boatSpot.pos.z - pz), heading, true);
     if (ex !== null) {
@@ -3322,6 +3407,8 @@ function drawCompass() {
       ctx.fillStyle = "rgba(255,159,67," + (0.25 + 0.2 * pulse).toFixed(2) + ")";
       ctx.beginPath(); ctx.arc(ex, 24, B.exit.compassIconSize + 5 + pulse * 3, 0, Math.PI * 2); ctx.fill();
       drawIcon(ctx, "exit", ex, 24, B.exit.compassIconSize);
+      ctx.font = "bold 17px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#ffd9a0";
+      ctx.strokeText(B.zones.exitName, ex + B.exit.compassIconSize + 6, 30); ctx.fillText(B.zones.exitName, ex + B.exit.compassIconSize + 6, 30); ctx.textAlign = "center";
     }
   }
   ctx.fillStyle = "#c8fa4b";
@@ -3343,12 +3430,19 @@ function updateMinimap() {
   ctx.beginPath(); ctx.arc(80, 80, MM_R / 2, 0, Math.PI * 2); ctx.moveTo(4, 80); ctx.lineTo(156, 80); ctx.moveTo(80, 4); ctx.lineTo(80, 156); ctx.stroke();
   const scale = MM_R / MM_RANGE, px = player.position.x, pz = player.position.z;
   // out-of-range markers are pinned to the rim so they still point the way
-  function plot(kind, wx, wz, s, pin) {
+  function plot(kind, wx, wz, s, pin, label) {
     let dx = (wx - px) * scale, dz = (wz - pz) * scale;
     const len = Math.hypot(dx, dz);
     if (len > MM_R) { if (!pin) return; dx = (dx / len) * MM_R; dz = (dz / len) * MM_R; }
     drawIcon(ctx, kind, 80 + dx, 80 + dz, s);
+    if (label) { // names are only for places (areas, the vehicle), never for food / water / weapons
+      ctx.font = "bold 9px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineWidth = 2.5; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#f6edcf";
+      const ty = Math.max(12, Math.min(146, 80 + dz + s + 1)), hw = ctx.measureText(label).width / 2, half = Math.sqrt(Math.max(0, 74 * 74 - (ty + 5 - 80) * (ty + 5 - 80))); // keep the whole word inside the round map
+      const tx = Math.max(80 - half + hw + 1, Math.min(80 + half - hw - 1, 80 + dx));
+      ctx.strokeText(label, tx, ty); ctx.fillText(label, tx, ty);
+    }
   }
+  if (G.inCave) drawCaveMap(ctx, px, pz, scale, 80, 80, plot); else {
   for (const n of nodes) if (n.type === "water") plot("water", n.pos.x, n.pos.z, 5, true); // all ponds always shown (was: only discovered ones, EX.knownWater)
   const builtIds = (G.view && G.view.shelters) || [];
   for (const spot of campSpots) {
@@ -3359,10 +3453,15 @@ function updateMinimap() {
     }
   }
   for (const p of EX.foundParts) plot("part", p.x, p.z, 5, false);
+  for (const k in ZN.spots) { // named areas stay on the map (the hidden cave only once you have found it; the beach wreck is the vehicle marker)
+    if (k === "shipwreck" || false) continue;
+    plot("zone", ZN.spots[k].x, ZN.spots[k].z, 4.5, true, zoneName(k));
+  }
   for (const h of hutsInfo()) if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); // huts show up on the map only when you are close
   if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
-  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, ab.mapKind ? 3.6 : 4.5, true);
-  if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true);
+  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : undefined);
+  if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true, B.zones.exitName);
+  }
   { // danger radar: any creature inside B.radar.range is a pulsing red dot; nothing beyond it
     const pulse = 0.5 + 0.5 * Math.sin((performance.now() / 1000) * Math.PI * 2 * B.radar.dotPulseHz);
     for (const c of creatures.concat(guards, radarExtra)) {
@@ -3416,7 +3515,7 @@ function triggerInteract() {
     G.nearAmmo = null;
     sfxPickup();
   } else if (G.nearBoat) {
-    startEscapeSequence();
+    startDrive();
   } else if (G.nearNode) {
     const node = G.nearNode;
     const stamina = G.view ? G.view.stamina : 100;
@@ -3454,10 +3553,118 @@ function triggerBuild() {
   }
   if (G.nearBoatSpot) {
     const total = G.view ? G.view.artifactsTotal : 5, found = G.view ? G.view.artifactsFound : 0;
-    if (found < total) { showHint("Need all " + total + " parts before you can build (" + found + "/" + total + ")."); sfxDenied(); return; }
+    if (found < total) { showHint(B.vehicle.text.needParts + " (" + found + "/" + total + ")."); sfxDenied(); return; }
+    if (!(G.view && G.view.hasFuel)) { showHint(B.vehicle.text.needFuel); sfxDenied(); return; }
     send({ type: "action", action: { type: "build_boat" } });
     sfxBuild();
   }
+}
+// ── The escape car ─────────────────────────────────────────────────────────────────────────────────────────────
+// buildCar(false): a rusty shell on the beach that fills up as parts are found (wheels, engine, battery, starter, fuel tank, can of fuel);
+// buildCar(true): the finished red car with lights, which is what you drive. Forward is +Z.
+function buildCar(built) {
+  const g = new THREE.Group(), U = { wheelSpin: [], groups: {} };
+  const M = (c, r = 0.6, m = 0, extra) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: r, metalness: m }, extra || {}));
+  const paint = M(built ? 0x9b2f22 : 0x6a4a3a, built ? 0.38 : 0.95, built ? 0.4 : 0.1), dark = M(0x1b1c1e, 0.8), chrome = M(0xb8bcc2, 0.25, 0.8), glass = M(0x9fc4d4, 0.12, 0.2, { transparent: true, opacity: 0.42 });
+  const add = (geo, mat, x, y, z, parent) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; (parent || g).add(o); return o; };
+  const box = (w, h, d) => new THREE.BoxGeometry(w, h, d), cyl = (r, h, s) => new THREE.CylinderGeometry(r, r, h, s || 14);
+  add(box(1.7, 0.22, 4.0), dark, 0, 0.5, 0);                    // chassis
+  add(box(1.95, 0.62, 4.3), paint, 0, 0.98, 0);                 // lower body
+  add(box(1.85, 0.75, 1.95), paint, 0, 1.64, -0.35);            // cabin
+  if (built) add(box(1.87, 0.42, 1.7), glass, 0, 1.7, -0.35);   // windows
+  else for (const x of [-0.93, 0.93]) add(box(0.04, 0.4, 1.6), dark, x, 1.7, -0.35);
+  add(box(1.9, 0.07, 2.0), paint, 0, 2.05, -0.35);              // roof
+  for (const x of [-0.8, 0.8]) add(box(0.05, 0.05, 1.8), chrome, x, 2.17, -0.35);                        // roof rails
+  add(box(1.8, 0.05, 0.05), chrome, 0, 2.17, 0.4); add(box(1.8, 0.05, 0.05), chrome, 0, 2.17, -1.1);
+  for (const x of [-0.93, 0.93]) { add(box(0.025, 0.5, 0.85), dark, x, 1.55, 0.12); add(box(0.025, 0.5, 0.85), dark, x, 1.55, -0.85); add(box(0.04, 0.05, 0.2), chrome, x, 1.75, -0.2); } // doors
+  const hood = new THREE.Group(); hood.position.set(0, 1.3, 0.78); hood.rotation.x = built ? 0 : -1.0; g.add(hood); add(box(1.85, 0.1, 1.35), paint, 0, 0, 0.68, hood); // the hood stands open until the car is built
+  add(box(1.5, 0.4, 0.06), dark, 0, 0.98, 2.16);               // grille
+  for (const x of [-0.65, 0.65]) { add(new THREE.SphereGeometry(0.17, 12, 8), built ? new THREE.MeshBasicMaterial({ color: 0xfff1c0 }) : M(0x24262a, 0.3), x, 1.05, 2.12); add(box(0.3, 0.12, 0.05), built ? new THREE.MeshBasicMaterial({ color: 0xff2a1a }) : M(0x3a1a18), x * 1.15, 1.12, -2.17); }
+  add(box(2.05, 0.2, 0.25), dark, 0, 0.6, 2.22); add(box(2.05, 0.2, 0.25), dark, 0, 0.6, -2.22);    // bumpers
+  add(box(1.9, 0.04, 0.25), chrome, 0, 0.72, 2.24);
+  const wheels = new THREE.Group(); g.add(wheels); U.groups.wheels = wheels;
+  for (const [x, z] of [[-1.02, 1.35], [1.02, 1.35], [-1.02, -1.35], [1.02, -1.35]]) {
+    const w = new THREE.Group(); w.position.set(x, 0.43, z); wheels.add(w);
+    const t = add(cyl(0.43, 0.32, 16), dark, 0, 0, 0, w); t.rotation.z = Math.PI / 2; const r = add(cyl(0.26, 0.34, 10), chrome, 0, 0, 0, w); r.rotation.z = Math.PI / 2; const h = add(cyl(0.08, 0.36, 8), dark, 0, 0, 0, w); h.rotation.z = Math.PI / 2;
+    U.wheelSpin.push(w);
+  }
+  const spare = new THREE.Group(); spare.position.set(0, 1.2, -2.38); g.add(spare); U.groups.spare = spare; const sw = add(cyl(0.4, 0.28, 16), dark, 0, 0, 0, spare); sw.rotation.x = Math.PI / 2; const sr = add(cyl(0.22, 0.3, 10), chrome, 0, 0, 0, spare); sr.rotation.x = Math.PI / 2;
+  const engine = new THREE.Group(); g.add(engine); U.groups.engine = engine; add(box(0.95, 0.5, 0.85), M(0x5b6168, 0.5, 0.6), 0, 0.98, 1.45, engine); for (const x of [-0.25, 0.25]) add(cyl(0.11, 0.3, 10), M(0x3d4349, 0.5, 0.7), x, 1.32, 1.45, engine); add(cyl(0.05, 0.9, 6), M(0x6b4a3a, 0.7, 0.4), 0.5, 1.15, 1.2, engine);
+  const battery = new THREE.Group(); g.add(battery); U.groups.battery = battery; add(box(0.42, 0.26, 0.28), M(0x23272b, 0.7), -0.6, 1.1, 1.9, battery); add(cyl(0.035, 0.06, 8), M(0xc23a2a, 0.4, 0.5), -0.7, 1.28, 1.9, battery); add(cyl(0.035, 0.06, 8), chrome, -0.5, 1.28, 1.9, battery);
+  const starter = new THREE.Group(); g.add(starter); U.groups.starter = starter; const sm = add(cyl(0.1, 0.32, 10), M(0x8a8f96, 0.4, 0.7), 0.55, 0.85, 1.05, starter); sm.rotation.z = Math.PI / 2; add(cyl(0.012, 0.5, 5), dark, 0.3, 0.9, 1.2, starter);
+  const tank = new THREE.Group(); g.add(tank); U.groups.fuel = tank; add(box(1.1, 0.3, 0.75), M(0x7a7f85, 0.45, 0.6), 0, 0.33, -1.15, tank); add(cyl(0.05, 0.25, 8), dark, 0.6, 0.55, -1.15, tank);
+  const can = new THREE.Group(); can.position.set(0.3, 2.35, -0.3); g.add(can); U.groups.can = can; add(box(0.34, 0.44, 0.15), M(0xb33a2a, 0.55), 0, 0, 0, can); add(cyl(0.035, 0.07, 8), M(0xe3c13a, 0.5, 0.3), -0.08, 0.27, 0, can);
+  if (built) for (const k in U.groups) U.groups[k].visible = true; else for (const k of ["wheels", "spare", "engine", "battery", "starter", "fuel", "can"]) U.groups[k].visible = false;
+  g.userData.car = U;
+  return g;
+}
+function createCarFrame() { return buildCar(false); }
+function createCar() { return buildCar(true); }
+function refreshCarParts(v) { // the shell on the beach gets each part as you find it
+  const U = boatSpot && boatSpot.frame.userData.car; if (!U) return;
+  const has = (id) => (v.foundArtifactIds || []).includes(id);
+  U.groups.battery.visible = has("part-0"); U.groups.engine.visible = has("part-1"); U.groups.wheels.visible = U.groups.spare.visible = has("part-2");
+  U.groups.fuel.visible = has("part-3"); U.groups.starter.visible = has("part-4"); U.groups.can.visible = !!v.hasFuel;
+}
+// a long road out over the water, starting at the car and pointing away from the island: the way out
+function buildCauseway(pos) {
+  const L = B.vehicle.bridgeLength, W = B.vehicle.bridgeWidth, dir = new THREE.Vector3(pos.x, 0, pos.z);
+  if (dir.lengthSq() < 0.01) dir.set(0, 0, 1); else dir.normalize();
+  const g = new THREE.Group(), M = (c, r = 0.9, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m }), deck = M(0x8a8478), pier = M(0x6b665c, 1), curb = M(0xa59e8e), post = M(0x3a3a3c, 0.6, 0.5);
+  const add = (geo, mat, x, y, z) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  g.position.set(pos.x, 0, pos.z); g.rotation.y = Math.atan2(dir.x, dir.z);        // local +Z points away from the island
+  add(box(W, 0.5, L + 10), deck, 0, 0.2, L / 2 - 2);                                 // the road
+  for (const s of [-1, 1]) add(box(0.3, 0.36, L + 10), curb, s * (W / 2 - 0.15), 0.55, L / 2 - 2);
+  const dash = box(0.18, 0.02, 2.2), dashM = new THREE.MeshBasicMaterial({ color: 0xe9e2c0 });
+  for (let z = 4; z < L; z += 7) { const d = new THREE.Mesh(dash, dashM); d.position.set(0, 0.46, z); g.add(d); }
+  for (let z = 6; z < L; z += 14) for (const s of [-1, 1]) add(box(1.3, 4.2, 1.3), pier, s * (W / 2 - 0.7), -1.9, z); // piers standing in the water
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2a0 }));
+  for (let z = 14; z < L; z += 28) for (const s of [-1, 1]) { add(box(0.12, 3.0, 0.12), post, s * (W / 2 - 0.1), 2.0, z); const b = bulb.clone(); b.position.set(s * (W / 2 - 0.1), 3.6, z); g.add(b); }
+  const gate = new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.55, side: THREE.DoubleSide });       // the far gate: you are out
+  for (const s of [-1, 1]) add(box(0.9, 8, 0.9), post, s * (W / 2 + 0.6), 4, L); add(box(W + 3, 0.9, 0.9), post, 0, 8.2, L);
+  const portal = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.4, 8), gate); portal.position.set(0, 4, L); g.add(portal);
+  scene.add(g);
+  return { group: g, dir, length: L, width: W, start: pos.clone() };
+}
+// driving out: W / S accelerate and brake, A / D steer, along the causeway to the gate
+const DRV = { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: 62 };
+function startDrive() {
+  if (!boatSpot || !boatSpot.bridge || G.escaping) return;
+  G.escaping = true; G.driving = true; Object.assign(DRV, { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: camera.fov });
+  if (player) player.visible = false; if (boatSpot.pillar) boatSpot.pillar.visible = false; // the exit light would blind the camera
+  showHint(B.vehicle.text.drive); sfxBuild();
+}
+function updateDrive(dt) {
+  const br = boatSpot && boatSpot.bridge; if (!br) { G.escaping = false; G.driving = false; return; }
+  const V = B.vehicle, k = G.keys, car = boatSpot.boat, d = br.dir;
+  let fwd = k["w"] || k["arrowup"], back = k["s"] || k["arrowdown"], steer = (k["d"] || k["arrowright"] ? 1 : 0) - (k["a"] || k["arrowleft"] ? 1 : 0);
+  if (isTouch) { if (-joystickVec.y > 0.3) fwd = true; if (-joystickVec.y < -0.3) back = true; if (Math.abs(joystickVec.x) > 0.2) steer = Math.sign(joystickVec.x); }
+  if (DRV.done) { fwd = true; steer = 0; } // the car keeps rolling once you reach the gate
+  if (fwd) DRV.v += V.accel * dt; else if (back) DRV.v -= V.brake * dt; else DRV.v -= Math.sign(DRV.v) * Math.min(Math.abs(DRV.v), 3 * dt);
+  DRV.v = THREE.MathUtils.clamp(DRV.v, -4, V.maxSpeed);
+  const lim = br.width / 2 - 1.25; DRV.lat = THREE.MathUtils.clamp(DRV.lat + steer * THREE.MathUtils.clamp(DRV.v / 6, 0, 1) * V.steer * dt, -lim, lim);
+  DRV.yawOff += (steer * 0.2 * THREE.MathUtils.clamp(DRV.v / 8, 0, 1) - DRV.yawOff) * Math.min(1, dt * 5);
+  DRV.s = Math.max(0, DRV.s + DRV.v * dt);
+  const rx = -d.z, rz = d.x, x = br.start.x + d.x * DRV.s + rx * DRV.lat, z = br.start.z + d.z * DRV.s + rz * DRV.lat;
+  const bump = Math.sin(performance.now() / 1000 * 22) * 0.015 * THREE.MathUtils.clamp(DRV.v / 10, 0, 1), y = Math.max(0.45, islandHeight(x, z)) + bump; // the road is flat; on the beach follow the ground
+  car.visible = true; boatSpot.frame.visible = false; car.position.set(x, y, z); car.rotation.y = Math.atan2(d.x, d.z) + DRV.yawOff;
+  for (const w of car.userData.car.wheelSpin) w.rotation.x += DRV.v * dt / 0.43;
+  camera.position.set(x - d.x * 9 + rx * DRV.lat * 0.4, y + 3.5, z - d.z * 9 + rz * DRV.lat * 0.4); camera.lookAt(x + d.x * 6, y + 1.2, z + d.z * 6);
+  const fov = 62 + Math.abs(DRV.v) * 0.45; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
+  const now = performance.now(); if (now > DRV.nextSnd) { DRV.nextSnd = now + 110; playTone({ freq: 58 + Math.abs(DRV.v) * 4.2, type: "sawtooth", duration: 0.13, gain: 0.05 }); }
+  if (!DRV.done && DRV.s >= br.length - 4) { // through the gate: you are out
+    DRV.done = true; pulseHitFlash(0.5, 900);
+    setTimeout(() => {
+      send({ type: "action", action: { type: "board_boat" } });
+      setTimeout(() => { if (G.view && G.view.gameOver) return; endDrive(); showHint(B.vehicle.text.back); }, 1500); // Storm's Fury refuses to let you leave
+    }, 700);
+  }
+}
+function endDrive() {
+  G.escaping = false; G.driving = false; camera.fov = DRV.fov; camera.updateProjectionMatrix();
+  if (boatSpot) { boatSpot.boat.position.copy(boatSpot.pos); boatSpot.boat.rotation.y = 0; if (player) player.position.set(boatSpot.pos.x + 3, islandHeight(boatSpot.pos.x + 3, boatSpot.pos.z), boatSpot.pos.z); }
+  if (player) player.visible = true; if (boatSpot && boatSpot.pillar) boatSpot.pillar.visible = true;
 }
 const escapeWatchers = [];
 let escapeState = null;
@@ -3645,12 +3852,16 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "v") triggerCraftSpear();
   if (e.key.toLowerCase() === "h" && !e.repeat && started) toggleHolster();
   if (e.key.toLowerCase() === "j" && !e.repeat && started) toggleTorchStow();
+  if (e.key.toLowerCase() === B.caves.flash.key && !e.repeat && started && !G.paused) toggleFlashlight();
+  if (e.key.toLowerCase() === "g" && !e.repeat && started && !G.paused) useMedkit();
+  if (e.key.toLowerCase() === "m" && !e.repeat && started && !G.paused) toggleBigMap();
   if (e.key.toLowerCase() === "x" && !e.repeat && started) switchWeapon(); // gun <-> spear when both are owned
   if (e.key.toLowerCase() === "t" && T.active && !G.paused) endTutorial(true);
   if (e.key.toLowerCase() === "f" && G.view && ownedWeapons(G.view).length) { e.preventDefault(); triggerAttack(); }
   if (e.key === " " && started && !e.repeat && !G.paused) { e.preventDefault(); G.jumpReq = true; } // Space = jump
   if ((e.key === "Control" || e.key === "Alt") && !e.repeat && started) { e.preventDefault(); triggerDodge(); }
-  if (e.key === "Escape" && started && !G.escaping) { togglePauseMenu(); }
+  if (e.key === "Escape" && G.mapOpen) { toggleBigMap(false); }
+  else if (e.key === "Escape" && started && !G.escaping) { togglePauseMenu(); }
 });
 window.addEventListener("keyup", (e) => { G.keys[e.key.toLowerCase()] = false; if (e.key === "Shift") G.sprint = false; });
 renderer.domElement.addEventListener("click", () => {
@@ -4125,7 +4336,7 @@ function animate() {
   }
   if (G.paused) { composer.render(); return; }
   if (G.escaping) {
-    updateEscapeSequence();
+    if (G.driving) updateDrive(dt); else updateEscapeSequence();
     updateSky(dt);
     composer.render();
     return;
@@ -4133,13 +4344,13 @@ function animate() {
   const flags = updateMovement(dt);
   updateInteraction();
   nearestThreatDist = Infinity;
-  updateCreatures(dt);
-  updateWarden(dt);
+  if (!G.inCave) { updateCreatures(dt); updateWarden(dt); } // nothing hunts you underground (yet)
   updateTorch(dt);
-  updateHuts();
+  updateCaves(dt);
+  if (!G.inCave) { updateHuts(); updateZones(); }
   updateKnockbacks(dt);
   updateCrosshair();
-  updateGuards(dt);
+  if (!G.inCave) updateGuards(dt);
   updateFear(dt);
   updateAudio(dt);
   updateSky(dt);
@@ -4147,6 +4358,7 @@ function animate() {
   updateHud();
   updateExploration(dt);
   updateMinimap();
+  if (G.mapOpen) drawBigMap();
   drawCompass();
   updateExploreHint();
   updateBoatWaypoint();
@@ -4166,7 +4378,7 @@ function animate() {
     if (isNearShelterEntrance(spot, 1.6)) hideChar = true;
     if (isNearShelterEntrance(spot, SAFE_RADIUS)) inShelterNow = true;
   }
-  if (G.inStormHut) inShelterNow = true; // the storm hut shelters from storms only (not from creatures)
+  if (G.inStormHut || G.inCave) inShelterNow = true; // the storm hut shelters from storms only (not from creatures)
   if (player) player.visible = !hideChar;
   const stormyNow = !!(G.view && G.view.weather === "storm");
   updateStormFeedback(stormyNow && !inShelterNow);
@@ -4193,6 +4405,13 @@ if (DEBUG) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   window.__dbg = {
     G, THREE, torch: () => { const t = torchDebug(); return t && { shovel: t.shovel && t.shovel.pos.toArray(), mound: t.mound && t.mound.pos.toArray(), torchItem: !!t.torchItem, dig: !!t.dig, hasShovel: !!G.hasShovel, hasTorch: !!G.hasTorch, spadeHint: !!t.shovel && !t.shovel.hidden && t.shovel.mapKind === "hint", moundMap: t.mound && !t.mound.hidden ? t.mound.mapKind : null, light: +t.light.toFixed(2), heldVisible: !!(torchHeldObject() && torchHeldObject().visible) }; },
+    zonesFound: () => ZN.found,
+    clamp: (x0, z0, x1, z1) => { const p = { x: x1, z: z1 }; const blocked = cliffClamp(p, x0, z0); return { blocked, x: p.x, z: p.z, h: islandHeight(p.x, p.z) }; },
+    height2: islandHeight,
+    CAVE, vehicle: () => ({ driving: !!G.driving, s: DRV.s, v: DRV.v, done: DRV.done, pos: boatSpot && boatSpot.pos.toArray(), bridge: boatSpot && boatSpot.bridge && { dir: boatSpot.bridge.dir.toArray(), len: boatSpot.bridge.length } }),
+    caves: () => ({ cave: G.inCave, flash: !!G.flashOn, has: !!G.hasFlashlight }),
+    enterCave, exitCave, giveFlashlight() { G.hasFlashlight = true; G.flashOn = true; },
+    zones: () => JSON.stringify({ spots: ZN.spots, entrances: ZN.entrances, anchors: Object.fromEntries(Object.entries(ZN.anchors).map(([k, v]) => [k, v.toArray()])), vehicle: ZN.vehicle }),
     parts: () => artifacts.map((a) => ({ id: a.id, name: partName(a.id), pos: a.pos.toArray(), d: Math.round(Math.hypot(a.pos.x, a.pos.z)) })),
     height: islandHeight, exit: () => boatSpot && boatSpot.pos.toArray(), nodes: () => nodes.map((n) => ({ t: n.type, x: n.pos.x, z: n.pos.z })), camps: () => campSpots.map((c) => c.pos.toArray()), pos: () => player.position.toArray(), huts: hutsInfo, pickups: () => ammoBoxes.map((a) => ({ label: typeof a.label === "function" ? a.label() : a.label, pos: a.pos.toArray(), taken: a.taken })), warden: () => radarExtra[0], wardenState: wardenDebug, send, creatures: () => creatures, camera: () => camera, setCam(fn) { G.dbgCam = fn; }, key(k) { window.dispatchEvent(new KeyboardEvent("keydown", { key: k })); window.dispatchEvent(new KeyboardEvent("keyup", { key: k })); },
     skipToDay(n, night = false) { // show day n (optionally at night); n = 7 enables the Warden

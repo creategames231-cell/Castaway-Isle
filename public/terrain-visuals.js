@@ -93,6 +93,8 @@ function makeClumpGeometry(THREE) {
 
 
 // ── Atmosphere (built once): drifting clouds, sparkling water, floating pollen ──
+let pollenMesh = null;
+export function setOutdoorsVisible(on) { if (pollenMesh) pollenMesh.visible = on; } // underground there is no pollen floating about
 let atmoDone = false;
 const atmoTime = { value: 0 };
 function enhanceAtmosphere(ctx) {
@@ -166,7 +168,7 @@ function enhanceAtmosphere(ctx) {
     fragmentShader: "varying float vA; uniform float uLight; void main(){ float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard; gl_FragColor = vec4(1.0, 0.96, 0.8, vA * smoothstep(0.5, 0.1, d) * uLight); }",
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
   }));
-  pollen.frustumCulled = false; pollen.renderOrder = 3;
+  pollen.frustumCulled = false; pollen.renderOrder = 3; pollenMesh = pollen;
   pollen.onBeforeRender = (r, sc, cam) => { camU.value.copy(cam.position); };
   scene.add(pollen);
 }
@@ -365,7 +367,7 @@ function gradeForestGround(ctx) {
   const { THREE, island, islandHeight, pathFactor, fbm, smooth01 } = ctx;
   if (!island) return;
   const col = island.geometry.attributes.color, pos = island.geometry.attributes.position;
-  const c = new THREE.Color(), moss = new THREE.Color(0x2f5a3a), litter = new THREE.Color(0x5c3f22), mud = new THREE.Color(0x33271a), teal = new THREE.Color(0x1f4a44);
+  const c = new THREE.Color(), moss = new THREE.Color(0x2f5a3a), litter = new THREE.Color(0x5c3f22), mud = new THREE.Color(0x33271a), teal = new THREE.Color(0x1f4a44), rockC = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), h = pos.getY(i);
     c.fromBufferAttribute(col, i);
@@ -375,6 +377,8 @@ function gradeForestGround(ctx) {
     c.lerp(moss, smooth01(0.5, 0.75, fbm(x * 0.22 + 9, z * 0.22 - 3)) * 0.55);
     c.lerp(litter, smooth01(0.45, 0.7, fbm(x * 0.5 - 40, z * 0.5 + 12)) * (0.25 + gv * 0.5));
     c.lerp(mud, Math.min(1, smooth01(1.2, 0.5, h) * 0.5 + pathFactor(x, z) * 0.5));
+    const slope = Math.hypot(islandHeight(x + 0.8, z) - h, islandHeight(x, z + 0.8) - h); // steep faces (the cliffs) are bare rock
+    if (slope > 0.6) c.lerp(rockC.set(0x7b7c78).multiplyScalar(0.85 + fbm(x * 0.5, z * 0.5) * 0.3), smooth01(0.6, 1.7, slope) * 0.92);
     col.setXYZ(i, c.r, c.g, c.b);
   }
   col.needsUpdate = true;
@@ -1834,7 +1838,7 @@ function placeTorchItems() {
     const e = Object.assign({ mesh: g, pos: new THREE.Vector3(site.x, h, site.z), taken: false, hidden: true }, entry);
     TL.ammoBoxes.push(e); return e;
   };
-  TS.shovel = add("shovel", sites.shovel, { label: TC.text.shovelLabel, onTake: () => { TL.G.hasShovel = true; if (TS.mound && !TS.mound.taken) { TS.mound.hidden = false; TS.mound.mapKind = "dig"; } // the disturbed earth now shows as a faint ring on the minimap
+  TS.shovel = add("shovel", sites.shovel, { label: TC.text.shovelLabel, onTake: () => { TL.G.hasShovel = true; if (TS.mound && !TS.mound.taken) { TS.mound.hidden = false; TS.mound.mapKind = "torch"; } // the buried torch now shows as a flame icon (named "Torch") on the map
        TL.playTone({ freq: 400, type: "triangle", duration: 0.3, gain: 0.3, slideTo: 800 }); TL.pushToast(TC.text.shovel, true); } });
   TS.mound = add("mound", sites.mound, { label: () => (TS.dig ? TC.text.digging : TL.G.hasShovel ? TC.text.digLabel : TC.text.needShovel), onTake: startDig });
 }
@@ -1985,9 +1989,11 @@ function hutSites() {
     for (const p of trees) if (!far(x, z, p, HC.fromTrees)) return false;
     for (const n of TL.nodes) if (n.type === "water" && !far(x, z, n.pos, HC.fromWater)) return false;
     for (const o of others) if (!far(x, z, o, HC.apart)) return false;
+    for (const o of zc) if (!far(x, z, o, HC.fromZone)) return false;
     if (ra) for (let i = 0; i < rocks.mesh.count; i++) { const dx = ra[i * 16 + 12] - x, dz = ra[i * 16 + 14] - z; if (dx * dx + dz * dz < HC.fromRocks * HC.fromRocks) return false; }
     return true;
   };
+  const zc = TL.zoneCentres ? TL.zoneCentres() : [];
   const out = [];
   for (let n = 0; n < HC.count; n++) {
     let best = null;

@@ -76,6 +76,8 @@ public/index.html      HUD markup, all CSS (incl. mobile), menu / How to Play / 
 public/client.js       The game client (~4150 lines): scene, input, audio, HUD, creatures, combat, tutorial, menu scene
 public/terrain-visuals.js   Ground/water/atmosphere visuals, shoreline limit, footsteps, torch + spade system, huts (~2000 lines)
 public/warden.js       The Day 7 Hollow Warden and the Warden's Bane weapon (~630 lines)
+public/caves.js        The three caves: plans, geometry, props, going in and out, flashlight
+public/zones.js        Fixed areas on both islands: beach wreck, abandoned camp, wreckage, settlement, stone circle, cliffs with sealed cave entrances
 public/models/*.glb    castaway, castaway2, castaway-running, castaway_withgun, creature, tree, pillar, menu-castaway(2)
 fetch-models.js        Downloads the model binaries from the hosted site
 ```
@@ -94,6 +96,7 @@ Wire protocol: in `{type:"join",playerId}`, `{type:"action",action}`, `{type:"re
 | Menus, HUD, CSS, How to Play text | `public/index.html` |
 | Movement, combat, creatures, tutorial, minimap, audio | `public/client.js` |
 | Terrain, water, sky details, torch, spade, huts | `public/terrain-visuals.js` |
+| The fixed areas (where they are, what they contain), cliffs, sealed caves, flashlight crate | `public/zones.js` (positions and texts in `BALANCE.zones`) |
 | The Warden or the Bane | `public/warden.js` |
 
 ---
@@ -113,7 +116,7 @@ Wire protocol: in `{type:"join",playerId}`, `{type:"action",action}`, `{type:"re
 
 - **Calm Shores protections:** every bite is 70% of normal (`calmShoresDamageMult`), and creature hits cannot take health below 6 from landing until the end of night 1 (`firstNight`). This also covers day 1 because the water guards bite in daylight.
 - **Hit cooldown:** the server ignores damage within 2 s of the last hit.
-- **Vehicle parts:** 5 per island (`find_artifact`, ids `part-0`..`part-4`): Battery, Engine part, Wheel, Fuel component, Starter / alternator (`BALANCE.parts`; the server message names the part). With all 5, `build_boat`, then `board_boat` wins (level 3 refuses).
+- **Vehicle parts:** 5 per island (`find_artifact`, ids `part-0`..`part-4`): Battery, Engine part, Wheel, Fuel component, Starter / alternator (`BALANCE.parts`; the server message names the part). With all 5 parts **and the can of fuel** (`hasFuel`, found in Cave 1), `build_boat` builds the car, then `board_boat` (after driving out the causeway) wins (level 3 refuses).
 - **Huts:** `hut_supplies` gives +2 food and +2 water once per hut (`hutsLooted`).
 
 ---
@@ -121,7 +124,7 @@ Wire protocol: in `{type:"join",playerId}`, `{type:"action",action}`, `{type:"re
 ## 5. Features, by area
 
 ### World and visuals
-- Two islands generated from noise heightmaps: forest (Whispering Forest, 1.5x the original 150 m map) and ruins (Lost Civilization: a desert island with stepped terraces, stairs, walls, dunes, cacti and sea stacks, 2.0x). Size per map is `BALANCE.map.scales`. Trees, bushes, water, rubble, vines, fountains, pillars, statues and wall chunks are placed per map; ground clutter is instanced.
+- Two islands generated from noise heightmaps: forest (Whispering Forest, 1.5x the original 150 m map) and ruins (Lost Civilization: a desert island with stepped terraces, stairs, walls, dunes, cacti and sea stacks). Both were made a little bigger again: forest 1.8x, desert 2.4x of the original 150 m map (`BALANCE.map.scales`). Trees, bushes, water, rubble, vines, fountains, pillars, statues and wall chunks are placed per map; ground clutter is instanced.
 - `terrain-visuals.js` adds: world-space ground detail shader, swaying grass, drifting clouds, sparkling water with depth colour/fresnel/foam, pollen, birds/butterflies/falling leaves, contact-shadow blobs, light colour grading and vignette, a **Low / Medium / High** quality setting, a shoreline push-back (you can wade in but never walk out over open water), and surface-aware footsteps.
 - Day/dusk/night/storm sky colours and lighting are blended in `updateSky`. Nights are dark. A live 3D sunset beach with both castaways sits behind the main menu.
 
@@ -154,6 +157,34 @@ Weapons are shown in the hand (hand-bone attach). **X** switches weapon, **H** h
 - Ordinary weapons do nothing ("It shrugs off ordinary weapons!"). The **Warden's Bane** kills it in 8 hits. Clues (poles) around the island point toward the Bane. A cache of 10 ammo near its territory enrages it for 6 s when taken.
 - Difficulty scales detection, stalk speed, wind-up, cooldown and damage per level.
 - Fear effects: heartbeat from 30 m, screen vignette from 15 m, camera shake under 9 m, low hum, dust kicked up by its feet, dark fog aura.
+
+### Areas (both islands, `zones.js`)
+Fixed places (same every game, `BALANCE.zones.maps`), each on a levelled pad. Every place is on the minimap and compass with its name from the start (the hidden cave only after you find it); the first time you get within 15 m it is also announced.
+
+| Area | Forest | Desert (Lost Civilization) | Contains |
+|---|---|---|---|
+| Beach / shipwreck | shore, south | shore, south | hull ribs, mast, crates; the **flashlight** crate; the **broken vehicle / exit** sits just inland |
+| Abandoned camp | west | oasis camp, west | tents, cold fire, table, flag; the **Battery** |
+| Wreckage | west | west | crashed vehicle, scorch mark, tracks; the **Engine part** |
+| Old settlement | north | north | ruined houses, well, cart; the **Wheel** |
+| Cliffs / mesa | north-east | north-east | a raised plateau with a steep face (cannot be walked up) and one long gentle ramp; the big entrance to the **Deep cave** at its foot |
+| Hidden cave | south-west | south-west | boulders with a crevice and a carved marker: the entrance to the **Small cave** |
+| Stone circle | east (forest only) | the central plaza (already there) | standing stones, runed altar (scenery) |
+
+- The player still starts at (10, 18). Trees, rocks, pickups and huts keep out of the areas. Pressing E at a cave entrance goes into the cave (see Caves below).
+- Cliff faces are rock-coloured and stop the player (slopes steeper than `steepBlock`); only the ramp climbs to the top.
+- Scenery in the areas is walk-through (like the rest of the island), except the cliff terrain itself.
+
+### Caves (both islands, `caves.js`)
+Each cave is its own level built far away from the island (BALANCE.caves.origin); entering moves the player there with a black fade, leaving moves the player back to just outside the entrance. Flat floor, walls are the edges of a grid plan (the same grid is the collision and the minimap).
+
+| Cave | Entrance | What is in it |
+|---|---|---|
+| Small cave (safe) | the Hidden cave | tunnels, a water pool (drink), cave mushrooms (food), an old crate (food + water), old timbers (wood), a medkit, lanterns, runes, a note |
+| Deep cave | the big cliff entrance | narrow tunnels, a chamber with skeletons and expedition gear, an old flare gun, ammo, a backpack, timbers, a medkit, torn journal pages, very large footprints, a distant rumble, the **Fuel component**, ancient stairs down |
+| Ancient cave | stairs at the end of the Deep cave | stone halls with pillars, statues, an altar, ruins, a medkit, a backpack, ammo, a carved tablet, a **locked stone door** |
+
+Need a light to go in (flashlight, key L, or a lit torch). Medkits are carried (G heals), timbers add wood at once. Inside: black sky, dim ambient, flashlight / torch only, dripping sounds. No creatures, no Warden, storms cannot reach you; hunger and thirst still run. The compass shows only the cave name and the minimap shows the cave plan with an "Exit" marker.
 
 ### Huts (3 per world)
 Placed on flat dry ground away from spawn, pickups, trees and water, each at least 26 m apart:
@@ -196,6 +227,9 @@ When all 5 parts are found, the exit spot gets a beacon. Press B there to build 
 | X | Switch weapon |
 | H | Holster or draw weapon |
 | J | Stow or take out torch |
+| L | Flashlight on / off |
+| G | Use a medkit |
+| M / click the minimap | Open the big map |
 | C | Sit and rest |
 | Q / R | Turn camera (fallback) |
 | T | Skip tutorial |
@@ -208,6 +242,31 @@ When all 5 parts are found, the exit spot gets a beacon. Press B there to build 
 Newest first. Format: **Added** (new), **Changed** (existing behaviour or numbers), **Fixed** (bugs). Commit hashes are on branch `ar/feat/castaway-island-updates`. Put new entries at the top under "Unreleased" until they are committed.
 
 ### Unreleased
+- **Changed** parts now live underground too: the **Fuel component** is in Cave 2 and the **Starter / alternator** is in Cave 3 (the stone circle is scenery again). The Battery, Engine part and Wheel stay in the camp, wreckage and settlement.
+- **Added** **fuel**: a can of fuel (red jerry can) lies in Cave 1; the car cannot be built without it (server: `hasFuel`, action `find_fuel`, `build_boat` now needs all parts AND fuel). The HUD shows "Parts 3/5 · ⛽ Fuel 0/1". The Hidden cave is now on the map from the start, since the fuel is inside.
+- **Changed** the escape vehicle is a **proper car on both islands** (the boat is gone): a red off-road car with cabin, windows, roof rails, lights, wheels and a spare. On the beach it starts as a rusty shell with the hood open and **fills up as you find each part** (wheels, engine, battery, starter, fuel tank, can of fuel); building (B) finishes it. It now stands beside the beach wreck instead of in it.
+- **Added** a **drivable escape**: a 300 m **causeway** with piers, lamps and a glowing gate leads off the island from the car. Press E at the built car, hold W, steer with A / D (touch: joystick), and drive through the gate to win (`BALANCE.vehicle`; Storm's Fury still refuses and sends you back).
+- **Changed** the caves are much bigger (every plan cell is now 2 x 2 cells, cell 1.8 m: tunnels at least 3.6 m wide, big chambers) and the way in is wide and open. Fixed players getting stuck at the cave mouth: tunnels used to be one cell wide with diagonal-only joins; plans now join diagonal cells, and a check connects every cut-off chamber to the entrance (Cave 2's far chambers and the stairs were cut off before). All three caves are fully reachable from the entrance (checked by a flood fill).
+- **Added** a **medkit inventory**: a medkit from a cave goes into the backpack (server `medkits`, new action `use_medkit`, 🩹 counter in the HUD) and **G** heals 35 health. Old timbers still add 8 wood at once (shown in the wood counter, used for shelters and spears).
+- **Added** the buried **torch on the map**: once you hold the spade, a flame icon named "Torch" marks the spot on the minimap, the compass and the big map (it was a faint ring). The "?" clue for the spade is unchanged.
+- **Added** a **big map**: press **M** or click the minimap. The whole island painted from the real terrain with every named place, huts, water, the vehicle, found parts, shelters, the torch and your arrow; inside a cave it shows the cave plan. M, Esc or a click closes it.
+- **Changed** bigger islands again (forest 2.2x, desert 2.8x) and the areas are further apart (`BALANCE.zones.maps`); each area has its own ground colour around it (camp: trodden earth, wreckage: scorched, settlement: packed earth, stone circle: mossy grey, beach: sand; desert versions are sandier) so places look different from far away (`zoneTintAt`).
+- **Changed** the caves look like real caves: warm brown earth and rock (strata, lumpy walls, dusty dirt floor), a dim brown ambient so shapes stay readable, and glowing lanterns (a pool of 3 lights, created once) in addition to the flashlight; the floor has pebbles, boulders heaped against the walls, stalagmites, hanging roots and shallow puddles.
+- **Added** survival finds in the caves (new server action `cave_loot`, one-off per item, `BALANCE.caves.loot`): **medkit** (+35 health), **old timbers** (+8 wood), **ammo box** (+6 flares), **backpack** (+3 food, +3 water), and an **old flare gun** next to a skeleton in the Deep cave (gives the gun if you have none, otherwise spare flares). Cave 1 has timbers, a crate and a medkit; Cave 2 has the gun, backpack, ammo, timbers and a medkit; Cave 3 has a medkit, backpack and ammo.
+- **Added** the **three caves, enterable on both islands** (`public/caves.js`, `BALANCE.caves`). Press E at the big cliff entrance (Deep cave) or the hidden entrance (Small cave); a black fade moves the player into the cave and back. Cave 3 (Ancient cave) is reached by ancient stairs at the far end of Cave 2. Needs a light (flashlight or lit torch).
+- **Added** the **flashlight** (key L): one SpotLight created once; found in the crate on the beach. The torch also lights caves.
+- **Added** cave levels: each cave is a grid plan turned into merged floor / wall / ceiling meshes (rock is lumpy, the ancient halls are stone), with collision from the grid (`caveClamp`), a camera that is pulled in inside tunnels, a black sky and a dim ambient, and the minimap showing the cave plan with an "Exit" marker.
+- **Added** cave content: Cave 1 (safe): water pool, cave mushrooms (food), an old crate (food + water), runes, a note. Cave 2: skeletons, expedition equipment, torn journal pages, very large footprints (first Warden hint), distant rumbling, the **Fuel component** (moved here from the foot of the cliffs). Cave 3: stone halls with pillars, statues, an altar, ruins, a tablet, and a **locked stone door** (nothing opens it yet).
+- **Changed** while underground: creatures, the Warden and storms do not reach you, the compass shows only the cave name, and the HUD shows the cave name instead of the exit distance.
+- **Added** fixed **areas on both islands** (`public/zones.js`, `BALANCE.zones`): beach wreck, abandoned camp, wreckage, old settlement, cliffs (forest) / mesa (desert) with a big sealed cave entrance, a small hidden sealed cave entrance, and an ancient stone circle (forest). Each is announced the first time you reach it and stays on the minimap. Step A of the roadmap.
+- **Added** a **flashlight** in a crate on the beach (`G.hasFlashlight`; it has no effect yet, darkness and Cave 1 are Step B).
+- **Added** cliff terrain: a plateau with a steep face and one gentle ramp (`zoneHeightMod`); the player cannot walk up the face (`cliffClamp`).
+- **Changed** the islands are bigger again: forest 1.8x (was 1.5), desert 2.4x (was 2.0).
+- **Changed** the broken vehicle / exit is now fixed on the beach next to the wreck (it used to be on a random spot of the shore ring).
+- **Changed** four of the five vehicle parts now lie in their area (Battery: camp, Engine part: wreckage, Wheel: settlement, Fuel component: foot of the cliffs for now, Starter: stone circle on the forest, central plaza on the desert island).
+- **Added** place names on the **minimap and compass** (Beach wreck is shown as "Vehicle", Camp / Oasis camp, Wreckage, Settlement / Old village, Cliffs / Mesa, Stone circle; the Hidden cave only once found). Only places are labelled; food, water and weapons are not, and the "?" clue for the spade stays as it was (`BALANCE.zones.names`).
+- **Changed** How to Play: named places, sealed caves and cliff ramp, where each vehicle part is, flashlight, torch and spade, huts.
+- **Changed** steep faces get no grass and are rock-coloured; the minimap shows discovered areas; `?debug=1` has `zones()`, `zonesFound()`, `clamp()`.
 - **Added** `overview.md` (this file): one project overview and change log, kept up to date with every change.
 - **Changed** the rucksack on the player's back now follows the reference image (olive canvas, brown leather pocket and back straps, two metal flasks, bedroll) and is smaller (`RUCKSACK_SCALE = 0.7` in `client.js`); stowed weapon offsets scale with it.
 - **Changed** Lost Civilization is now a **desert** island and **bigger** (scale 2.0, was 1.5; the forest island stays 1.5). Warm sand and red-ochre ground with dry scrub instead of green moss, wind-blown dunes beyond the terraces, cacti, bleached dead trees, sandstone stacks standing in the sea, a dusty warm haze in daylight. Island size is now per map (`BALANCE.map.scales`, set when a world is built; the live value is `BALANCE.map.scale`); palms and boulders on the ruins now spread over the real island size, and the "unexplored" hint covers the whole island.
@@ -263,14 +322,34 @@ Day 1 daylight is now **240 s** (`CHANGELOG.md` says 420 s). Later days are **12
 
 ## 8. Testing and debugging
 
-- `?debug=1` exposes `window.__dbg` with: `G`, `torch()`, `height`, `exit()`, `nodes()`, `camps()`, `pos()`, `huts`, `pickups()`, `parts()`, `warden()`, `wardenState()`, `send(msg)`, `creatures()`, `camera()`, `setCam(fn)`, `key(k)`, `skipToDay(n, night)`, `tpTo(x, z)`, `giveAll()`, `spawnWarden(dist)`. `skipToDay` and the Warden/Bane/torch overrides are client-side only; the server stays authoritative.
+- `?debug=1` exposes `window.__dbg` with: `G`, `torch()`, `height`, `exit()`, `nodes()`, `camps()`, `pos()`, `huts`, `pickups()`, `parts()`, `zones()`, `zonesFound()`, `clamp()`, `warden()`, `wardenState()`, `send(msg)`, `creatures()`, `camera()`, `setCam(fn)`, `key(k)`, `skipToDay(n, night)`, `tpTo(x, z)`, `giveAll()`, `spawnWarden(dist)`. `skipToDay` and the Warden/Bane/torch overrides are client-side only; the server stays authoritative.
 - Earlier work used a headless Chrome bot (`bot.mjs`, puppeteer-core). It is not in the repo.
 - Not tested so far: real phones, real GPU frame rates, audio by ear.
 
 ---
 
+## Roadmap (from the "Main Gameplay Loop" document)
+
+The design document asks for: survive the shipwreck, explore several areas, explore 3 caves, follow clues, collect 5 vehicle parts, find fuel, face the Hollow Warden, escape. Work is done in phases. Decisions so far:
+
+- **Both islands** get the same structure (Whispering Forest and Lost Civilization).
+- **Vehicle parts:** done (Battery, Engine part, Wheel, Fuel component, Starter / alternator). Later the **Fuel component moves into Cave 2** (deep cave), as in the document.
+- **Flashlight:** found early, near the start (the document lists it among the first objectives). The buried torch and the spade stay as they are.
+- **Win condition and the Day 7 Warden:** undecided, to be discussed later.
+
+| Step | What | Status |
+|---|---|---|
+| A | Areas and landmarks on both islands: beach / shipwreck, abandoned camp, wreckage, settlement, cliffs with a **sealed** cave entrance, hidden cave entrance, stone circle | **done** (needs playtest) |
+| B | Flashlight found early + darkness system + Cave 1 (small, safe: note, first clue) | **done** (needs playtest) |
+| C | Cave 2 (deep: tunnels, skeletons, large footprints = first Warden hint, Fuel component) | **done** (needs playtest) |
+| D | Cave 3 (ancient: stone walls, statues, locked stone door, ruins) | **done**, the door stays locked until keys exist |
+| later | 12 journal pages and story, keys and map, Warden foreshadowing, optional discoveries | not started |
+
 ## 9. Known issues and risks
 
+- The stone door in Cave 3 cannot be opened yet (needs a key or mechanism). The caves have no enemies yet, only atmosphere (drips, rumbling, footprints).
+- Scenery in the new areas has no collision (tents, houses, wreckage are walk-through).
+- Not play-tested by a person yet: area layout, distances between areas, the cliff feel (headless-browser screenshots and scripted walks only). With the bigger islands, walks between areas are longer.
 - If *New Game* is clicked before `creature.glb` finishes loading, the water guards stay as black boxes.
 - A spear-kill test assertion occasionally flakes on slow frames (timing only).
 - Female character has no run clip.

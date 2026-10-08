@@ -53,6 +53,14 @@
       #hunger > span { background:var(--food); }
       #thirst > span { background:var(--thirst); }
       #minimap { top:14px; right:14px; width:160px; height:160px; border-radius:50%; border:2px solid rgba(255,255,255,.25); background:rgba(0,0,0,.35); }
+      #minimap { pointer-events:auto; cursor:pointer; }
+      #bigmap { position:absolute; inset:0; z-index:30; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); pointer-events:auto; cursor:pointer; }
+      #bigmap .bm-box { display:flex; gap:16px; align-items:stretch; background:#14110c; border:1px solid #4a3f2c; border-radius:14px; padding:14px; max-width:98vw; max-height:98vh; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+      #bigmapCanvas { width:min(82vh, 62vw); height:min(82vh, 62vw); border-radius:10px; background:#0b2a40; }
+      #bigmap .bm-side { width:210px; font-size:13px; line-height:1.55; color:#e9e2cf; }
+      #bigmap .bm-side h3 { margin:0 0 8px; font-size:17px; }
+      #app:not(.playing) #bigmap { display:none !important; }
+      @media (max-width:820px) { #bigmap .bm-box { flex-direction:column; } #bigmapCanvas { width:min(80vw, 60vh); height:min(80vw, 60vh); } #bigmap .bm-side { width:auto; } }
       #compass { top:8px; left:50%; transform:translateX(-50%); width:min(420px, calc(100vw - 28px)); height:30px; border-radius:8px; border:1px solid rgba(255,255,255,.18); }
       #exploreHint { top:112px; left:50%; transform:translateX(-50%); display:none; text-align:center; background:rgba(0,0,0,.35); padding:3px 12px; border-radius:8px; font-size:12px; color:#ffe066; white-space:nowrap; }
       #exArrow { display:inline-block; font-size:11px; margin-right:4px; }
@@ -383,7 +391,7 @@
               <h3>🎯 Objective</h3>
               <p>Survive on your island and find a way off it. Gather wood, food and water, build shelters before storms and nightfall, then either escape or outlast <strong>all 7 days</strong>.</p>
               <ul>
-                <li><strong>Escape:</strong> find all 5 vehicle parts (Battery, Engine part, Wheel, Fuel component, Starter / alternator) scattered from near the start to far across the island (a boat on Whispering Forest, a car on Lost Civilization), go to the exit spot (marked from the start) and press <kbd>B</kbd> to build your vehicle, then <kbd>E</kbd> to board it.</li>
+                <li><strong>Escape:</strong> find all 5 vehicle parts (Battery, Engine part, Wheel, Fuel component, Starter / alternator) <strong>and a can of fuel</strong>, go to the broken <strong>car</strong> on the beach (marked from the start) and press <kbd>B</kbd> to build it. The shell fills up with each part you find. Then press <kbd>E</kbd> to get in and <strong>drive out</strong> along the long causeway that leaves the island: hold <kbd>W</kbd>, steer with <kbd>A</kbd> / <kbd>D</kbd>, and drive through the glowing gate at the end.</li>
                 <li><strong>Or survive:</strong> making it through all 7 days is a win on its own, parts or no parts.</li>
                 <li><strong>Storm's Fury</strong> (hardest difficulty) can't be won — see how long you last.</li>
               </ul>
@@ -404,6 +412,9 @@
                 <div><span><kbd>X</kbd></span><em>Switch weapon (flare gun / spear)</em></div>
                 <div><span><kbd>H</kbd></span><em>Put weapon away in the rucksack / draw it</em></div>
                 <div><span><kbd>J</kbd></span><em>Put torch away / take it out</em></div>
+                <div><span><kbd>L</kbd></span><em>Flashlight on / off (once you have found it)</em></div>
+                <div><span><kbd>G</kbd></span><em>Use a medkit (+35 health)</em></div>
+                <div><span><kbd>M</kbd> / click the minimap</span><em>Open the big map</em></div>
                 <div><span><kbd>Space</kbd></span><em>Jump</em></div>
             <div><span><kbd>Ctrl</kbd> / <kbd>Alt</kbd></span><em>Dodge dash (15 stamina, 1.2s cooldown)</em></div>
             <div><span>Drag mouse / <kbd>Q</kbd> <kbd>R</kbd></span><em>Look around if mouse lock does not work</em></div>
@@ -427,8 +438,13 @@
               <ul>
                 <li>Move around the island and press <kbd>E</kbd> near things to interact — gather resources, pick up relic parts, the flare gun and ammo.</li>
                 <li>Sprinting and gathering cost stamina; standing still or sitting recovers it.</li>
-                <li>The exit spot is marked from the start so you always know where to head once you hold all 5 parts.</li>
-                <li>The compass bar (top) and minimap (corner) show the exit, parts you have found, shelters you built and water you have discovered. After a while, the parts counter also points you toward the least-explored part of the island.</li>
+                <li>The exit spot (the broken <strong>Vehicle</strong>, on the beach next to the wreck) is marked from the start so you always know where to head once you hold all 5 parts.</li>
+                <li><strong>Named places:</strong> each island has fixed areas &mdash; <em>Beach wreck</em>, <em>Camp</em> (or <em>Oasis camp</em>), <em>Wreckage</em>, <em>Settlement</em> (<em>Old village</em>), <em>Cliffs</em> (<em>Mesa</em>), a <em>Stone circle</em> on the forest island, and a <em>Hidden cave</em> you have to find yourself. Their names are written next to their markers on the minimap and the compass bar. Food, water and weapons are never labelled.</li>
+                <li>Walk close to a place and its name pops up. Most places hold something useful: supplies, a vehicle part, or a clue.</li>
+                <li><strong>Cliffs are too steep to climb.</strong> Look for the long, gentle ramp up the side.</li>
+                <li><strong>Caves:</strong> there are three caves under each island. Press <kbd>E</kbd> at a cave entrance (the big one at the cliffs, and the <em>Hidden cave</em>) to go in. You need a light: the <strong>flashlight</strong> (key <kbd>L</kbd>) or a lit torch. Inside it is pitch dark, the minimap shows the tunnels you can walk, and the arch with daylight behind it is the way out. Caves hold useful finds: <strong>medkits</strong> (health), <strong>old timbers</strong> (wood), <strong>ammo</strong>, <strong>backpacks</strong> (food and water), pools to drink from, mushrooms to eat, and lanterns that light the way. Each find can be taken once. The <em>Small cave</em> is safe; the <em>Deep cave</em> (at the cliffs) is darker and something large lives down there; its far end leads down ancient stairs to the <em>Ancient cave</em> with a locked stone door.</li>
+                <li>Parts are spread from near your start to far across the island. The <strong>Battery</strong> lies in the abandoned camp, the <strong>Engine part</strong> in the wreckage, the <strong>Wheel</strong> in the old settlement, the <strong>Fuel component</strong> deep inside the Deep cave and the <strong>Starter / alternator</strong> in the Ancient cave, down the stairs at the far end of the Deep cave. The <strong>can of fuel</strong> the car runs on is in the Small cave (the Hidden cave). Two of the five parts and the fuel are underground, so bring the flashlight.</li>
+                <li>The compass bar (top) and minimap (corner) show the places, the exit, parts you have found, shelters you built and water you have discovered. A faint <strong>?</strong> on the map is a clue (the spade is close). Once you hold the spade, a <strong>flame</strong> marked <em>Torch</em> shows where the torch is buried: dig there with <kbd>E</kbd>. Click the minimap or press <kbd>M</kbd> for the big map of the whole island, with every place named. After a while, the parts counter also points you toward the least-explored part of the island.</li>
               </ul>
             </section>
             <section>
@@ -441,7 +457,12 @@
                 <li><strong>Ammo count</strong> — the weapon panel (bottom-right) shows your weapon and rounds, like <em>Flare Gun 5/∞</em>. It turns <span style="color:#ff7a7a">red</span> at 0 rounds.</li>
                 <li><strong>🗡 Spear</strong> — press <kbd>V</kbd> with 15 wood to craft it. Unlimited use and a one-hit kill in melee range, but you must get dangerously close. If your flare gun is empty, attacking uses the spear.</li>
                 <li><strong>Attack</strong> — <kbd>F</kbd> or left click (on mobile, the 🔫 button). With no weapon the panel reminds you to craft a spear.</li>
-                <li><strong>Vehicle parts</strong> — Battery, Engine part, Wheel, Fuel component and Starter / alternator. The battery is close to where you washed up; the starter is the hardest to find. Find all 5 to unlock building your escape vehicle.</li>
+                <li><strong>🔦 Flashlight</strong> — lying in a crate on the beach next to the wreck. Press <kbd>E</kbd> at the crate, then <kbd>L</kbd> turns it on and off. You need it (or a torch) to enter the caves.</li>
+                <li><strong>🔥 Torch &amp; spade</strong> — nights are dark. A spade lies somewhere on the island (a faint <strong>?</strong> shows on the map when you are near); dig at the freshly disturbed earth with <kbd>E</kbd> to find a torch. <kbd>J</kbd> puts it away. A lit torch also lets the island's guardian spot you from further away.</li>
+                <li><strong>🩹 Medkit</strong> — found in the caves. It goes into your backpack (the 🩹 counter next to wood, food and water); press <kbd>G</kbd> any time you are hurt to heal 35 health.</li>
+                <li><strong>🪵 Old timbers</strong> — found in the caves. They add 8 wood at once, which you can spend on a shelter (18) or a spear (15).</li>
+                <li><strong>🛖 Huts</strong> — three small huts: a <em>storm shelter</em> (no storm damage inside), a <em>supply hut</em> (a crate of food and water) and a <em>cache hut</em> (ammo and a note).</li>
+                <li><strong>Vehicle parts</strong> — Battery, Engine part, Wheel, Fuel component and Starter / alternator. Find all 5, and the <strong>⛽ can of fuel</strong> (the HUD shows <em>Parts 3/5 · Fuel 0/1</em>), to build your escape car.</li>
               </ul>
             </section>
             <section>
@@ -520,8 +541,10 @@
         <div>🪵 <span id="inv-wood">0</span></div>
         <div>🍎 <span id="inv-food">0</span></div>
         <div>💧 <span id="inv-water">0</span></div>
+        <div title="Medkit (G)">🩹 <span id="inv-medkit">0</span></div>
       </div>
-      <canvas class="hud" id="minimap" width="160" height="160"></canvas>
+      <canvas class="hud" id="minimap" width="160" height="160" title="Click to open the map (M)"></canvas>
+      <div id="bigmap"><div class="bm-box"><canvas id="bigmapCanvas" width="720" height="720"></canvas><div class="bm-side"><h3>🗺 Map</h3><div>▲ you<br>⚑ the vehicle (your way out)<br>◎ named places<br>💧 water &nbsp; ⌂ huts<br>🔥 the buried torch (after you find the spade)<br>◆ parts you have found</div><p>Press <kbd>M</kbd>, <kbd>Esc</kbd> or click anywhere to close. Click the little map in the corner to open it.</p></div></div></div>
       <canvas class="hud" id="compass" width="840" height="60"></canvas>
       <div class="hud" id="daynight">Day 1 / 7 — Morning</div>
       <div class="hud" id="relics">Relics 0/4</div>
@@ -564,7 +587,7 @@
         <button class="touch-btn hidden" id="btnFire">🔫</button>
         <button class="touch-btn" id="btnInteract">E</button>
       </div>
-      <div class="hud" id="help">WASD/Arrows move · Shift sprint · E interact · 1 eat · 2 drink · B build shelter/boat · C sit · V craft spear · Click/F attack · Esc pause menu</div>
+      <div class="hud" id="help">WASD/Arrows move · Shift sprint · E interact · 1 eat · 2 drink · B build shelter/car · C sit · V craft spear · Click/F attack · Esc pause menu</div>
       <button class="hud" id="btnPauseMenu" style="pointer-events:auto; bottom:14px; left:14px; background:rgba(0,0,0,.45); border:1px solid rgba(255,255,255,.3); color:#f4f4f5; border-radius:8px; padding:8px 12px; font-size:12px; cursor:pointer;">☰ Menu</button>
     </div>
     <script type="module" src="/client.js"></script>
