@@ -2,11 +2,19 @@
 // so a number changed here changes both. Pre-existing constants that were not touched live where they always did.
 export const BALANCE = {
   map: {
-    scale: 1.5,              // the island is this many times larger than the original 150 m map. Every radius, count and mesh size that depends on island size reads this.
+    scale: 1.5,              // LIVE value: the island is this many times larger than the original 150 m map. Every radius, count and mesh size that depends on island size reads this. client.js sets it from `scales` when a world is built.
+    scales: { forest: 1.5, ruins: 2.0 }, // island size per map (Lost Civilization is the bigger desert island)
     creatureLeash: 75,       // a night creature further than this from the player is moved to a spot spawnRing away (so the big map never leaves the player alone)
     spawnRing: [26, 40],     // night creatures appear this far from the player (min, max metres), on land
     minimapRange: 72,        // metres shown on the minimap (was 60 on the small map)
   },
+  parts: [                   // the 5 vehicle parts (same on both islands; the vehicle is a boat on the forest island and a car on the ruins). Index = the "part-N" id the server stores.
+    { name: "Battery", short: "battery", ring: [10, 26], hint: "Easy to find, close to where you washed up." },
+    { name: "Engine part", short: "engine", ring: [24, 40], hint: "Look around the wreckage further out." },
+    { name: "Wheel", short: "wheel", ring: [34, 50], hint: "Somewhere past the old camps." },
+    { name: "Fuel component", short: "fuel", ring: [46, 60], hint: "Far from the start; you will need to explore." },
+    { name: "Starter / alternator", short: "starter", ring: [54, 64], ringRuins: [3, 10], hint: "The hardest one. Look in the oldest ruins." }, // ruins: hidden on the ancient central plaza
+  ],
   time: {
     startTime: 0.3,          // time of day when a run starts (0..1)
     nightStart: 0.75,        // time of day when night begins

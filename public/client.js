@@ -5,9 +5,9 @@ import { RenderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postpro
 import { UnrealBloomPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/OutputPass.js";
 import { BALANCE as B } from "/balance.js";
-const MAP_S = B.map.scale; // island size multiplier (balance.js)
+let MAP_S = B.map.scale; // island size multiplier: set per map in buildWorld (balance.js map.scales)
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
-import { enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain-visuals.js";
+import { syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain-visuals.js";
 import { initWarden, updateWarden, resetWarden, hitWarden, createBaneHeld, debugPlaceWarden, wardenDebug } from "/warden.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
@@ -119,8 +119,8 @@ const FOREST_PAL = {
   dirt: new THREE.Color(0x8d6b45), dirt2: new THREE.Color(0x7a5a3a), rock: new THREE.Color(0x85888a), rock2: new THREE.Color(0x9a9588),
 };
 const RUINS_PAL = {
-  c1: new THREE.Color(0xeadcb8), c2: new THREE.Color(0xcdb98f), c3: new THREE.Color(0xa89877),
-  paved: new THREE.Color(0xd9c9a0), rock: new THREE.Color(0x8a826c), moss: new THREE.Color(0x76854a), wet: new THREE.Color(0xb8a77f),
+  c1: new THREE.Color(0xecd199), c2: new THREE.Color(0xdbb06d), c3: new THREE.Color(0xb98a52),
+  paved: new THREE.Color(0xe6d2a2), rock: new THREE.Color(0x9a7a55), moss: new THREE.Color(0xa59557), wet: new THREE.Color(0xc9b07a),
 };
 // Allocation-free (reuses module colours); returns a shared Color — copy it out immediately.
 function terrainColor(mapId, h, x, z) {
@@ -996,32 +996,50 @@ function createArtifact() {
   g.userData.gem = core;
   return g;
 }
-function createBoatPart() {
+// The 5 vehicle parts (BALANCE.parts): battery, engine part, wheel, fuel can, starter / alternator. Same models on both islands.
+function createVehiclePart(idx) {
   const g = new THREE.Group();
-  const wood = new THREE.MeshStandardMaterial({ color: 0x8a6a42, roughness: 0.8 });
-  const plank = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.07, 0.24), wood);
-  plank.position.y = 0.35; plank.rotation.z = 0.12;
-  const rope = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.03, 6, 10), new THREE.MeshStandardMaterial({ color: 0xcbb27a }));
-  rope.position.set(0.26, 0.42, 0);
+  const M = (c, r = 0.6, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); g.add(o); return o; };
+  let gem;
+  const kind = B.parts[idx] ? B.parts[idx].short : "battery";
+  if (kind === "battery") { // dark box, two terminals, a yellow label
+    gem = add(new THREE.BoxGeometry(0.42, 0.26, 0.24), M(0x23272b, 0.7), 0, 0.3, 0);
+    add(new THREE.BoxGeometry(0.43, 0.06, 0.25), M(0x3a4046, 0.7), 0, 0.2, 0);
+    add(new THREE.BoxGeometry(0.2, 0.02, 0.1), M(0xe3c13a, 0.8), 0, 0.434, 0);
+    add(new THREE.CylinderGeometry(0.035, 0.035, 0.07, 8), M(0xc23a2a, 0.4, 0.5), -0.13, 0.46, 0.06);
+    add(new THREE.CylinderGeometry(0.035, 0.035, 0.07, 8), M(0x9aa0a6, 0.4, 0.6), 0.13, 0.46, 0.06);
+  } else if (kind === "engine") { // engine block with fins, two pistons and an exhaust pipe
+    gem = add(new THREE.BoxGeometry(0.46, 0.28, 0.3), M(0x5b6168, 0.5, 0.6), 0, 0.32, 0);
+    for (const x of [-0.12, 0.12]) add(new THREE.CylinderGeometry(0.075, 0.075, 0.22, 10), M(0x3d4349, 0.5, 0.7), x, 0.56, 0);
+    for (let i = -2; i <= 2; i++) add(new THREE.BoxGeometry(0.02, 0.2, 0.34), M(0x7c838a, 0.5, 0.6), i * 0.085, 0.3, 0);
+    add(new THREE.CylinderGeometry(0.04, 0.04, 0.38, 8), M(0x6b4a3a, 0.7, 0.4), 0.2, 0.52, 0.05, 0, 0, Math.PI / 2.4);
+  } else if (kind === "wheel") { // upright tyre with a metal rim and hub
+    gem = add(new THREE.TorusGeometry(0.26, 0.1, 8, 20), M(0x1d1d1f, 0.95), 0, 0.38, 0);
+    add(new THREE.CylinderGeometry(0.2, 0.2, 0.1, 16), M(0xa7adb3, 0.35, 0.7), 0, 0.38, 0, Math.PI / 2, 0, 0);
+    add(new THREE.CylinderGeometry(0.06, 0.06, 0.14, 8), M(0x5b6168, 0.5, 0.6), 0, 0.38, 0, Math.PI / 2, 0, 0);
+  } else if (kind === "fuel") { // red jerry can
+    gem = add(new THREE.BoxGeometry(0.34, 0.42, 0.15), M(0xb33a2a, 0.55), 0, 0.31, 0);
+    add(new THREE.BoxGeometry(0.2, 0.05, 0.16), M(0x8f2b1f, 0.6), 0.0, 0.53, 0);
+    add(new THREE.CylinderGeometry(0.035, 0.035, 0.09, 8), M(0xe3c13a, 0.5, 0.3), -0.1, 0.58, 0);
+    add(new THREE.TorusGeometry(0.07, 0.014, 5, 10, Math.PI), M(0x2b2b2d, 0.6), 0.07, 0.56, 0);
+    add(new THREE.BoxGeometry(0.2, 0.012, 0.152), M(0xd9d2c0, 0.8), 0, 0.3, 0);
+  } else { // starter / alternator: copper-wound cylinder with end caps, bracket and wire
+    gem = add(new THREE.CylinderGeometry(0.13, 0.13, 0.34, 12), M(0x8a8f96, 0.4, 0.7), 0, 0.32, 0, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 12), M(0x3d4349, 0.5, 0.6), -0.19, 0.32, 0, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 12), M(0x3d4349, 0.5, 0.6), 0.19, 0.32, 0, 0, 0, Math.PI / 2);
+    add(new THREE.TorusGeometry(0.135, 0.025, 6, 14), M(0xc4743a, 0.4, 0.7), 0, 0.32, 0, 0, Math.PI / 2, 0);
+    add(new THREE.BoxGeometry(0.2, 0.05, 0.22), M(0x3d4349, 0.6, 0.5), 0, 0.17, 0);
+    add(new THREE.CylinderGeometry(0.02, 0.02, 0.18, 6), M(0x1d1d1f, 0.8), 0.22, 0.4, 0, 0, 0, 0.6);
+  }
   const glow = new THREE.PointLight(0xfff0c0, 0.4, 2.2, 2);
   glow.position.y = 0.4;
-  g.add(plank, rope, glow);
-  g.userData.gem = plank;
+  g.add(glow);
+  g.userData.gem = gem;
+  g.scale.setScalar(1.35); // a little bigger so a part is easy to spot on the ground
   return g;
 }
-function createCarPart() {
-  const g = new THREE.Group();
-  const metal = new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: 0.4, metalness: 0.6 });
-  const gear = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.08, 6, 12), metal);
-  gear.position.y = 0.4; gear.rotation.x = Math.PI / 2.4;
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.1, 8), new THREE.MeshStandardMaterial({ color: 0x555555 }));
-  hub.position.y = 0.4;
-  const glow = new THREE.PointLight(0xd0e8ff, 0.4, 2.2, 2);
-  glow.position.y = 0.4;
-  g.add(gear, hub, glow);
-  g.userData.gem = gear;
-  return g;
-}
+const partName = (id) => { const i = parseInt(String(id).split("-")[1], 10); return B.parts[i] ? B.parts[i].name : "Part"; };
 function createTentFlag() {
   const g = new THREE.Group();
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2, 6), new THREE.MeshStandardMaterial({ color: 0x8a8a8a }));
@@ -1197,9 +1215,9 @@ function placeDecor(radiusMin, radiusMax, factory) {
     return;
   }
 }
-function placeArtifact(id, factory) {
+function placeArtifact(id, factory, sector) { // sector: {a0, a1, r0, r1} (angle range, radius range in unscaled metres); omitted = anywhere
   for (let tries = 0; tries < 60; tries++) {
-    const a = rnd() * Math.PI * 2, r = (6 + rnd() * 58) * MAP_S;
+    const a = sector ? sector.a0 + rnd() * (sector.a1 - sector.a0) : rnd() * Math.PI * 2, r = (sector ? sector.r0 + rnd() * (sector.r1 - sector.r0) : 6 + rnd() * 58) * MAP_S;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const h = islandHeight(x, z);
     if (h < 0.15) continue;
@@ -1209,6 +1227,7 @@ function placeArtifact(id, factory) {
     artifacts.push({ mesh, id, pos: new THREE.Vector3(x, h, z) });
     return;
   }
+  if (sector) placeArtifact(id, factory); // that sector was all water: place it anywhere on land instead
 }
 
 // ── Ground scatter: grass tufts, rocks, flowers (InstancedMesh: one draw call each) ──
@@ -1320,6 +1339,7 @@ function phaseColor(out, time, night, dusk, day) {
 
 function buildWorld(mapId) {
   G.map = mapId; seed = 1337;
+  MAP_S = B.map.scale = B.map.scales[mapId] || B.map.scales.forest; syncMapScale(); // the desert island is bigger than the forest one
   for (const n of nodes) scene.remove(n.mesh); nodes.length = 0;
   for (const a of artifacts) scene.remove(a.mesh); artifacts.length = 0;
   for (const c of creatures) scene.remove(c); creatures.length = 0;
@@ -1413,8 +1433,11 @@ function buildWorld(mapId) {
   } else {
     for (let i = 0; i < CNT(36); i++) placeDecor(5 * MAP_S, 70 * MAP_S, createTreeReal);
   }
-  const partFactory = isRuins ? createCarPart : createBoatPart;
-  for (let i = 0; i < 5; i++) placeArtifact("part-" + i, partFactory);
+  const sectorOffset = rnd() * Math.PI * 2; // the five parts sit in five different directions, from near the start (battery) to far away (starter)
+  for (let i = 0; i < 5; i++) {
+    const pd = B.parts[i], ring = isRuins && pd.ringRuins ? pd.ringRuins : pd.ring, a0 = sectorOffset + (i / 5) * Math.PI * 2;
+    placeArtifact("part-" + i, () => createVehiclePart(i), { a0, a1: a0 + (Math.PI * 2) / 5 * 0.8, r0: ring[0], r1: ring[1] });
+  }
 
   for (let tries = 0; tries < 60; tries++) {
     const a = rnd() * Math.PI * 2, r = (8 + rnd() * 55) * MAP_S;
@@ -1962,7 +1985,7 @@ function updateInteraction() {
   if (G.view && G.view.gameOver) { promptEl.style.display = "none"; return; }
   if (G.nearArtifact) {
     const found = G.view ? G.view.artifactsFound : 0, total = G.view ? G.view.artifactsTotal : 5;
-    promptEl.textContent = "[E] Take Part (" + found + "/" + total + ")";
+    promptEl.textContent = "[E] Take the " + partName(G.nearArtifact.id) + " (" + found + "/" + total + ")";
     promptEl.style.display = "block";
   } else if (G.nearGun) {
     promptEl.textContent = "[E] Pick Up Flare Gun";
@@ -2486,7 +2509,7 @@ function trackGains() {
     if (v.food > p.food) { floatText("+" + (v.food - p.food) + " food", "#ff8f8f"); addGain("food", v.food - p.food); }
     if (v.water > p.water) { floatText("+" + (v.water - p.water) + " water", "#6fd0ff"); addGain("water", v.water - p.water); }
     if (v.ammo > p.ammo) floatText("+" + (v.ammo - p.ammo) + " ammo", "#ffe066");
-    if (v.artifactsFound > p.parts) floatText("+1 part (" + v.artifactsFound + "/" + v.artifactsTotal + ")", "#ffe066");
+    if (v.artifactsFound > p.parts) floatText("+ " + (v.foundArtifactIds.length ? partName(v.foundArtifactIds[v.foundArtifactIds.length - 1]) : "part") + " (" + v.artifactsFound + "/" + v.artifactsTotal + ")", "#ffe066");
     if (v.hasGun && !p.gun) { floatText("Flare gun!", "#ffffff"); G.wpnHintUntil = performance.now() + 4000; }
     if (v.hasSpear && !p.spear) { floatText("Spear crafted!", "#ffffff"); G.wpnHintUntil = performance.now() + 4000; }
     if (v.shelters.length > p.shelters) { floatText("Shelter built!", "#c8fa4b"); RUN.shelters++; }
@@ -2926,7 +2949,7 @@ function meleeAttack() {
   swingWeapon();
 }
 
-const DAY_COL = new THREE.Color(0x9fd1ff), DUSK_COL = new THREE.Color(0xf0955c), NIGHT_COL = new THREE.Color(0x050914), STORM_COL = new THREE.Color(0x2b3038);
+const DESERT_HAZE = new THREE.Color(0xe8cfa2), DAY_COL = new THREE.Color(0x9fd1ff), DUSK_COL = new THREE.Color(0xf0955c), NIGHT_COL = new THREE.Color(0x050914), STORM_COL = new THREE.Color(0x2b3038);
 function updateSky(dt) {
   const v = G.view;
   const time = v ? v.time : 0.3;
@@ -2938,13 +2961,14 @@ function updateSky(dt) {
   else if (time < 0.9) sky = DUSK_COL.clone().lerp(NIGHT_COL, (time - 0.78) / 0.12);
   else sky = NIGHT_COL;
   const stormy = v && v.weather === "storm";
+  if (G.map === "ruins") sky = sky.clone().lerp(DESERT_HAZE, 0.55 * Math.min(1, (sky.r + sky.g + sky.b) / 1.6)); // dusty warm horizon, strongest in daylight
   if (stormy) sky = sky.clone().lerp(STORM_COL, 0.7);
   scene.background = sky; scene.fog.color = sky;
   skyUniforms.horizon.value.copy(sky);
   phaseColor(skyUniforms.top.value, time, ZEN_NIGHT, ZEN_DUSK, ZEN_DAY);
   if (stormy) skyUniforms.top.value.lerp(ZEN_STORM, 0.7);
   skyDome.position.copy(camera.position);
-  const fogTarget = (stormy ? 0.02 : v && v.isNight ? 0.014 : time > 0.68 || time < 0.28 ? 0.0115 : 0.0085) * (G.map === "forest" ? 1.0 : 1);
+  const fogTarget = (stormy ? 0.02 : v && v.isNight ? 0.014 : time > 0.68 || time < 0.28 ? 0.0115 : 0.0085) * (G.map === "ruins" ? 1.1 : 1.0); // a little more haze over the desert
   scene.fog.density += (fogTarget - scene.fog.density) * Math.min(1, dt * 0.8);
   const angle = time * Math.PI * 2 - Math.PI / 2;
   sun.position.set(Math.cos(angle) * 50, Math.sin(angle) * 50 * (G.map === "ruins" ? 0.55 : 1), 12); // lower sun on the ruins = long shadows
@@ -3138,7 +3162,8 @@ function updateHud() {
 // Markers only show what the player has discovered: the exit spot (marked from the start),
 // parts already collected, shelters they built and water they have walked up to.
 // World convention: north = -z (top of the minimap), east = +x.
-const EX_CELL = 6, EX_HALF = 75 * MAP_S, EX_N = Math.ceil((EX_HALF * 2) / EX_CELL);
+const EX_CELL = 6;
+let EX_HALF = 75 * MAP_S, EX_N = Math.ceil((EX_HALF * 2) / EX_CELL); // recomputed per world in resetExploration
 const EX_SECTORS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const EX_HINT_AFTER = 75; // seconds of play before we start pointing at unexplored ground
 const EX = {
@@ -3152,11 +3177,13 @@ function wrapPi(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) 
 function sectorOf(b) { return ((Math.round(b / (Math.PI / 4)) % 8) + 8) % 8; }
 function cellCenter(i) { return { x: (i % EX_N) * EX_CELL - EX_HALF + EX_CELL / 2, z: Math.floor(i / EX_N) * EX_CELL - EX_HALF + EX_CELL / 2 }; }
 function resetExploration() {
+  EX_HALF = 75 * MAP_S; EX_N = Math.ceil((EX_HALF * 2) / EX_CELL);
+  EX.visited = new Uint8Array(EX_N * EX_N); EX.land = new Uint8Array(EX_N * EX_N);
   EX.visited.fill(0); EX.land.fill(0); EX.landPerSector.fill(0); EX.visitedPerSector.fill(0);
   EX.time = 0; EX.lastCell = -1; EX.scanAt = 0; EX.knownWater.clear(); EX.foundIds.clear(); EX.foundParts.length = 0; EX.target = null;
   for (let i = 0; i < EX.land.length; i++) {
     const c = cellCenter(i);
-    if (Math.hypot(c.x, c.z) <= 66 && islandHeight(c.x, c.z) > 0.2) { EX.land[i] = 1; EX.landPerSector[sectorOf(bearingOf(c.x, c.z))]++; }
+    if (Math.hypot(c.x, c.z) <= 66 * MAP_S && islandHeight(c.x, c.z) > 0.2) { EX.land[i] = 1; EX.landPerSector[sectorOf(bearingOf(c.x, c.z))]++; }
   }
 }
 function updateExploration(dt) {
@@ -4166,6 +4193,7 @@ if (DEBUG) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   window.__dbg = {
     G, THREE, torch: () => { const t = torchDebug(); return t && { shovel: t.shovel && t.shovel.pos.toArray(), mound: t.mound && t.mound.pos.toArray(), torchItem: !!t.torchItem, dig: !!t.dig, hasShovel: !!G.hasShovel, hasTorch: !!G.hasTorch, spadeHint: !!t.shovel && !t.shovel.hidden && t.shovel.mapKind === "hint", moundMap: t.mound && !t.mound.hidden ? t.mound.mapKind : null, light: +t.light.toFixed(2), heldVisible: !!(torchHeldObject() && torchHeldObject().visible) }; },
+    parts: () => artifacts.map((a) => ({ id: a.id, name: partName(a.id), pos: a.pos.toArray(), d: Math.round(Math.hypot(a.pos.x, a.pos.z)) })),
     height: islandHeight, exit: () => boatSpot && boatSpot.pos.toArray(), nodes: () => nodes.map((n) => ({ t: n.type, x: n.pos.x, z: n.pos.z })), camps: () => campSpots.map((c) => c.pos.toArray()), pos: () => player.position.toArray(), huts: hutsInfo, pickups: () => ammoBoxes.map((a) => ({ label: typeof a.label === "function" ? a.label() : a.label, pos: a.pos.toArray(), taken: a.taken })), warden: () => radarExtra[0], wardenState: wardenDebug, send, creatures: () => creatures, camera: () => camera, setCam(fn) { G.dbgCam = fn; }, key(k) { window.dispatchEvent(new KeyboardEvent("keydown", { key: k })); window.dispatchEvent(new KeyboardEvent("keyup", { key: k })); },
     skipToDay(n, night = false) { // show day n (optionally at night); n = 7 enables the Warden
       G.dbg = Object.assign({ day: n }, night ? { time: 0.95, isNight: true, nightIn: 0 } : {});

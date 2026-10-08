@@ -190,8 +190,8 @@ export function shoreLimit(pos, vel, islandHeight, dt) {
 }
 
 // ── Water: depth-based colour, fresnel, animated ripples, shore foam and sun glint (one material, both islands) ──
-const MS = BALANCE.map.scale; // island size multiplier
-const WATER_Y = -0.35, WH_RES = 512, WH_SPAN = 150 * MS, WH_LO = -1.8, WH_HI = 0.8;
+const WATER_Y = -0.35, WH_RES = 512, WH_SPAN = 150 * Math.max(...Object.values(BALANCE.map.scales)), // the water height map covers the biggest island; the shader bakes this number in once
+   WH_LO = -1.8, WH_HI = 0.8;
 let waterTex = null, waterMat = null;
 function updateWaterHeights(THREE, islandHeight) {
   const data = new Uint8Array(WH_RES * WH_RES * 4);
@@ -407,13 +407,13 @@ function buildForest(ctx, H) {
         { float sw = smoothstep(1.8, 5.0, transformed.y); vec3 wp = vec3(instanceMatrix[3][0], 0.0, instanceMatrix[3][2]);
           transformed.x += sin(uTime * 0.9 + wp.x * 0.21 + wp.z * 0.13) * 0.06 * sw; transformed.z += cos(uTime * 0.7 + wp.z * 0.19) * 0.045 * sw; }`);
   };
-  const BROAD = Math.round(60 * MS), PINE = Math.round(30 * MS); // trees are the heavy instances: they grow with width, not area
+  const BROAD = Math.round(60 * BALANCE.map.scale), PINE = Math.round(30 * BALANCE.map.scale); // trees are the heavy instances: they grow with width, not area
   const broad = new THREE.InstancedMesh(geos.broad, treeMat, BROAD), pine = new THREE.InstancedMesh(geos.pine, treeMat, PINE);
   for (const m of [broad, pine]) { m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; }
   let nb = 0, np = 0;
   const taken = new Set();
   for (let tries = 0; (nb < BROAD || np < PINE) && tries < 60000; tries++) {
-    const a = rnd() * Math.PI * 2, r = 5 + Math.sqrt(rnd()) * 62 * MS;
+    const a = rnd() * Math.PI * 2, r = 5 + Math.sqrt(rnd()) * 62 * BALANCE.map.scale;
     const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.9 || pathFactor(x, z) > 0.2) continue;
     if (rnd() > groveAt(ctx, x, z) * 0.95 + 0.015) continue;
@@ -432,27 +432,27 @@ function buildForest(ctx, H) {
   for (const [m, n] of [[broad, nb], [pine, np]]) { m.count = n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; add(m); regQ(m, n, 0.6); }
 
   // ── undergrowth: ferns, mushrooms, fallen logs ──
-  const FERN = Math.round(600 * MS);
+  const FERN = Math.round(600 * BALANCE.map.scale);
   const ferns = new THREE.InstancedMesh(fernGeometry(THREE), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), FERN);
   ferns.frustumCulled = false; ferns.receiveShadow = true;
   const fernCols = [0x2f7a3a, 0x3c8a40, 0x27643a, 0x4a9446];
   let nf = 0;
   for (let tries = 0; nf < FERN && tries < FERN * 30; tries++) {
-    const a = rnd() * Math.PI * 2, r = 3 + Math.sqrt(rnd()) * 63 * MS, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+    const a = rnd() * Math.PI * 2, r = 3 + Math.sqrt(rnd()) * 63 * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.8 || pathFactor(x, z) > 0.2 || groveAt(ctx, x, z) < 0.3 || nearObject(x, z, 1.2) || slopeAt(x, z, h) > 0.8) continue;
     const sc = 0.8 + rnd() * 0.8; p.set(x, h - 0.01, z); e.set(0, rnd() * 6.28, 0); q.setFromEuler(e); s.set(sc, sc * (0.8 + rnd() * 0.5), sc);
     m4.compose(p, q, s); ferns.setMatrixAt(nf, m4); ferns.setColorAt(nf, c.setHex(fernCols[Math.floor(rnd() * fernCols.length)])); nf++;
   }
   ferns.count = nf; ferns.instanceMatrix.needsUpdate = true; if (ferns.instanceColor) ferns.instanceColor.needsUpdate = true; add(ferns); regQ(ferns, nf, 0.3);
 
-  const MUSH = Math.round(260 * MS);
+  const MUSH = Math.round(260 * BALANCE.map.scale);
   const stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.02, 0.028, 0.1, 6).translate(0, 0.05, 0), new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.8 }), MUSH);
   const caps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.065, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.095, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), MUSH);
   stems.frustumCulled = caps.frustumCulled = false;
   const capCols = [0xb83a2a, 0xb83a2a, 0x8a5a34, 0xd9a441, 0xe9e2d0, 0x7c4a8c];
   let nm = 0;
   for (let tries = 0; nm < MUSH && tries < 20000; tries++) {
-    const a = rnd() * Math.PI * 2, r = 3 + Math.sqrt(rnd()) * 63 * MS, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+    const a = rnd() * Math.PI * 2, r = 3 + Math.sqrt(rnd()) * 63 * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.8 || pathFactor(x, z) > 0.2 || groveAt(ctx, x, z) < 0.45 || nearObject(x, z, 1.0)) continue;
     const k = 3 + Math.floor(rnd() * 3), capHex = capCols[Math.floor(rnd() * capCols.length)];
     for (let j = 0; j < k && nm < MUSH; j++) {
@@ -609,7 +609,9 @@ function applyQK() { for (const r of qReg) r.mesh.count = Math.floor(r.n * (r.fl
 // ── Lost Civilization: real terraces ────────────────────────────────────────
 // Four stepped platforms (centre plaza on top). Three retaining-wall rings between them, with a stone stair on each of
 // four axes. The same function drives the walkable ground, so players, props and walls always agree on the height.
-const R_LEVELS = [4.6, 3.4, 2.2, 1.0], R_BOUND = [13 * MS, 27 * MS, 41 * MS], R_STAIR0 = 0.35; // terrace rings grow with the island; heights and stair widths stay
+const R_LEVELS = [4.6, 3.4, 2.2, 1.0], R_BOUND = [0, 0, 0], R_STAIR0 = 0.35; // terrace rings grow with the island (syncMapScale); heights and stair widths stay
+export function syncMapScale() { const s = BALANCE.map.scale; R_BOUND[0] = 13 * s; R_BOUND[1] = 27 * s; R_BOUND[2] = 41 * s; } // call whenever BALANCE.map.scale changes (a new world is built)
+syncMapScale();
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 function stairFactor(x, z, d) {
   const ang = Math.atan2(z, x); let best = 0;
@@ -624,7 +626,10 @@ export function ruinsTerraceHeight(x, z) {
   let h = R_LEVELS[3];
   for (let i = 0; i < 3; i++) h += (R_LEVELS[i] - R_LEVELS[i + 1]) * (1 - sstep(R_BOUND[i] - w, R_BOUND[i] + w, d));
   h += Math.sin(x * 0.09) * Math.cos(z * 0.08) * 0.22 + Math.sin(x * 0.31 + z * 0.17) * 0.05;
-  if (d > 62 * MS) h -= (d - 62 * MS) * 0.6;
+  const dz = sstep(R_BOUND[2] + 5, R_BOUND[2] + 22, d); // desert dunes: long wind-blown ridges outside the terraces (plus a little drift on the lower terraces)
+  const ridge = Math.sin(x * 0.052 + z * 0.021 + 1.7 * Math.sin(z * 0.038)) * 0.5 + Math.sin(z * 0.047 - x * 0.016 + 2.0) * 0.32 + Math.sin((x + z) * 0.11) * 0.1;
+  h += dz * (0.55 + ridge * 1.15) + sstep(R_BOUND[1], R_BOUND[2], d) * (1 - dz) * Math.max(0, ridge) * 0.22;
+  if (d > 62 * BALANCE.map.scale) h -= (d - 62 * BALANCE.map.scale) * 0.6;
   return Math.max(h, -1.6);
 }
 
@@ -633,7 +638,7 @@ function gradeRuinsGround(ctx) {
   const { THREE, island, islandHeight, fbm, smooth01 } = ctx;
   if (!island) return;
   const col = island.geometry.attributes.color, pos = island.geometry.attributes.position;
-  const c = new THREE.Color(), warm = new THREE.Color(0xd0bb90), stone = new THREE.Color(0x8e7656), moss = new THREE.Color(0x667f3f), paved = new THREE.Color(0xe2cfa4);
+  const c = new THREE.Color(), warm = new THREE.Color(0xe0bc7c), stone = new THREE.Color(0x9c7550), moss = new THREE.Color(0xa59557), paved = new THREE.Color(0xe8d6a8);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), h = pos.getY(i), d = Math.hypot(x, z);
     c.fromBufferAttribute(col, i);
@@ -652,11 +657,11 @@ function gradeRuinsGround(ctx) {
 // ── small geometry helpers for the ruins ──
 const SAND = [0xcdb084, 0xc2a273, 0xd6bd91, 0xb89a6c];
 function sandBake(THREE, geo, mossBelow = 0.6, mossAmt = 0.55) {
-  const sand = new THREE.Color(), moss = new THREE.Color(0x6a8745);
+  const sand = new THREE.Color(), moss = new THREE.Color(0xa8995e);
   return bakeColors(THREE, geo, (c, px, py, pz) => {
     const v = 0.82 + _hv(px * 5.3, py * 3.1, pz * 5.7) * 0.3 + Math.min(1, Math.max(0, py / 4)) * 0.12;
     c.setHex(0xcdb084).multiplyScalar(v);
-    if (mossBelow > 0 && py < mossBelow) { const m = _hv(px * 2.3 + 4, py * 2.9, pz * 2.1) * mossAmt * (1 - py / mossBelow); c.lerp(moss.set(0x6a8745), m); }
+    if (mossBelow > 0 && py < mossBelow) { const m = _hv(px * 2.3 + 4, py * 2.9, pz * 2.1) * mossAmt * (1 - py / mossBelow); c.lerp(moss.set(0xa8995e), m); }
   });
 }
 function put(THREE, geo, x, y, z, rx = 0, ry = 0, rz = 0) { // transform a geometry piece (rotate then move)
@@ -911,7 +916,7 @@ function buildRuins(ctx, H) {
   const shells = inst(shellGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }), 22, false);
   { let n = 0; const sc = [0xf6e7d4, 0xf3c6b8, 0xfff3e0, 0xe8cfa8];
     for (let t = 0; t < 600 && n < 22; t++) {
-      const a = rnd() * 6.28, r = (61 + rnd() * 4) * MS, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+      const a = rnd() * 6.28, r = (61 + rnd() * 4) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
       if (h < 0.0 || h > 0.55) continue;
       p.set(x, h + 0.03, z); e.set((rnd() - 0.5) * 0.4, rnd() * 6.28, (rnd() - 0.5) * 0.4); q.setFromEuler(e); s.setScalar(0.8 + rnd() * 1.1); m4.compose(p, q, s);
       shells.setMatrixAt(n, m4); shells.setColorAt(n, c.setHex(sc[Math.floor(rnd() * sc.length)])); n++;
@@ -1121,12 +1126,12 @@ function buildForestDetails(ctx, H, slopeAt) {
   const finish = (m, n, floorK = 0.3) => { m.count = n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; add(m); regQ(m, n, floorK); };
 
   // leaf litter: flat scraps on the forest floor under the groves
-  const LIT = Math.round(1600 * MS), litter = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.2, 0.13).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, side: THREE.DoubleSide }), LIT);
+  const LIT = Math.round(1600 * BALANCE.map.scale), litter = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.2, 0.13).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, side: THREE.DoubleSide }), LIT);
   litter.frustumCulled = false; litter.receiveShadow = true;
   const lcols = [0x8a5a2a, 0xa8742f, 0x6d4a22, 0x7a8a3a, 0x9a6a30];
   let nl = 0;
   for (let t = 0; nl < LIT && t < LIT * 12; t++) {
-    const a = rnd() * 6.28, r = 3 + Math.sqrt(rnd()) * 63 * MS, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+    const a = rnd() * 6.28, r = 3 + Math.sqrt(rnd()) * 63 * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.8 || pathFactor(x, z) > 0.3 || groveAt(ctx, x, z) < 0.35) continue;
     for (let k = 0; k < 4 && nl < LIT; k++) {
       const px = x + (rnd() - 0.5) * 1.8, pz = z + (rnd() - 0.5) * 1.8, sc = 0.7 + rnd() * 0.9;
@@ -1277,8 +1282,8 @@ function buildRuinsDetails(ctx, H) {
   palms.frustumCulled = false; palms.castShadow = true; palms.receiveShadow = true;
   let n = 0;
   for (let t = 0; n < 14 && t < 3000; t++) {
-    const a = rnd() * 6.28, r = 47 + rnd() * 15, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
-    if (h < 0.3 || h > 1.6 || nearObject(x, z, 3.0)) continue;
+    const a = rnd() * 6.28, r = (47 + rnd() * 15) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+    if (h < 0.3 || h > 2.8 || nearObject(x, z, 3.0)) continue;
     const sc = 0.8 + rnd() * 0.5; p.set(x, h - 0.1, z); e.set(0, rnd() * 6.28, 0); q.setFromEuler(e); s.setScalar(sc); m4.compose(p, q, s);
     palms.setMatrixAt(n, m4); palms.setColorAt(n, c.setRGB(0.9 + rnd() * 0.2, 0.9 + rnd() * 0.2, 0.9 + rnd() * 0.15)); n++; contact.push([x, h, z, 0.9 * sc, 0.9 * sc, 0, 0.5]);
   }
@@ -1288,18 +1293,79 @@ function buildRuinsDetails(ctx, H) {
   const bg = new THREE.SphereGeometry(0.5, 9, 7), bp = bg.attributes.position;
   for (let i = 0; i < bp.count; i++) { const k = 1 + (_hv(bp.getX(i) * 4, bp.getY(i) * 4, bp.getZ(i) * 4) - 0.5) * 0.4; bp.setXYZ(i, bp.getX(i) * k, bp.getY(i) * k * 0.8, bp.getZ(i) * k); }
   bg.computeVertexNormals();
-  bakeColors(THREE, bg, (cc, px, py, pz, ny) => { cc.setHex(0xb59d77).multiplyScalar(0.75 + _hv(px * 6, py * 6, pz * 6) * 0.35); if (ny > 0.5) cc.lerp(new THREE.Color(0x6a8745), Math.min(0.5, (ny - 0.5) * 0.9)); });
+  bakeColors(THREE, bg, (cc, px, py, pz, ny) => { cc.setHex(0xb59d77).multiplyScalar(0.75 + _hv(px * 6, py * 6, pz * 6) * 0.35); if (ny > 0.5) cc.lerp(new THREE.Color(0xd9be82), Math.min(0.5, (ny - 0.5) * 0.9)); });
   const boulders = new THREE.InstancedMesh(bg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), 18);
   boulders.frustumCulled = false; boulders.castShadow = true; boulders.receiveShadow = true;
   let nb = 0;
   for (let t = 0; nb < 18 && t < 4000; t++) {
-    const a = rnd() * 6.28, r = 6 + Math.sqrt(rnd()) * 56, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
+    const a = rnd() * 6.28, r = (6 + Math.sqrt(rnd()) * 56) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.9 || nearObject(x, z, 3.0)) continue;
     const dd = Math.hypot(x, z); let onWall = false; for (const B of R_BOUND) if (Math.abs(dd - B) < 2.5) onWall = true; if (onWall) continue;
     const sc = 0.9 + rnd() * rnd() * 2.0; p.set(x, h + sc * 0.1, z); e.set((rnd() - 0.5) * 0.3, rnd() * 6.28, (rnd() - 0.5) * 0.3); q.setFromEuler(e); s.set(sc * (0.9 + rnd() * 0.5), sc * (0.7 + rnd() * 0.4), sc * (0.9 + rnd() * 0.5)); m4.compose(p, q, s);
     boulders.setMatrixAt(nb++, m4); contact.push([x, h, z, sc * 0.8, sc * 0.8, 0, 0.5]);
   }
   boulders.count = nb; boulders.instanceMatrix.needsUpdate = true; add(boulders);
+  buildDesertProps(ctx, H);
+}
+
+// ── Lost Civilization desert props: saguaro-style cacti, bleached dead trees, and sandstone stacks standing in the sea ──
+function buildDesertProps(ctx, H) {
+  const { THREE, scene, islandHeight } = ctx;
+  const { rnd, nearObject, m4, q, e, p, s, c, extras, contact } = H;
+  const MSc = BALANCE.map.scale;
+  const add = (m) => { scene.add(m); extras.push(m); return m; };
+  const spread = (name, geo, mat, count, place, tint) => { // one instanced mesh; place(i) -> [x, y, z, scale] or null
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    mesh.frustumCulled = false; mesh.castShadow = true; mesh.receiveShadow = true;
+    let n = 0;
+    for (let t = 0; n < count && t < count * 40; t++) {
+      const spot = place(); if (!spot) continue;
+      p.set(spot[0], spot[1], spot[2]); e.set((rnd() - 0.5) * 0.12, rnd() * 6.28, (rnd() - 0.5) * 0.12); q.setFromEuler(e); s.setScalar(spot[3]); m4.compose(p, q, s);
+      mesh.setMatrixAt(n, m4); if (tint) mesh.setColorAt(n, tint(c)); n++;
+      if (spot[4]) contact.push([spot[0], spot[1], spot[2], spot[3] * 0.6, spot[3] * 0.6, 0, 0.45]);
+    }
+    mesh.count = n; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    add(mesh); regQ(mesh, n, 0.5); return mesh;
+  };
+  const dry = (x, z, minH) => { const h = islandHeight(x, z); const dd = Math.hypot(x, z); if (h < minH || nearObject(x, z, 2.5)) return null; for (const Bd of R_BOUND) if (Math.abs(dd - Bd) < 2.6) return null; return h; };
+  const ring = (a, b) => { const ang = rnd() * 6.28, r = (a + Math.sqrt(rnd()) * (b - a)) * MSc; return [Math.cos(ang) * r, Math.sin(ang) * r]; };
+
+  // cactus: ribbed trunk with two arms and a rounded top
+  const trunk = new THREE.CylinderGeometry(0.2, 0.26, 2.7, 9, 3).translate(0, 1.35, 0);
+  const cap = new THREE.SphereGeometry(0.2, 9, 6).translate(0, 2.7, 0);
+  const armH = (side, y, len) => new THREE.CylinderGeometry(0.13, 0.13, len, 8).rotateZ(Math.PI / 2).translate(side * (0.2 + len / 2), y, 0);
+  const armV = (side, y, len, off) => new THREE.CylinderGeometry(0.12, 0.13, len, 8).translate(side * off, y + len / 2, 0);
+  const armTop = (side, y, len, off) => new THREE.SphereGeometry(0.12, 8, 5).translate(side * off, y + len, 0);
+  const cactusGeo = mergeGeos(THREE, [trunk, cap, armH(1, 1.35, 0.55), armV(1, 1.35, 0.9, 0.75), armTop(1, 1.35, 0.9, 0.75), armH(-1, 0.95, 0.45), armV(-1, 0.95, 0.65, 0.65), armTop(-1, 0.95, 0.65, 0.65)]
+    .map((g) => bakeColors(THREE, g, (cc, px, py, pz) => { const a = Math.atan2(pz, px); cc.setHex(0x5a8447).multiplyScalar(0.8 + 0.3 * Math.abs(Math.sin(a * 6)) + _hv(px * 3, py * 3, pz * 3) * 0.1); })));
+  spread("cacti", cactusGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), Math.round(26 * MSc * MSc), () => {
+    const [x, z] = ring(8, 64); const h = dry(x, z, 0.5); return h === null ? null : [x, h - 0.05, z, 0.7 + rnd() * 0.9, true];
+  }, (cc) => cc.setRGB(0.9 + rnd() * 0.2, 0.9 + rnd() * 0.15, 0.85 + rnd() * 0.15));
+
+  // dead tree: a bleached, twisted trunk with a few bare branches
+  const dt = [new THREE.CylinderGeometry(0.1, 0.22, 3.0, 7, 4).translate(0, 1.5, 0)];
+  const tp0 = dt[0].attributes.position; for (let i = 0; i < tp0.count; i++) { const t = tp0.getY(i) / 3; tp0.setX(i, tp0.getX(i) + Math.sin(t * 4) * 0.25 * t); }
+  dt[0].computeVertexNormals();
+  for (const [y, rz, len, ry] of [[1.9, 0.9, 1.3, 0.3], [2.4, -0.8, 1.1, 1.9], [1.4, 1.0, 0.9, 3.6]]) {
+    dt.push(new THREE.CylinderGeometry(0.04, 0.09, len, 5).translate(0, len / 2, 0).rotateZ(-rz).rotateY(ry).translate(0, y, 0));
+  }
+  const deadGeo = mergeGeos(THREE, dt.map((g) => bakeColors(THREE, g, (cc, px, py, pz) => cc.setHex(0x9b8a70).multiplyScalar(0.75 + _hv(px * 8, py * 4, pz * 8) * 0.35))));
+  spread("deadtrees", deadGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), Math.round(14 * MSc * MSc), () => {
+    const [x, z] = ring(10, 64); const h = dry(x, z, 0.4); return h === null ? null : [x, h - 0.05, z, 0.8 + rnd() * 0.8, true];
+  }, null);
+
+  // sandstone stacks in the sea around the island: layered red / ochre bands, a skyline instead of an empty horizon
+  const bands = [0xb5683c, 0xd29a58, 0xa85a35, 0xdcae6e, 0xb06b3d];
+  const stackParts = [];
+  for (let i = 0; i < bands.length; i++) {
+    const r0 = 1 - i * 0.06, r1 = 1 - (i + 1) * 0.06, g = new THREE.CylinderGeometry(r1 * 0.92, r0 * 0.98, 1, 11, 1).translate(0, i + 0.5, 0);
+    const gp = g.attributes.position; for (let k = 0; k < gp.count; k++) { const j = 1 + (_hv(gp.getX(k) * 3, gp.getY(k) * 2, gp.getZ(k) * 3) - 0.5) * 0.28; gp.setX(k, gp.getX(k) * j); gp.setZ(k, gp.getZ(k) * j); }
+    g.computeVertexNormals(); bakeColors(THREE, g, (cc, px, py, pz) => cc.setHex(bands[i]).multiplyScalar(0.8 + _hv(px * 5, py * 5, pz * 5) * 0.3)); stackParts.push(g);
+  }
+  const stackGeo = mergeGeos(THREE, stackParts);
+  spread("stacks", stackGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), 12, () => {
+    const ang = rnd() * 6.28, r = (66 + rnd() * 14) * MSc; const sc = 2.5 + rnd() * 4; return [Math.cos(ang) * r, -2, Math.sin(ang) * r, sc, false];
+  }, null);
 }
 
 export function enhanceTerrain(ctx) {
@@ -1360,7 +1426,7 @@ export function enhanceTerrain(ctx) {
     mesh.frustumCulled = false; mesh.receiveShadow = true;
     let n = 0;
     for (let tries = 0; n < total && tries < total * 10; tries++) {
-      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66 * MS;
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66 * BALANCE.map.scale;
       const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
       if (h < 0.55 || pathFactor(x, z) > 0.3) continue;
       const dens = fbm(x * 0.1 + 21, z * 0.1 - 4);
@@ -1382,7 +1448,7 @@ export function enhanceTerrain(ctx) {
     layers.push({ mesh, n });
     scene.add(mesh); extras.push(mesh);
   };
-  growGrass(Math.round((ruins ? 2500 : 9000) * MS), 0.3, 0.6, ruins ? 0.5 : 0.18, 0, 0.75);          // short ground grass
+  growGrass(Math.round((ruins ? 2500 : 9000) * BALANCE.map.scale), 0.3, 0.6, ruins ? 0.5 : 0.18, 0, 0.75);          // short ground grass
   // (tall meadow grass layer removed: it looked too long)
   layers[0].mesh.onBeforeRender = () => {
     timeU.value = performance.now() / 1000;
@@ -1407,13 +1473,13 @@ export function enhanceTerrain(ctx) {
     const shrubGeo = new THREE.BufferGeometry();
     shrubGeo.setAttribute("position", new THREE.BufferAttribute(P, 3)); shrubGeo.setAttribute("color", new THREE.BufferAttribute(Cc, 3));
     shrubGeo.computeVertexNormals();
-    const SHR = Math.round(60 * MS);
+    const SHR = Math.round(60 * BALANCE.map.scale);
     const shrubs = new THREE.InstancedMesh(shrubGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), SHR);
     shrubs.frustumCulled = false; shrubs.castShadow = true; shrubs.receiveShadow = true;
     const shrubCols = [0x2f7a2c, 0x3f9235, 0x4f9a3a, 0x6aa83e, 0x2c6e30];
     let sn = 0;
     for (let tries = 0; sn < SHR && tries < 6000; tries++) {
-      const a = rnd() * Math.PI * 2, r = 4 + Math.sqrt(rnd()) * 62 * MS;
+      const a = rnd() * Math.PI * 2, r = 4 + Math.sqrt(rnd()) * 62 * BALANCE.map.scale;
       const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
       if (h < 0.7 || pathFactor(x, z) > 0.2 || nearObject(x, z, 2.6)) continue;
       if (fbm(x * 0.08 - 13, z * 0.08 + 31) < 0.4) continue;
@@ -1430,13 +1496,13 @@ export function enhanceTerrain(ctx) {
     scene.add(shrubs); extras.push(shrubs); regQ(shrubs, sn, 0.4);
 
     // tiny white and yellow wildflowers dotted through the grass
-    const flowerN = Math.round(1800 * MS);
+    const flowerN = Math.round(1800 * BALANCE.map.scale);
     const flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.035, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, emissive: 0x555544 }), flowerN);
     flowers.frustumCulled = false;
     const fcols = [0xffffff, 0xffffff, 0xfff6d8, 0xffe27a, 0xf4b6d2];
     let fnn = 0;
     for (let tries = 0; fnn < flowerN && tries < flowerN * 12; tries++) {
-      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66 * MS;
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66 * BALANCE.map.scale;
       const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
       if (h < 0.8 || pathFactor(x, z) > 0.25 || fbm(x * 0.14 + 70, z * 0.14 - 20) < 0.55) continue;
       for (let k = 0; k < 5 && fnn < flowerN; k++) {
@@ -1459,13 +1525,13 @@ export function enhanceTerrain(ctx) {
   }
 
   // pebbles: tiny stones scattered over soil, paths and rocky ground
-  const pebTotal = Math.round((ruins ? 1400 : 900) * MS);
+  const pebTotal = Math.round((ruins ? 1400 : 900) * BALANCE.map.scale);
   const pebbles = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), pebTotal);
   pebbles.frustumCulled = false; pebbles.receiveShadow = true;
   const stoneCols = [0x8a8a86, 0x9b9488, 0x76736d, 0xa39b88, 0x6d675c];
   let pn = 0;
   for (let tries = 0; pn < pebTotal && tries < pebTotal * 20; tries++) {
-    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66 * MS;
+    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 66 * BALANCE.map.scale;
     const x = Math.cos(a) * r, z = Math.sin(a) * r, h = islandHeight(x, z);
     if (h < 0.25) continue;
     const rocky = Math.max(pathFactor(x, z), smooth01(0.6, 0.8, fbm(x * 0.3 + 50, z * 0.3 - 8)), ruins ? 0.5 : 0);
@@ -1687,7 +1753,7 @@ function torchSites() {
   const pick = (minSpawn, other, otherDist) => {
     for (let level = 0; level < 2; level++) {
       for (let i = 0; i < P.tries / 2; i++) {
-        const a = Math.random() * Math.PI * 2, r = (14 + Math.random() * 44) * MS, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        const a = Math.random() * Math.PI * 2, r = (14 + Math.random() * 44) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
         if (H(x, z) < P.minLandHeight || Math.hypot(x - 10, z - 18) < minSpawn) continue;
         if (other && !far(x, z, other, otherDist)) continue;
         if (level === 0 && !pickups().every((p) => far(x, z, p, P.clear))) continue;
@@ -1926,7 +1992,7 @@ function hutSites() {
   for (let n = 0; n < HC.count; n++) {
     let best = null;
     for (let i = 0; i < HC.tries && !best; i++) {
-      const a = Math.random() * Math.PI * 2, r = (HC.ringMin + Math.random() * (HC.ringMax - HC.ringMin)) * MS, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const a = Math.random() * Math.PI * 2, r = (HC.ringMin + Math.random() * (HC.ringMax - HC.ringMin)) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (ok(x, z, out)) best = { x, z, yaw: Math.random() * Math.PI * 2 };
     }
     if (best) out.push(Object.assign(new THREE.Vector3(best.x, H(best.x, best.z), best.z), { yaw: best.yaw }));

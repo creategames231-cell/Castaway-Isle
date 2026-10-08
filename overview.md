@@ -113,7 +113,7 @@ Wire protocol: in `{type:"join",playerId}`, `{type:"action",action}`, `{type:"re
 
 - **Calm Shores protections:** every bite is 70% of normal (`calmShoresDamageMult`), and creature hits cannot take health below 6 from landing until the end of night 1 (`firstNight`). This also covers day 1 because the water guards bite in daylight.
 - **Hit cooldown:** the server ignores damage within 2 s of the last hit.
-- **Relics:** 5 per island (`find_artifact`). With all 5, `build_boat`, then `board_boat` wins (level 3 refuses).
+- **Vehicle parts:** 5 per island (`find_artifact`, ids `part-0`..`part-4`): Battery, Engine part, Wheel, Fuel component, Starter / alternator (`BALANCE.parts`; the server message names the part). With all 5, `build_boat`, then `board_boat` wins (level 3 refuses).
 - **Huts:** `hut_supplies` gives +2 food and +2 water once per hut (`hutsLooted`).
 
 ---
@@ -121,7 +121,7 @@ Wire protocol: in `{type:"join",playerId}`, `{type:"action",action}`, `{type:"re
 ## 5. Features, by area
 
 ### World and visuals
-- Two islands generated from noise heightmaps: forest and ruins (stepped terraces, stairs, walls). Both are **1.5x larger** than the original 150 m map (`map.scale`). Trees, bushes, water, rubble, vines, fountains, pillars, statues and wall chunks are placed per map; ground clutter is instanced.
+- Two islands generated from noise heightmaps: forest (Whispering Forest, 1.5x the original 150 m map) and ruins (Lost Civilization: a desert island with stepped terraces, stairs, walls, dunes, cacti and sea stacks, 2.0x). Size per map is `BALANCE.map.scales`. Trees, bushes, water, rubble, vines, fountains, pillars, statues and wall chunks are placed per map; ground clutter is instanced.
 - `terrain-visuals.js` adds: world-space ground detail shader, swaying grass, drifting clouds, sparkling water with depth colour/fresnel/foam, pollen, birds/butterflies/falling leaves, contact-shadow blobs, light colour grading and vignette, a **Low / Medium / High** quality setting, a shoreline push-back (you can wade in but never walk out over open water), and surface-aware footsteps.
 - Day/dusk/night/storm sky colours and lighting are blended in `updateSky`. Nights are dark. A live 3D sunset beach with both castaways sits behind the main menu.
 
@@ -210,6 +210,8 @@ Newest first. Format: **Added** (new), **Changed** (existing behaviour or number
 ### Unreleased
 - **Added** `overview.md` (this file): one project overview and change log, kept up to date with every change.
 - **Changed** the rucksack on the player's back now follows the reference image (olive canvas, brown leather pocket and back straps, two metal flasks, bedroll) and is smaller (`RUCKSACK_SCALE = 0.7` in `client.js`); stowed weapon offsets scale with it.
+- **Changed** Lost Civilization is now a **desert** island and **bigger** (scale 2.0, was 1.5; the forest island stays 1.5). Warm sand and red-ochre ground with dry scrub instead of green moss, wind-blown dunes beyond the terraces, cacti, bleached dead trees, sandstone stacks standing in the sea, a dusty warm haze in daylight. Island size is now per map (`BALANCE.map.scales`, set when a world is built; the live value is `BALANCE.map.scale`); palms and boulders on the ruins now spread over the real island size, and the "unexplored" hint covers the whole island.
+- **Changed** the 5 vehicle parts (both islands) are now the parts from the gameplay-loop document: **Battery, Engine part, Wheel, Fuel component, Starter / alternator** (`BALANCE.parts`). Each has its own 3D model, the prompt and server message use its name ("Found the Battery (1/5)"), and each sits in its own direction and distance band, from near the start (battery) to far away (fuel component, starter). On Lost Civilization the starter is hidden on the ancient central plaza. How to Play and the story text mention the new parts.
 - **Fixed** jump pose: legs swung sideways (to the left) instead of tucking forward, and arms/torso rolled sideways, because the pose rotated bones about their local X axis, which is the forward axis on the `castaway` rig. Bones are now posed about the model's own left-right and forward axes, read from the skeleton bind pose (`applyJumpPose`, `setBoneQ`, `boneAxisQ` in `client.js`). Checked with screenshots of both characters at the top of a jump.
 
 ### 2026-10-07: world scale, huts and a harder Warden (`26ef434`)
@@ -261,7 +263,7 @@ Day 1 daylight is now **240 s** (`CHANGELOG.md` says 420 s). Later days are **12
 
 ## 8. Testing and debugging
 
-- `?debug=1` exposes `window.__dbg` with: `G`, `torch()`, `height`, `exit()`, `nodes()`, `camps()`, `pos()`, `huts`, `pickups()`, `warden()`, `wardenState()`, `send(msg)`, `creatures()`, `camera()`, `setCam(fn)`, `key(k)`, `skipToDay(n, night)`, `tpTo(x, z)`, `giveAll()`, `spawnWarden(dist)`. `skipToDay` and the Warden/Bane/torch overrides are client-side only; the server stays authoritative.
+- `?debug=1` exposes `window.__dbg` with: `G`, `torch()`, `height`, `exit()`, `nodes()`, `camps()`, `pos()`, `huts`, `pickups()`, `parts()`, `warden()`, `wardenState()`, `send(msg)`, `creatures()`, `camera()`, `setCam(fn)`, `key(k)`, `skipToDay(n, night)`, `tpTo(x, z)`, `giveAll()`, `spawnWarden(dist)`. `skipToDay` and the Warden/Bane/torch overrides are client-side only; the server stays authoritative.
 - Earlier work used a headless Chrome bot (`bot.mjs`, puppeteer-core). It is not in the repo.
 - Not tested so far: real phones, real GPU frame rates, audio by ear.
 

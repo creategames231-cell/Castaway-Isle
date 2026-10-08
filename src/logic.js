@@ -245,10 +245,12 @@ export function applyAction(state, playerId, action) {
     const nmap = MAPS[s.map] || MAPS.forest;
     s.foundArtifactIds = [...s.foundArtifactIds, action.id];
     s.artifactsFound = s.foundArtifactIds.length;
+    const part = B.parts[parseInt(String(action.id).split("-")[1], 10)]; // part-0..4: Battery, Engine part, Wheel, Fuel component, Starter / alternator
+    const what = part ? "the " + part.name : "a " + nmap.partWord;
     if (s.artifactsFound >= s.artifactsTotal) {
-      s.message = "All parts found! Get to the exit and construct your escape.";
+      s.message = "Found " + what + ". All parts found! Get to the exit and construct your escape.";
     } else {
-      s.message = "Found a " + nmap.partWord + " (" + s.artifactsFound + "/" + s.artifactsTotal + ").";
+      s.message = "Found " + what + " (" + s.artifactsFound + "/" + s.artifactsTotal + ").";
     }
     return s;
   }

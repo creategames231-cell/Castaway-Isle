@@ -9,7 +9,6 @@
 import { BALANCE } from "/balance.js";
 
 const W = BALANCE.warden;
-const MS = BALANCE.map.scale; // island size multiplier
 // states: PATROL (roams the land along a waypoint loop, spots the player by sight / hearing), ALERT (spotted, grace period),
 // STALK (hunts the player), WINDUP (900 ms telegraph), STRIKE (claw sweep, one hit check), COOLDOWN (backs away, no attacks), DEAD
 const DEAD = "dead", PATROL = "patrol", ALERT = "alert", STALK = "stalk", WINDUP = "windup", STRIKE = "strike", COOLDOWN = "cooldown";
@@ -229,7 +228,7 @@ function findBaneSite() {
   const exit = C.boatSpot ? C.boatSpot.pos : null;
   for (let level = 0; level < 2; level++) {
     for (let i = 0; i < B.tries / 2; i++) {
-      const a = Math.random() * Math.PI * 2, r = (15 + Math.random() * 43) * MS, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const a = Math.random() * Math.PI * 2, r = (15 + Math.random() * 43) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (H(x, z) < T.minLandHeight) continue;
       if (Math.hypot(x - T.spawnX, z - T.spawnZ) < B.minFromSpawn) continue;
       if (level === 0) {
@@ -302,7 +301,7 @@ function findTerritory() {
   let best = null, bestScore = Infinity;
   for (let level = 0; level < 4 && !best; level++) { // relax items -> relics -> exit standoff -> spawn distance, never the shelter / land rules
     for (let i = 0; i < T.tries / 4; i++) {
-      const a = Math.random() * Math.PI * 2, r = (22 + Math.random() * 36) * MS, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const a = Math.random() * Math.PI * 2, r = (22 + Math.random() * 36) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (!land(x, z)) continue;
       let ring = 0; for (let k = 0; k < T.ringSamples; k++) { const b = (k / T.ringSamples) * Math.PI * 2; if (land(x + Math.cos(b) * R, z + Math.sin(b) * R)) ring++; }
       if (ring < T.ringLandMin) continue;
@@ -334,7 +333,7 @@ function buildWaypoints(T) {
   for (let i = 1; i < P.waypoints; i++) {
     const a = a0 + (i / P.waypoints) * Math.PI * 2;
     for (let k = 0; k < 20; k++) {
-      const r = (P.ringMin + Math.random() * (P.ringMax - P.ringMin)) * MS, x = Math.cos(a + (Math.random() - 0.5) * 0.3) * r, z = Math.sin(a + (Math.random() - 0.5) * 0.3) * r;
+      const r = (P.ringMin + Math.random() * (P.ringMax - P.ringMin)) * BALANCE.map.scale, x = Math.cos(a + (Math.random() - 0.5) * 0.3) * r, z = Math.sin(a + (Math.random() - 0.5) * 0.3) * r;
       if (H(x, z) >= W.territory.minLandHeight) { out.push({ x, z }); break; }
     }
   }
