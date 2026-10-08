@@ -2220,7 +2220,7 @@ function createGunHeld() { // a chunky flare pistol: wooden handle, dark body, b
 function createBaneGrip() { const g = new THREE.Group(), b = createBaneHeld(THREE); b.scale.setScalar(0.55); b.position.y = -0.055; g.add(b); return g; }
 const RUCKSACK_OFFSET = [0, 0.04, -0.14]; // pack position behind the upper-back bone, in player space (x, y up, z back is negative); raise y to wear it higher
 const RUCKSACK_SCALE = 0.7; // overall size of the pack on the player's back (stowed-weapon offsets in ensureGear are scaled by the same factor)
-function createRucksack() { // olive canvas pack with a brown leather flap + back pocket, two metal flasks and a bedroll underneath (matches public/assests/player-backpack.png.jpeg)
+function createRucksack() { // olive canvas pack with a brown leather flap + back pocket, two metal flasks and a bedroll underneath (matches public/assets/player-backpack.jpeg)
   const g = new THREE.Group();
   const mat = (c, r = 0.85, extra) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: r }, extra || {}));
   const canvas = mat(0x7b7448, 1), leather = mat(0x6b3a22, 0.8), dark = mat(0x3f2815, 0.9), roll = mat(0x6e6650, 1), tan = mat(0xa8803f, 0.9);
