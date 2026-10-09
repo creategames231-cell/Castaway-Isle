@@ -3,22 +3,27 @@
 export const BALANCE = {
   map: {
     scale: 1.5,              // LIVE value: the island is this many times larger than the original 150 m map. Every radius, count and mesh size that depends on island size reads this. client.js sets it from `scales` when a world is built.
-    scales: { forest: 2.2, ruins: 2.8 }, // island size per map (Lost Civilization is the bigger desert island)
+    scales: { forest: 3.2, ruins: 3.8 }, // island size per map (Lost Civilization is the bigger desert island). Phase 3: was 2.2 / 2.8
+    baseScales: { forest: 2.2, ruins: 2.8 }, // the sizes the object counts were tuned for: counts grow with scale * sqrt(scale / baseScale), so density only drops a little
     creatureLeash: 75,       // a night creature further than this from the player is moved to a spot spawnRing away (so the big map never leaves the player alone)
     spawnRing: [26, 40],     // night creatures appear this far from the player (min, max metres), on land
+    shelterSpots: 6,         // shelter build spots around the island (was 4 on the smaller islands)
     minimapRange: 72,        // metres shown on the minimap (was 60 on the small map)
   },
-  parts: [                   // the 5 vehicle parts (same on both islands; the vehicle is a boat on the forest island and a car on the ruins). Index = the "part-N" id the server stores.
+  parts: [                   // the 8 vehicle parts (same on both islands; the vehicle is a boat on the forest island and a car on the ruins). Index = the "part-N" id the server stores. hint: shown in the parts list (index >= 3: only after the matching clue note was read, see zones.notes)
     { name: "Battery", short: "battery", ring: [10, 26], hint: "Easy to find, close to where you washed up." },
     { name: "Engine part", short: "engine", ring: [24, 40], hint: "Look around the wreckage further out." },
     { name: "Wheel", short: "wheel", ring: [34, 50], hint: "Somewhere past the old camps." },
     { name: "Fuel component", short: "fuel", ring: [46, 60], hint: "Far from the start; you will need to explore." },
     { name: "Starter / alternator", short: "starter", ring: [54, 64], ringRuins: [3, 10], hint: "The hardest one. Look in the oldest ruins." }, // ruins: hidden on the ancient central plaza
+    { name: "Spark plugs", short: "plugs", ring: [30, 60], hint: "Left somewhere out in the wild." },
+    { name: "Steering wheel / rudder", short: "steering", ring: [30, 60], hint: "Kept somewhere under a roof." },
+    { name: "Toolkit", short: "toolkit", ring: [30, 60], hint: "Locked away. You will need a code." },
   ],
   time: {
     startTime: 0.3,          // time of day when a run starts (0..1)
     nightStart: 0.75,        // time of day when night begins
-    day1DaylightSecs: 240,   // real seconds from landing to the first dusk-into-night (4 min). Later days are 120 s long (logic.js SEC_PER_DAY)
+    day1DaylightSecs: 270,   // real seconds from landing to the first dusk (4.5 min). Night is then 30 s, so day 1 = 5 min in total. Later days are 120 s (2 min) each (logic.js SEC_PER_DAY)
     duskWarnSecs: 60,        // "night is coming" banner + sound this long before night starts
   },
   calmShores: {
@@ -73,15 +78,15 @@ export const BALANCE = {
     },
     detect: { alertRadius: 9, alertExitExtra: 3, graceSecs: 1.2, windupRadius: 4.2, observeDot: 0.5, minApproach: 2.8 },
     attack: { windupMs: 900, strikeMs: 380, hitAt: 0.45, reach: 5.0, cooldownSecs: 4, damageMin: 18, damageMax: 28, damageCap: 30 },
-    move: { stalkSpeed: 1.3, returnSpeed: 2.2, cooldownBackSpeed: 1.4, leashMargin: 6, turnRate: 3.5, homeArrive: 0.6 },
+    move: { emergeSpeed: 3.2, stalkSpeed: 1.3, returnSpeed: 2.2, cooldownBackSpeed: 1.4, leashMargin: 6, turnRate: 3.5, homeArrive: 0.6 },
     enrage: { secs: 6, speedMult: 1.2, chaseSpeed: 2.6, range: 40 }, // after the cache is taken
     difficulty: {            // by G.level: 1 Calm Shores, 2 Restless Isle, 3 Storm's Fury
-      1: { detect: 0.85, stalk: 0.8, windup: 1.15, cooldown: 1.25, damage: 0.9 },
-      2: { detect: 1.0, stalk: 1.0, windup: 1.0, cooldown: 1.0, damage: 1.0 },
-      3: { detect: 1.1, stalk: 1.15, windup: 0.9, cooldown: 0.85, damage: 1.05 },
+      1: { detect: 0.85, stalk: 0.8, windup: 1.15, cooldown: 1.25, damage: 0.9, sense: 0.85, breakMul: 1.3, search: 0.8 },
+      2: { detect: 1.0, stalk: 1.0, windup: 1.0, cooldown: 1.0, damage: 1.0, sense: 1.0, breakMul: 1.0, search: 1.0 },
+      3: { detect: 1.1, stalk: 1.15, windup: 0.9, cooldown: 0.85, damage: 1.05, sense: 1.15, breakMul: 0.75, search: 1.25 },
     },
     health: 8,               // hits from the Warden's Bane needed to kill it (no other weapon can hurt it)
-    hunt: { enabled: true, speed: 5.0, loseRange: 45, loseSecs: 10 }, // loses track if the player is > loseRange away (or sheltered) for loseSecs
+    hunt: { enabled: true, speed: 5.0, loseRange: 45, loseSecs: 10, closeRange: 14, closeBoost: 1.2, persistent: true }, // persistent: once free it never gives up for good (it searches, then roams towards you). closeBoost: faster inside closeRange. loseRange/loseSecs only apply when persistent is false
     body: { scaleX: 1.55, scaleY: 1.3 }, // overall size: roughly 3.8 m tall and very bulky
     patrol: { speed: 2.0, pauseSecs: 3, waypoints: 8, ringMin: 20, ringMax: 52, arrive: 1.5, stuckSecs: 1.5, scanRate: 0.7 },
     sight: { range: 24, fovDot: 0.25, nearRadius: 7, torchMult: 1.4 }, // sees the player in a cone ahead (fovDot ~ +-75 deg) up to range, hears within nearRadius; a lit torch at night = easier to spot // once it wakes it hunts the player anywhere on land (walk 4.0, sprint 7.5); shelters still protect
@@ -92,7 +97,7 @@ export const BALANCE = {
       hint: "Ordinary weapons can't hurt it — find the hidden Bane blade!",
       shrugText: "It shrugs off ordinary weapons!", tookText: "Warden's Bane — only this can hurt the Warden!", fallenText: "The Hollow Warden has fallen!",
     },
-    cache: { ammo: 10, offsetMin: 4, offsetMax: 6 }, // paid through the normal pickup_ammo action
+    cache: { ammo: 10, offsetMin: 9, offsetMax: 13 }, // paid through the normal pickup_ammo action
     clues: { count: 10, ringInset: 0.6, poleHeight: 1.5 },
     eye: { patrol: 0.9, hidden: 0, alert: 1.3, stalk: 1.5, windup: 2.4, strike: 2.6, cooldown: 0.9, nightMult: 1.35, spriteSize: 0.15, fadeRate: 5, size: 0.075 },
     eyeColor: { calm: [1.0, 0.5, 0.08], hunting: [1.0, 0.03, 0.02], redRate: 4 }, // dim amber while it patrols, burning red the moment it has noticed you
@@ -103,6 +108,57 @@ export const BALANCE = {
       heartbeatRange: 30, bpmFar: 54, bpmNear: 132, heartbeatGain: 0.4,  // lub-dub heartbeat from 30 m, faster and louder as it closes in
       vignetteRange: 15, vignetteMax: 0.95,                              // red-black screen edges from 15 m
       shakeRange: 9, shakeMag: 0.12,                                    // light continuous camera shake when it is close
+    },
+    // ── story: the Warden is trapped behind the Ancient Cave's stone door until one of the escape rules fires (server-side, src/logic.js) ──
+    stage: { stirringFromDay: 4 }, // days 1-3 trapped, days 4-6 stirring, then escaped (a rule fired). The stage is saved on the server.
+    escape: {
+      rules: { onPart: true, partCount: 3, onDoor: true, onDay: true, day: 7 }, // any enabled rule frees it: the 3rd vehicle part, forcing the stone door, or the start of Day 7
+      earlyScale: { speed: 0.82, sense: 0.8, daysToFull: 7 }, // freed before Day 7: weaker senses and speed that grow to full strength by Day 7
+      doorConfirmSecs: 5,    // forcing the door needs a second [E] press within this many seconds
+      emergeDelaySecs: 7,    // seconds between the escape and the Warden walking out of the cliffs cave
+      cine: { totalSecs: 7, shakeMag: 0.55, flashMs: 900, roarAtSecs: [1.4, 5.6], bannerSecs: 4.5, debris: 14 },
+      text: {
+        banner: "THE HOLLOW WARDEN HAS ESCAPED",
+        sub: { part: "Taking the third part broke the seal.", door: "You forced the stone door.", day: "The seal could not hold any longer.", debug: "The seal broke." },
+        where: "It is coming out of the cave under the cliffs.",
+        doorWarn: "The door shudders under your hand. Something huge is breathing behind it… Press E again to force it open.",
+        doorLabel: "[E] Examine the stone door", doorForce: "[E] Force the stone door open (it will free the Warden!)",
+        doorBroken: "The door lies in pieces.",
+      },
+    },
+    atmosphere: {            // clues before the escape (public/warden-story.js). Everything is seeded: the same world shows the same clues
+      cave: {                // days 1-3 (and still on days 4-6): signs behind the stone door
+        doorShakeEverySecs: [14, 30], doorShakeSecs: 1.1, doorShakeMag: 0.035, dustEverySecs: [9, 20], dustCount: 26,
+        scratchEverySecs: [10, 24], growlEverySecs: [26, 55], redGlow: { base: 0.22, pulse: 0.1, strengthPerDay: 0.12 },
+        island: { range: 70, growlEverySecs: [38, 80], scratchEverySecs: [25, 55] }, // faint sounds heard on the island near a cave entrance
+        claws: 7,            // claw marks on the walls of caves 2 and 3 (the most are near the door)
+      },
+      island: {              // days 4-6
+        footprints: { perDay: 4, size: 1.35, nearPlayerFromDay: 6 }, // huge prints, a trail from the cliffs cave that gets closer every day
+        branches: { perDay: 3 }, fences: { count: 3 }, carcasses: { perDay: 1 },
+        roars: { everySecs: [45, 95], gain: 0.55 },                       // distant roars at night
+        birds: { everySecs: [3, 8], gain: 0.02, silentSecs: [28, 50], silentEverySecs: [70, 140], silentAfterDay: 4 }, // birdsong by day; from day 4 it goes dead silent now and then
+        eyes: { everySecs: [50, 120], showSecs: [0.7, 1.4], range: [18, 32], fromDay: 4 }, // a pair of eyes in the dark, gone almost at once
+      },
+    },
+    senses: {                // how the free Warden finds you (public/warden.js)
+      sight: { range: 26, nightMult: 0.7, torchMult: 1.5, flashlightMult: 1.3, stormMult: 0.75, fovDot: 0.15, nearRadius: 8 },
+      hearing: { walk: 7, sprint: 30, jump: 14, gun: 42, flare: 40 }, // metres: it hears you inside this radius even without seeing you
+      sightLostSecs: 2.0,    // keeps chasing your real position this long after losing sight, then goes to the last known spot
+      noiseError: 6,         // how far off its guess is when it only heard you
+    },
+    search: { secs: 11, points: 3, radius: 9, speedMult: 0.85, scanRate: 1.1 },
+    track: { bias: 0.55, retargetSecs: 7, jitter: 26, speedMult: 0.75 }, // roaming: heads for a point part-way to the player, with some error (so it feels like it knows the island)
+    shelter: { canBreak: true, checkRange: 30, inspectSecs: 2.2, breakSecs: 9, hitEverySecs: 0.95, weakMin: 0.7, weakMax: 1.35, collapseText: "The shelter collapses!", poundText: "It is tearing at the shelter!" },
+    cave: { standoff: 11, guardSecs: 40, slowRadius: 9, slowMult: 0.45, keepOut: 4 }, // waits outside a cave you went into, slow near any entrance, never goes in
+    squeeze: { radius: 2.6, perObstacle: 0.07, maxSlow: 0.35 }, // trees and rubble in the way slow it down (narrow passages)
+    defend: {
+      torch: { range: 5.5, speedMult: 0.55, cooldownAdd: 1.5, flinchSecs: 0.7 }, // a lit torch held close makes it recoil and hesitate
+      flare: { hitRadius: 2.6, slowSecs: 4, slowMult: 0.45, blindSecs: 2.5, lureRange: 38, lureSecs: 7, flameSecs: 6, range: 28, hitText: "The flare burns it!", lureText: "The flare drew it away!" }, // a flare landing near it lures it; a direct hit slows and blinds it
+    },
+    fxHunt: {                // what the player hears, sees and feels while it hunts
+      footShake: { range: 16, mag: 0.1 }, breath: { range: 20, gain: 0.5, everySecs: 2.6 }, growl: { range: 34, everySecs: [6, 11], gain: 0.9 },
+      atmos: { range: 24, fog: 0.5, tint: [0.28, 0.04, 0.03] },
     },
     huntText: "Its eyes burn red \u2014 it is hunting you! Run, hide in a shelter, or find the Warden's Bane.",
     deathText: "The Hollow Warden caught you. Its eyes glow red once it hunts \u2014 a lit torch lets it spot you from further away, and only the Warden's Bane can hurt it.",
@@ -148,6 +204,13 @@ export const BALANCE = {
         settlement: { a: 265, r: 52 },  // old abandoned settlement: the Wheel
         cliffs: { a: 330, r: 56 },      // cliffs with the big cave entrance (the Deep cave)
         circle: { a: 40, r: 56 },       // ancient stone circle: the Starter / alternator
+        // Phase 3 locations (dh: pad height offset in metres, so the swamp sits low)
+        lumber: { a: 238, r: 34, pad: 11 },   // abandoned lumber camp: the cabin key, a note, a supply crate
+        station: { a: 8, r: 46, pad: 9 },     // overgrown research station: the Toolkit in a locker behind a 3-digit code
+        cabin: { a: 302, r: 38, pad: 8 },     // hunter's cabin, locked: the Rudder
+        swamp: { a: 132, r: 33, pad: 14, dh: -0.45 }, // swamp: mud slows you and tires you; the Spark plugs lie in a crate on a small mound
+        waterfall: { a: 82, r: 30, pad: 10 }, // waterfall: a note and a supply crate behind the falling water
+        tower: { a: 352, r: 60, pad: 8 },     // radio tower: a radio log (a code digit) and a view that reveals the places on the map
       },
       ruins: {
         shipwreck: { a: 75, r: 66, shore: 0.3, pad: 17 },
@@ -156,18 +219,51 @@ export const BALANCE = {
         hidden: { a: 120, r: 57 },
         settlement: { a: 265, r: 56 },  // old sandstone settlement
         cliffs: { a: 330, r: 58 },      // a mesa
+        temple: { a: 306, r: 44, pad: 13 },   // collapsed temple near the mesa (where the Warden comes out): the Steering wheel
+        library: { a: 18, r: 40, pad: 11 },   // buried library: the Toolkit behind a 3-glyph code
+        quarry: { a: 208, r: 32, pad: 14, dh: -3.2 }, // quarry pit: a note and supplies at the bottom
+        watchtower: { a: 42, r: 60, pad: 8 }, // ancient watchtower: a note, and a climb to the lookout that reveals the places on the map
+        riverbed: { a: 162, r: 26, pad: 6 },  // dry riverbed: a note and a buried supply stash
+        caravan: { a: 236, r: 60, pad: 10 },  // abandoned caravan wreck, far out: the Spark plugs
       },
     },
-    parts: { camp: "Battery", wreckage: "Engine part", settlement: "Wheel" }, // which area holds which part (BALANCE.parts name); the Fuel component and the Starter are in the caves (BALANCE.caves.parts)
+    parts: { camp: "Battery", wreckage: "Engine part", settlement: "Wheel", swamp: "Spark plugs", caravan: "Spark plugs", cabin: "Steering wheel / rudder", temple: "Steering wheel / rudder", station: "Toolkit", library: "Toolkit" }, // which area holds which part (BALANCE.parts name); the Fuel component and the Starter are in the caves (BALANCE.caves.parts)
     text: {
-      found: { shipwreck: "The wreck on the beach", camp: "An abandoned expedition camp", wreckage: "Wreckage in the forest", settlement: "An old abandoned settlement", cliffs: "The cliffs", hidden: "A hidden cave entrance", circle: "An ancient stone circle" },
+      found: { shipwreck: "The wreck on the beach", camp: "An abandoned expedition camp", wreckage: "Wreckage in the forest", settlement: "An old abandoned settlement", cliffs: "The cliffs", hidden: "A hidden cave entrance", circle: "An ancient stone circle", lumber: "An abandoned lumber camp", station: "An overgrown research station", cabin: "A hunter's cabin", swamp: "A stinking swamp", waterfall: "A waterfall", tower: "A radio tower", temple: "A collapsed temple", library: "A library half buried in the sand", quarry: "An old quarry", watchtower: "An ancient watchtower", riverbed: "A dry riverbed", caravan: "A wrecked caravan" },
+      notes: {               // clue notes: reading one saves it on the server (items) and reveals what it says in the parts list. part = parts index it explains (an array lists several). Each note also holds one digit of the island's code
+        forest: {
+          "n-lumber": { part: 5, text: "Foreman's log: \"Radio code, first digit: 5. I left the spark plugs in a crate out in the swamp. Never going back in there.\"", hint: "The spark plugs are in a crate in the swamp." },
+          "n-waterfall": { part: 6, text: "Scratched into the rock: \"Second digit: 2. The hunter's key is in the lumber camp toolbox. The rudder is in his cabin.\"", hint: "The rudder is in the hunter's cabin. The key is in the lumber camp." },
+          "n-tower": { part: 7, text: "Radio log: \"Last digit: 8. The toolkit is locked in the research station. It opens with the three digits.\"", hint: "The toolkit is locked in the research station. The code is three digits found around the island." },
+          "n-station": { part: [3, 4], text: "Research notes: \"Two parts lie in the caves under the cliffs. The Keeper warned us about the stone door in the deepest one.\"", hint: "Two parts are in the caves, under the cliffs." },
+        },
+        ruins: {
+          "n-quarry": { part: 5, text: "Quarry foreman: \"First glyph: 6. The spark plugs went with the wagon train. Find the caravan wreck, far out.\"", hint: "The spark plugs are in the wrecked caravan, far out." },
+          "n-riverbed": { part: 7, text: "Carved in a dry river stone: \"Second glyph: 1. The library lies buried to the east. Its door wants three numbers.\"", hint: "The toolkit is in the buried library. Its door wants three numbers." },
+          "n-watchtower": { part: 6, text: "Lookout's note: \"Third glyph: 4. The steering wheel lies in the collapsed temple near the mesa. Something paces there at night.\"", hint: "The steering wheel is in the collapsed temple, near the mesa." },
+          "n-library": { part: [3, 4], text: "Dusty page: \"Two parts lie in the caves under the mesa. Those who guard the heart of the island were not always monsters.\"", hint: "Two parts are in the caves, under the mesa." },
+        },
+      },
+      codes: { forest: "528", ruins: "614" }, // the 3-digit codes for the research station / buried library (the digits are in the notes above)
+      loc: {
+        noteLabel: "[E] Read the note", noteSaved: "Note saved. It is listed under Parts.",
+        crate: "[E] Search the crate", crateTaken: "You found food and water.", crateEmpty: "Nothing else here.",
+        keyLabel: "[E] Search the toolbox", keyTaken: "A heavy iron key! Probably for the hunter's cabin.",
+        cabinLocked: "[E] Locked door (needs a key)", cabinUnlock: "[E] Unlock the door", cabinNeedKey: "The door is locked. You need a key.", cabinOpened: "The key turns. The door swings open.",
+        codeLabel: "[E] Keypad (3 digits)", codeTitle: "Enter the code", codeWrong: "Wrong code.", codeRight: "Click. The locker opens.", codeSolvedLabel: "The locker is open.",
+        plugsLabel: "[E] Search the crate", muddy: "The swamp drags at your legs and tires you out.",
+        lookoutUp: "[E] Climb to the lookout", lookoutDown: "[E] Climb down", lookoutMap: "From up here you can see every place on the island. They are now on your map.",
+        radioLabel: "[E] Use the radio", radioText: "Static, then a voice repeating a number.",
+        dryLabel: "[E] Dig in the sand", dugUp: "You dug up a hidden stash.",
+      },
+      swamp: { slow: 0.62, staminaDrain: 4.5 }, // walking speed multiplier inside the swamp and extra stamina drain per second (the server applies the drain)
       sealed: "The entrance is sealed. Something heavy blocks the way — maybe later.",
       sealedLabel: "[E] Examine the entrance",
       flashlightLabel: "[E] Search the crate", flashlight: "A flashlight! It will light the dark places.", crateEmpty: "Nothing else useful in the crate.",
     },
     names: {                 // shown next to the area marker on the minimap and compass (places only; food, water and weapons are not labelled)
-      forest: { shipwreck: "Beach wreck", camp: "Camp", wreckage: "Wreckage", settlement: "Settlement", cliffs: "Cliffs", hidden: "Hidden cave", circle: "Stone circle" },
-      ruins: { shipwreck: "Beach wreck", camp: "Oasis camp", wreckage: "Wreckage", settlement: "Old village", cliffs: "Mesa", hidden: "Hidden cave" },
+      forest: { shipwreck: "Beach wreck", camp: "Camp", wreckage: "Wreckage", settlement: "Settlement", cliffs: "Cliffs", hidden: "Hidden cave", circle: "Stone circle", lumber: "Lumber camp", station: "Research station", cabin: "Hunter cabin", swamp: "Swamp", waterfall: "Waterfall", tower: "Radio tower" },
+      ruins: { shipwreck: "Beach wreck", camp: "Oasis camp", wreckage: "Wreckage", settlement: "Old village", cliffs: "Mesa", hidden: "Hidden cave", temple: "Collapsed temple", library: "Buried library", quarry: "Quarry", watchtower: "Watchtower", riverbed: "Dry riverbed", caravan: "Caravan wreck" },
     },
     exitName: "Vehicle",    // label on the exit marker (the broken vehicle next to the beach wreck)
     discoverRadius: 15,      // metres: the first time you get this close, the area is announced
@@ -213,7 +309,7 @@ export const BALANCE = {
     text: { drive: "Hold W to drive, A / D to steer. Follow the causeway out of the island!", back: "The storm wrecks the car on the causeway and drags you back to shore…", needFuel: "The car needs fuel \u2014 find a can of fuel first.", needParts: "Need all parts before you can build the car" },
   },
   huts: {                    // 3 small huts: storm shelter, supply hut (food + water), cache hut (ammo + a note that marks the spade). public/terrain-visuals.js
-    count: 3, tries: 900, ringMin: 16, ringMax: 62, spawn: { x: 10, z: 18 },
+    count: 5, tries: 1400, ringMin: 16, ringMax: 62, spawn: { x: 10, z: 18 },
     minLandHeight: 0.8, maxSlope: 0.7,          // flat, dry ground under the whole footprint
     fromSpawn: 12, fromZone: 22, fromPickups: 8, fromTrees: 6, fromRocks: 4, fromWater: 8, apart: 26, // metres
     size: { w: 4.4, d: 3.8, wallH: 2.3, wallT: 0.3, door: 1.4 },
@@ -226,8 +322,29 @@ export const BALANCE = {
       noteLabel: "[E] Read the scribbled note", noteRead: "\"The digging tool is out there — I marked it.\" A \"?\" now shows the spade on your map.",
     },
   },
+  audio: {                   // every audio number (client.js audio graph, terrain-visuals.js footsteps). Buses: sfx / footsteps / creatures / ambience go through one muffling filter and a limiter; music goes straight to the master
+    defaults: { master: 1, music: 0.6, sfx: 0.85, foot: 0.55, breath: false }, // slider defaults (saved in localStorage "hf:audio")
+    limiter: { threshold: -12, knee: 8, ratio: 10, attack: 0.003, release: 0.25 }, // stops overlapping sounds from clipping
+    muffle: { hz: 700, ambienceMult: 0.6, rampSecs: 0.3 }, // inside a shelter or hut the outside world is dull and quieter
+    reverb: { secs: 3.4, send: { cave1: 0.2, cave2: 0.36, cave3: 0.55 }, tone: { cave1: 2600, cave2: 1900, cave3: 3200 } }, // wet level and brightness of the cave echo (small cave dry, ancient halls big)
+    step: { gain: 0.055, sprintMult: 0.95, nightMult: 1.05, pitchJitter: 0.1, variants: 10, minGap: 0.13, fallbackMult: 1.7 }, // variants per surface; fallbackMult: a timer step is forced if the animation gives none for this many nominal intervals
+    cloth: { gain: 0.015, packEvery: [7, 15] }, // clothing swish every step, a backpack clink every few steps
+    jump: { gain: 0.25, landGain: 0.4, heavyFrom: 1.4 }, // landing power above heavyFrom adds a heavy thud
+    breath: { below: 28, gain: 0, periodSlow: 3.6, periodFast: 1.2, recoverySecs: 7 }, // breathing starts under this stamina and fades slowly after resting
+    ambience: {
+      forest: { wind: 0, windHz: 600, crickets: 0.012, leavesEvery: [12, 26] },
+      ruins: { wind: 0, windHz: 360, creakEvery: [28, 60] },
+      cave: { creatureEvery: [35, 75], gain: 0.2 }, // faint far-off creature sounds in caves 2 and 3
+    },
+  },
   camera: {
     keyTurnRate: 1.9,        // rad/s for the Q / R keys (fallback look when pointer lock is unavailable)
     dragSensitivity: 0.0026, // right-mouse drag look
   },
 };
+
+// The Hollow Warden's story stage for a given day: shared by the server rules (src/logic.js) and the client (public/warden-story.js).
+export function wardenStageFor(day, escaped) {
+  if (escaped) return "escaped";
+  return day >= BALANCE.warden.stage.stirringFromDay ? "stirring" : "trapped";
+}

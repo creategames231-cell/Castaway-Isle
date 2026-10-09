@@ -1,4 +1,4 @@
-import { BALANCE as B } from "../public/balance.js";
+import { BALANCE as B, wardenStageFor } from "../public/balance.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
 
@@ -16,8 +16,8 @@ const HIT_COOLDOWN = 2;
 // Survival pacing (game seconds). Was 1200 / 300 / 16 / 1, which emptied thirst in 5 minutes and stamina in 6s of sprinting.
 const HUNGER_EMPTY_SECS = 1800;
 const THIRST_EMPTY_SECS = 600;
-const SPRINT_DRAIN = 10;
-const WALK_REGEN = 2;
+const SPRINT_DRAIN = 3.5; // ~28s of sprinting from full (was 10 = 10s)
+const WALK_REGEN = 3;
 const STORM_SURVIVE_SECS = 8;
 
 const LEVELS = {
@@ -26,11 +26,26 @@ const LEVELS = {
   3: { name: "Storm's Fury", maxHit: 45, firstStorm: 30, stormInterval: 15, warnLen: 5, stormLen: 75 },
 };
 const MAPS = {
-  forest: { name: "Whispering Forest", artifactsTotal: 5, partWord: "boat part" },
-  ruins: { name: "Lost Civilization", artifactsTotal: 5, partWord: "car part" },
+  forest: { name: "Whispering Forest", artifactsTotal: B.parts.length, partWord: "boat part" }, // one part per entry of BALANCE.parts
+  ruins: { name: "Lost Civilization", artifactsTotal: B.parts.length, partWord: "car part" },
 };
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+// ── the Hollow Warden's story stage (saved here so a browser refresh never resets it) ──
+// trapped (days 1-3) -> stirring (days 4-6) -> escaped. It is freed by the first enabled rule in B.warden.escape.rules: the Nth vehicle part,
+// forcing the stone door, or the start of Day 7. Once escaped it stays escaped. The client only draws it; hp / dead / destroyed shelters live here.
+function escapeWarden(s, why) {
+  s.wardenStage = "escaped"; s.wardenEscapeReason = why; s.wardenEscapedAt = s.clock;
+  s.message = "THE HOLLOW WARDEN HAS ESCAPED!";
+}
+function updateWardenStage(s) {
+  if (s.wardenStage === "escaped") return;
+  const R = B.warden.escape.rules;
+  if (R.onDay && s.day >= R.day) return escapeWarden(s, "day");
+  if (R.onPart && s.artifactsFound >= R.partCount) return escapeWarden(s, "part");
+  s.wardenStage = wardenStageFor(s.day, false);
+}
 
 // Day 1 has a long daylight stretch (B.time.day1DaylightSecs) so a new player can finish the tutorial and a shelter before the first dusk.
 // Returns how many seconds one whole "day" of the clock takes at this moment.
@@ -58,6 +73,7 @@ export function setup(players) {
     level: 1, map: "forest", levelLocked: false,
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
+    items: [], wardenStage: "trapped", wardenEscapeReason: null, wardenEscapedAt: null, wardenHp: B.warden.health, wardenDead: false, debugEnabled: false,
     gameOver: false, win: false,
     message: "Washed ashore. Choose your expedition, then day 1 of 7 begins.",
   };
@@ -137,6 +153,25 @@ export function validateAction(state, playerId, action) {
     case "board_boat":
       if (!state.boatBuilt) return { ok: false, error: "no boat" };
       return { ok: true };
+    case "collect_item": // a clue note, a key, a solved puzzle: one-off, saved here so it survives a reconnect and is never given twice
+      if (typeof action.id !== "string" || !/^[a-z0-9-]{1,40}$/.test(action.id)) return { ok: false, error: "bad item id" };
+      if ((state.items || []).includes(action.id)) return { ok: false, error: "already have it" };
+      return { ok: true };
+    case "warden_door": // the player forces the Ancient Cave's stone door
+      if (state.wardenStage === "escaped") return { ok: false, error: "already free" };
+      if (!B.warden.escape.rules.onDoor) return { ok: false, error: "door rule is off" };
+      return { ok: true };
+    case "warden_hit": // one hit of the Warden's Bane landed
+      if (state.wardenStage !== "escaped") return { ok: false, error: "not free" };
+      if (state.wardenDead) return { ok: false, error: "already dead" };
+      return { ok: true };
+    case "destroy_shelter": // the Warden tore a shelter down
+      if (state.wardenStage !== "escaped") return { ok: false, error: "not free" };
+      if (typeof action.spotId !== "number" || !state.shelters.includes(action.spotId)) return { ok: false, error: "no such shelter" };
+      return { ok: true };
+    case "debug": // test hooks: only when the server was started with CASTAWAY_DEBUG=1 (server.js sets state.debugEnabled)
+      if (!state.debugEnabled) return { ok: false, error: "debug is off" };
+      return { ok: true };
     default:
       return { ok: false, error: "unknown action type" };
   }
@@ -170,6 +205,7 @@ export function applyAction(state, playerId, action) {
     s.day = day;
     s.isNight = time >= 0.75 || time < 0.18;
     s.nightIn = nightInSecs(day, time);
+    updateWardenStage(s);
 
     if (s.weather === "clear" && s.clock >= s.nextStormAt - lv.warnLen) {
       s.weather = "warning";
@@ -202,6 +238,7 @@ export function applyAction(state, playerId, action) {
     s.hunger = clamp(s.hunger - dt * (100 / HUNGER_EMPTY_SECS), 0, 100);
     s.thirst = clamp(s.thirst - dt * (100 / THIRST_EMPTY_SECS), 0, 100);
     let staminaDelta = action.sitting ? dt * 13 : action.resting ? dt * 7 : action.sprinting ? -dt * SPRINT_DRAIN : dt * WALK_REGEN;
+    if (action.inSwamp) staminaDelta -= dt * B.zones.text.swamp.staminaDrain; // wading through the swamp tires you out
     s.stamina = clamp(s.stamina + staminaDelta, 0, 100);
 
     let health = s.health;
@@ -265,6 +302,7 @@ export function applyAction(state, playerId, action) {
     } else {
       s.message = "Found " + what + " (" + s.artifactsFound + "/" + s.artifactsTotal + ").";
     }
+    updateWardenStage(s);
     return s;
   }
   if (action.type === "pickup_gun") {
@@ -314,6 +352,29 @@ export function applyAction(state, playerId, action) {
     else if (action.kind === "wood") { s.wood = (s.wood || 0) + L.wood; s.message = "Old timbers: +" + L.wood + " wood."; }
     else if (action.kind === "ammo") { s.ammo = (s.ammo || 0) + L.ammo; s.message = "Found " + L.ammo + " rounds of ammo (" + s.ammo + " total)."; }
     else { s.food = (s.food || 0) + L.supplies.food; s.water = (s.water || 0) + L.supplies.water; s.message = "Supplies: +" + L.supplies.food + " food, +" + L.supplies.water + " water."; }
+    return s;
+  }
+  if (action.type === "collect_item") { s.items = [...(s.items || []), action.id]; return s; }
+  if (action.type === "warden_door") { escapeWarden(s, "door"); return s; }
+  if (action.type === "warden_hit") {
+    s.wardenHp = Math.max(0, s.wardenHp - 1);
+    if (s.wardenHp <= 0) { s.wardenDead = true; s.message = B.warden.bane.fallenText; }
+    return s;
+  }
+  if (action.type === "destroy_shelter") {
+    s.shelters = s.shelters.filter((id) => id !== action.spotId);
+    s.message = "The Warden tore a shelter apart!";
+    return s;
+  }
+  if (action.type === "debug") {
+    if (typeof action.day === "number") { s.day = clamp(Math.floor(action.day), 1, 9); s.time = typeof action.time === "number" ? clamp(action.time, 0, 0.999) : s.time; s.isNight = s.time >= 0.75 || s.time < 0.18; s.nightIn = nightInSecs(s.day, s.time); }
+    if (typeof action.parts === "number") { const n = clamp(Math.floor(action.parts), 0, s.artifactsTotal); s.foundArtifactIds = Array.from({ length: n }, (_, i) => "part-" + i); s.artifactsFound = n; }
+    if (action.fuel) s.hasFuel = true;
+    if (typeof action.wood === "number") s.wood = Math.max(0, Math.floor(action.wood));
+    if (action.resetWarden) { s.wardenStage = "trapped"; s.wardenEscapeReason = null; s.wardenEscapedAt = null; s.wardenHp = B.warden.health; s.wardenDead = false; }
+    if (typeof action.health === "number") s.health = clamp(action.health, 1, 100);
+    updateWardenStage(s);
+    s.message = "[debug] state changed";
     return s;
   }
   if (action.type === "build_boat") {

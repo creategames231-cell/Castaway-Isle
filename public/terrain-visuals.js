@@ -747,11 +747,12 @@ function buildRuins(ctx, H) {
 
   // ── retaining walls (broken in places) and stairs ──
   const wallGeo = bakeColors(THREE, new THREE.BoxGeometry(1, 1, 1), (cc, px, py) => cc.setHex(0xcdb084).multiplyScalar(0.8 + (py + 0.5) * 0.3));
-  const walls = inst(wallGeo, sandMat, 520);
+  const WALL_CAP = R_BOUND.reduce((a, B) => a + Math.floor((2 * Math.PI * B) / 2.3), 0) + 8; // one block per 2.3 m of every terrace ring: grows with the island (the cap was a fixed 520)
+  const walls = inst(wallGeo, sandMat, WALL_CAP);
   let nw = 0;
   for (let ring = 0; ring < 3; ring++) {
     const B = R_BOUND[ring], n = Math.floor((2 * Math.PI * B) / 2.3);
-    for (let j = 0; j < n && nw < 520; j++) {
+    for (let j = 0; j < n && nw < WALL_CAP; j++) {
       const ang = (j + 0.5) / n * Math.PI * 2, cx = Math.cos(ang), cz = Math.sin(ang);
       if (stairFactor(cx * B, cz * B, B) > 0.02) continue;                  // leave the stair openings
       if (rnd() < 0.1) { rubbleSpots.push([cx * (B + 0.5), cz * (B + 0.5)]); continue; } // collapsed section
@@ -798,8 +799,9 @@ function buildRuins(ctx, H) {
   // ── modular pillars (replace the plain cylinders) in damage stages ──
   const ps = pillarStages(THREE), spots = ctx.pillarSpots || [];
   const stageOrder = ["i", "c", "c", "t", "f", "r", "i", "c", "t", "f", "r", "c", "i", "c", "t", "f", "r", "c", "t", "i", "c", "f"];
-  const pm = { i: inst(ps.intact, sandMat, 24), c: inst(ps.cracked, sandMat, 24), f: inst(ps.fallen, sandMat, 24), r: inst(ps.rubble, sandMat, 24) }, pc = { i: 0, c: 0, f: 0, r: 0 };
-  pm.t = inst(ps.intact, sandMat, 24); pc.t = 0;
+  const PCAP = Math.max(24, spots.length); // every damage stage can hold all the pillars (the cap was a fixed 24, which overflowed on the bigger island and blanked the frame)
+  const pm = { i: inst(ps.intact, sandMat, PCAP), c: inst(ps.cracked, sandMat, PCAP), f: inst(ps.fallen, sandMat, PCAP), r: inst(ps.rubble, sandMat, PCAP) }, pc = { i: 0, c: 0, f: 0, r: 0 };
+  pm.t = inst(ps.intact, sandMat, PCAP); pc.t = 0;
   spots.forEach((sp, idx) => {
     const st = stageOrder[idx % stageOrder.length], h = islandHeight(sp.x, sp.z), yaw = rnd() * 6.28;
     if (st === "t") { e.set((rnd() - 0.5) * 0.1, yaw, 0.17 + rnd() * 0.12); p.set(sp.x, h - 0.12, sp.z); }
@@ -813,9 +815,10 @@ function buildRuins(ctx, H) {
 
   // ── rubble piles: fallen wall sections, broken arches ──
   const rubGeo = sandBake(THREE, new THREE.DodecahedronGeometry(0.4, 0).scale(1, 0.7, 1), 0.3, 0.3);
-  const rubble = inst(rubGeo, sandMat, 260);
+  const RUB_CAP = Math.max(260, rubbleSpots.length * 4 + 8);
+  const rubble = inst(rubGeo, sandMat, RUB_CAP);
   let nr = 0;
-  for (const [rx, rz] of rubbleSpots) for (let k = 0; k < 4 && nr < 260; k++) {
+  for (const [rx, rz] of rubbleSpots) for (let k = 0; k < 4 && nr < RUB_CAP; k++) {
     const x = rx + (rnd() - 0.5) * 2.2, z = rz + (rnd() - 0.5) * 2.2, sc = 0.5 + rnd() * 0.9;
     p.set(x, islandHeight(x, z) + 0.08 * sc, z); e.set(rnd() * 3, rnd() * 6, rnd() * 3); q.setFromEuler(e); s.set(sc, sc * 0.9, sc);
     m4.compose(p, q, s); rubble.setMatrixAt(nr, m4); rubble.setColorAt(nr, tint(0.8, 1.05, 0.3)); nr++;
@@ -1573,7 +1576,7 @@ function footTexture(THREE) {
 }
 
 export function makeFootsteps(ctx) {
-  const { THREE, scene, getAudio, islandHeight, pathFactor } = ctx;
+  const { THREE, scene, getAudio, islandHeight, pathFactor, getZone } = ctx;
   let foot = 0; // alternates left / right
 
   // ── footprints ──
@@ -1606,7 +1609,7 @@ export function makeFootsteps(ctx) {
   }
 
   function leavePrint(x, z, h, yaw, side, sprinting, surface) {
-    if (surface === "water" || surface === "rock") return;
+    if (surface === "water" || surface === "rock" || surface === "ruins" || surface === "cave" || surface === "cavewet" || surface === "wood") return;
     const p = prints[next]; next = (next + 1) % POOL;
     const size = sprinting ? 0.4 : 0.36;
     p.m.scale.set(size * 0.55, 1, size);
@@ -1624,70 +1627,125 @@ export function makeFootsteps(ctx) {
   }
 
   // ── sound ──
-  function noiseBuf(a, secs) {
-    const b = a.createBuffer(1, Math.max(1, Math.floor(a.sampleRate * secs)), a.sampleRate), d = b.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  // Every footstep is one of several PRE-RENDERED variants per surface (rendered once, on first use, from layered filtered noise and short tones).
+  // A step only picks a variant (never one of the last three), plays it with a little random pitch / level through the footsteps bus, and adds a
+  // soft clothing swish (and now and then a backpack clink). No audio nodes are synthesised per step and no new buffers are created.
+  const AU = BALANCE.audio, AS = AU.step;
+  const rngOf = (seed) => () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  const N = (o) => Object.assign({ k: "n", at: 0, dur: 0.1, lo: 0, hi: 4000, gain: 0.3, atk: 0.008 }, o);   // a layer of filtered noise (band lo..hi Hz)
+  const T = (o) => Object.assign({ k: "t", at: 0, dur: 0.1, f0: 90, f1: 50, gain: 0.3, atk: 0.003 }, o);   // a short tone that slides f0 -> f1
+  function mkBuf(a, secs, layers) {
+    const sr = a.sampleRate, n = Math.floor(sr * secs), b = a.createBuffer(1, n, sr), d = b.getChannelData(0), rnd = rngOf(Math.floor(Math.random() * 1e9));
+    for (const L of layers) {
+      const i0 = Math.floor(L.at * sr), len = Math.min(Math.floor(L.dur * sr), n - i0); if (len <= 0) continue;
+      const tmp = new Float32Array(len); let pk = 1e-9;
+      if (L.k === "n") {
+        const aH = 1 - Math.exp(-2 * Math.PI * Math.min(L.hi, sr * 0.45) / sr), aL = L.lo > 0 ? 1 - Math.exp(-2 * Math.PI * L.lo / sr) : 0; let y1 = 0, y2 = 0, hp = 0;
+        for (let i = 0; i < len; i++) { y1 += aH * (rnd() * 2 - 1 - y1); y2 += aH * (y1 - y2); let s = y2; if (aL) { hp += aL * (s - hp); s -= hp; } tmp[i] = s; }
+      } else {
+        let ph = 0;
+        for (let i = 0; i < len; i++) { const u = i / len, f = L.f0 * Math.pow(L.f1 / L.f0, u); ph += 2 * Math.PI * f / sr; tmp[i] = Math.sin(ph); }
+      }
+      for (let i = 0; i < len; i++) { const t = i / sr, e = (t < L.atk ? t / L.atk : 1) * Math.exp(-6.9 * Math.max(0, t - L.atk) / Math.max(0.01, L.dur - L.atk)); tmp[i] *= e; if (Math.abs(tmp[i]) > pk) pk = Math.abs(tmp[i]); }
+      const g = L.gain / pk; for (let i = 0; i < len; i++) d[i0 + i] += tmp[i] * g;
+    }
+    let pk = 0; for (let i = 0; i < n; i++) if (Math.abs(d[i]) > pk) pk = Math.abs(d[i]);
+    if (pk > 0) { const g = 0.9 / pk; for (let i = 0; i < n; i++) d[i] *= g; d[n - 1] = 0; }
     return b;
   }
-  function burst(a, out, t0, { type = "bandpass", freq = 800, q = 1, dur = 0.1, gain = 0.2, attack = 0.004 }) {
-    const src = a.createBufferSource(); src.buffer = noiseBuf(a, dur);
-    const f = a.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-    const g = a.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(gain, t0 + attack); g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
-    src.connect(f).connect(g).connect(out); src.start(t0); src.stop(t0 + dur + 0.02);
+  const J = (r, v) => v * (0.8 + r() * 0.4); // +-20 % so no two variants match
+  const crackles = (r, count, lo, hi, gain, spread, dur = 0.03) => { const o = []; const c = Math.round(count[0] + r() * (count[1] - count[0])); for (let i = 0; i < c; i++) o.push(N({ at: 0.01 + r() * spread, dur, lo: lo * J(r, 1), hi: hi * J(r, 1), gain: gain * J(r, 1), atk: 0.002 })); return o; };
+  const RECIPE = { // one function per surface: returns the layers of ONE variant
+    forest: (r) => [N({ dur: 0.12, hi: J(r, 240), gain: 0.9, atk: 0.006 }), T({ f0: J(r, 95), f1: 55, dur: 0.12, gain: 0.3 }), N({ at: 0.012, dur: 0.2, lo: 1400, hi: J(r, 4200), gain: 0.3, atk: 0.025 }), ...crackles(r, [3, 6], 2500, 6500, 0.18, 0.15)],
+    grass: (r) => [N({ dur: 0.11, hi: J(r, 220), gain: 0.85, atk: 0.006 }), T({ f0: J(r, 85), f1: 52, dur: 0.11, gain: 0.25 }), N({ at: 0.01, dur: 0.22, lo: 1000, hi: J(r, 3400), gain: 0.3, atk: 0.035 })],
+    dirt: (r) => [N({ dur: 0.1, hi: J(r, 300), gain: 0.9, atk: 0.005 }), T({ f0: J(r, 110), f1: 60, dur: 0.1, gain: 0.3 }), N({ at: 0.004, dur: 0.1, lo: 600, hi: J(r, 1900), gain: 0.3, atk: 0.008 }), ...crackles(r, [4, 8], 1800, 6000, 0.22, 0.13, 0.025)], // soil + gravel crunch
+    sand: (r) => [N({ dur: 0.13, hi: J(r, 190), gain: 0.55, atk: 0.01 }), N({ at: 0.005, dur: 0.28, lo: 700, hi: J(r, 3000), gain: 0.4, atk: 0.04 }), ...crackles(r, [3, 5], 3000, 7500, 0.08, 0.2, 0.05)],
+    rock: (r) => [N({ dur: 0.075, hi: J(r, 340), gain: 0.9, atk: 0.003 }), T({ f0: J(r, 150), f1: 80, dur: 0.07, gain: 0.25, atk: 0.002 }), N({ at: 0.002, dur: 0.09, lo: 1300, hi: J(r, 4300), gain: 0.35, atk: 0.003 }), N({ at: 0.02, dur: 0.16, lo: J(r, 800), hi: J(r, 1500), gain: 0.07, atk: 0.005 })],
+    ruins: (r) => [N({ dur: 0.08, hi: J(r, 300), gain: 0.85, atk: 0.003 }), T({ f0: J(r, 130), f1: 72, dur: 0.08, gain: 0.22 }), N({ at: 0.003, dur: 0.12, lo: 1100, hi: J(r, 3600), gain: 0.28, atk: 0.004 }), ...crackles(r, [2, 4], 3000, 7000, 0.07, 0.12, 0.04)], // stone with a little sand grit
+    cave: (r) => [N({ dur: 0.08, hi: J(r, 330), gain: 0.85, atk: 0.003 }), N({ at: 0.002, dur: 0.1, lo: 1200, hi: J(r, 4000), gain: 0.3, atk: 0.003 }), N({ at: 0.015, dur: 0.22, lo: J(r, 700), hi: J(r, 1300), gain: 0.09, atk: 0.005 })],
+    cavewet: (r) => [N({ dur: 0.09, hi: J(r, 300), gain: 0.8, atk: 0.003 }), N({ at: 0.004, dur: 0.12, lo: 350, hi: J(r, 1500), gain: 0.4, atk: 0.012 }), N({ at: 0.03 * r(), dur: 0.07, lo: 2200, hi: J(r, 6000), gain: 0.22, atk: 0.003 }), T({ f0: J(r, 700), f1: J(r, 1500), dur: 0.05, gain: 0.05 })], // wet stone: a slap and a drip
+    water: (r) => [N({ dur: 0.15, hi: J(r, 520), gain: 0.7, atk: 0.01 }), T({ f0: J(r, 160), f1: 70, dur: 0.15, gain: 0.2 }), N({ at: 0.01, dur: 0.3, lo: 700, hi: J(r, 3600), gain: 0.45, atk: 0.02 }), ...crackles(r, [3, 6], 3000, 8500, 0.14, 0.3, 0.05)], // splash + droplets
+    wood: (r) => [N({ dur: 0.065, hi: J(r, 400), gain: 0.85, atk: 0.003 }), T({ f0: J(r, 200), f1: J(r, 150), dur: 0.14, gain: 0.35, atk: 0.003 }), N({ at: 0.003, dur: 0.1, lo: 600, hi: J(r, 2400), gain: 0.3, atk: 0.004 }), T({ at: 0.01, f0: J(r, 330), f1: 280, dur: 0.12, gain: 0.12 })],
+    mud: (r) => [N({ dur: 0.13, hi: J(r, 300), gain: 0.85, atk: 0.008 }), N({ at: 0.01, dur: 0.2, lo: 250, hi: J(r, 1200), gain: 0.5, atk: 0.04 }), N({ at: 0.08, dur: 0.07, lo: 400, hi: 1800, gain: 0.2, atk: 0.01 })],
+  };
+  const SG = { forest: 0.6, grass: 0.55, dirt: 0.65, sand: 0.55, rock: 0.62, ruins: 0.6, cave: 0.6, cavewet: 0.65, water: 0.7, wood: 0.65, mud: 0.65 }; // relative level per surface
+  const EXTRA = { // movement sounds that are not footsteps: also pre-rendered variants
+    cloth: [0.3, (r) => [N({ dur: 0.28, lo: 350, hi: J(r, 2400), gain: 0.5, atk: 0.09 })], 5],
+    pack: [0.2, (r) => [T({ f0: J(r, 2300), f1: J(r, 2100), dur: 0.09, gain: 0.35, atk: 0.002 }), T({ at: 0.035, f0: J(r, 3100), f1: 2800, dur: 0.07, gain: 0.25, atk: 0.002 }), N({ dur: 0.06, hi: 220, gain: 0.5, atk: 0.003 })], 3],
+    heavy: [0.22, (r) => [T({ f0: J(r, 80), f1: 40, dur: 0.2, gain: 0.8, atk: 0.003 }), N({ dur: 0.14, hi: J(r, 200), gain: 0.6, atk: 0.003 })], 3],
+    jump: [0.3, (r) => [N({ dur: 0.3, lo: 300, hi: J(r, 2600), gain: 0.5, atk: 0.07 }), N({ at: 0.0, dur: 0.1, hi: 260, gain: 0.35, atk: 0.004 })], 3],
+    land: [0.32, (r) => [T({ f0: J(r, 95), f1: 36, dur: 0.3, gain: 0.8, atk: 0.003 }), N({ dur: 0.2, hi: J(r, 260), gain: 0.7, atk: 0.003 }), N({ at: 0.01, dur: 0.25, lo: 500, hi: J(r, 2200), gain: 0.35, atk: 0.01 })], 3],
+    breath: [1.9, (r) => [ // one breath: a soft inhale, then a longer exhale (two broad formant bands each)
+      N({ at: 0.05, dur: 0.5, lo: 450, hi: J(r, 2300), gain: 0.5, atk: 0.22 }), N({ at: 0.05, dur: 0.5, lo: 800, hi: J(r, 1500), gain: 0.35, atk: 0.22 }),
+      N({ at: 0.75, dur: 0.85, lo: 300, hi: J(r, 1700), gain: 0.55, atk: 0.2 }), N({ at: 0.75, dur: 0.85, lo: 600, hi: J(r, 1100), gain: 0.35, atk: 0.2 })], 4],
+  };
+  const pools = {}, lastPick = {};
+  function poolOf(a, key) { // renders the variants of a surface / movement sound the first time they are needed
+    if (pools[key] && pools[key].a === a) return pools[key].bufs;
+    const base = key.split("#")[0], ex = EXTRA[base], bufs = [], n = ex ? ex[2] : AS.variants;
+    for (let i = 0; i < n; i++) { let h = 0; for (let c = 0; c < key.length; c++) h = (h * 31 + key.charCodeAt(c)) | 0; const rnd = rngOf(1000 + i * 77 + (h >>> 0) % 100000); bufs.push(mkBuf(a, ex ? ex[0] : base === "water" ? 0.5 : 0.45, (ex ? ex[1] : RECIPE[base] || RECIPE.dirt)(rnd))); }
+    pools[key] = { a, bufs }; return bufs;
   }
-  function thump(a, out, t0, freq, gain, dur) {
-    const o = a.createOscillator(); o.type = "sine"; o.frequency.setValueAtTime(freq, t0); o.frequency.exponentialRampToValueAtTime(freq * 0.5, t0 + dur);
-    const g = a.createGain(); g.gain.setValueAtTime(gain, t0); g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
-    o.connect(g).connect(out); o.start(t0); o.stop(t0 + dur + 0.02);
+  function pick(a, key) { // random variant, never one of the last three
+    const b = poolOf(a, key), last = lastPick[key] || (lastPick[key] = []); let i, g = 0;
+    do { i = Math.floor(Math.random() * b.length); } while (last.includes(i) && b.length > 6 && ++g < 20);
+    last.push(i); if (last.length > 5) last.shift(); return b[i]; // never one of the last five
   }
+  function play(a, bus, buf, gain, rate = 1, pan = 0, lp = 0) {
+    const src = a.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate;
+    const g = a.createGain(); g.gain.value = gain;
+    if (lp) { const f = a.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = lp; f.Q.value = 0.4; src.connect(f); f.connect(g); } else src.connect(g); // a different softness every step
+    let tail = g; if (pan) { const p = a.createStereoPanner(); p.pan.value = pan; g.connect(p); tail = p; }
+    tail.connect(bus); src.onended = () => { try { tail.disconnect(); g.disconnect(); } catch { /* gone */ } };
+    src.start();
+  }
+  const buses = () => { const au = getAudio(); return au && au.actx && au.master ? { a: au.actx, foot: au.foot || au.master, sfx: au.master } : null; };
+  let packIn = 6, breathLevel = 0, breathT = 0;
   function sound(surface, sprinting, side) {
-    const { actx: a, master } = getAudio();
-    if (!a || !master) return;
-    const t = a.currentTime + 0.001;
-    const out = a.createStereoPanner(); out.pan.value = side * 0.18; out.connect(master);
-    const v = 0.88 + Math.random() * 0.24, k = sprinting ? 1.35 : 1; // random pitch/loudness so steps never sound identical
-    switch (surface) {
-      case "grass":
-        thump(a, out, t, 95 * v, 0.14 * k, 0.09);
-        burst(a, out, t, { type: "bandpass", freq: 1700 * v, q: 0.6, dur: 0.13, gain: 0.1 * k });          // blades swishing
-        burst(a, out, t + 0.012, { type: "highpass", freq: 3500, q: 0.7, dur: 0.07, gain: 0.05 * k });      // crinkle
-        break;
-      case "dirt":
-        thump(a, out, t, 110 * v, 0.2 * k, 0.08);
-        burst(a, out, t, { type: "lowpass", freq: 900 * v, q: 0.5, dur: 0.09, gain: 0.2 * k });
-        for (let i = 0; i < 3; i++) burst(a, out, t + 0.01 + i * 0.018 + Math.random() * 0.01, { type: "bandpass", freq: 2600 + Math.random() * 1800, q: 2, dur: 0.035, gain: 0.07 * k }); // gravel crunch
-        break;
-      case "sand":
-        thump(a, out, t, 80 * v, 0.1 * k, 0.1);
-        burst(a, out, t, { type: "bandpass", freq: 1100 * v, q: 0.45, dur: 0.2, gain: 0.13 * k, attack: 0.012 }); // soft hiss
-        break;
-      case "rock":
-        thump(a, out, t, 140 * v, 0.2 * k, 0.06);
-        burst(a, out, t, { type: "bandpass", freq: 2300 * v, q: 3, dur: 0.045, gain: 0.2 * k });
-        burst(a, out, t, { type: "highpass", freq: 4000, q: 0.8, dur: 0.03, gain: 0.08 * k });
-        break;
-      case "water":
-        burst(a, out, t, { type: "bandpass", freq: 1500 * v, q: 0.8, dur: 0.24, gain: 0.2 * k, attack: 0.01 });
-        burst(a, out, t + 0.03, { type: "highpass", freq: 2800, q: 0.7, dur: 0.18, gain: 0.08 * k });
-        { const o = a.createOscillator(); o.type = "sine"; o.frequency.setValueAtTime(380 * v, t); o.frequency.exponentialRampToValueAtTime(900 * v, t + 0.09);
-          const g = a.createGain(); g.gain.setValueAtTime(0.06 * k, t); g.gain.exponentialRampToValueAtTime(0.0008, t + 0.1); o.connect(g).connect(out); o.start(t); o.stop(t + 0.12); }
-        break;
-    }
-    setTimeout(() => { try { out.disconnect(); } catch { /* already gone */ } }, 600);
+    const b = buses(); if (!b) return;
+    const night = ctx.getNight && ctx.getNight() ? AS.nightMult : 1, spr = sprinting ? AS.sprintMult : 1;
+    const g = AS.gain * (SG[surface] || 0.6) * spr * night * (0.7 + Math.random() * 0.45);
+    const rate = (1 + (Math.random() - 0.5) * 2 * AS.pitchJitter) * (sprinting ? 1.03 : 0.98);
+    const soft = (sprinting ? 2200 : 3000) + Math.random() * 2000; // random low-pass: every step is a little duller or brighter
+    play(b.a, b.foot, pick(b.a, surface + (side < 0 ? "#L" : "#R")), g, rate, side * 0.12, soft); // left and right foot use different sets of variants
+    if (sprinting) play(b.a, b.foot, pick(b.a, "heavy"), g * 0.15, rate, side * 0.1, 800);   // sprinting lands a bit heavier
+    play(b.a, b.foot, pick(b.a, "cloth"), AU.cloth.gain * (sprinting ? 1.6 : 1) * (0.7 + Math.random() * 0.6), 0.95 + Math.random() * 0.15);
+    if (--packIn <= 0) { packIn = Math.round(AU.cloth.packEvery[0] + Math.random() * (AU.cloth.packEvery[1] - AU.cloth.packEvery[0])); play(b.a, b.foot, pick(b.a, "pack"), AU.cloth.gain * 0.7, 0.9 + Math.random() * 0.25); }
+  }
+  function surfaceNow(x, z) {
+    const h = islandHeight(x, z); let surface = surfaceAt(x, z, h); const zone = getZone ? getZone(x, z) : null; // "cave" | "cavewet" | "ruins" | "forest" | "wood" (client.js)
+    if (zone === "cave" || zone === "cavewet") surface = zone;
+    else if (zone === "wood") surface = "wood";
+    else if (zone === "mud") surface = "mud";
+    else if (zone === "ruins" && surface !== "water" && surface !== "sand") surface = "ruins";
+    else if (zone === "forest" && surface === "grass") surface = "forest";
+    return { surface, h };
   }
 
   return {
-    // call when a foot lands. x/z: position, vx/vz: velocity (gives the facing).
-    step(x, z, vx, vz, sprinting) {
-      const h = islandHeight(x, z);
-      const surface = surfaceAt(x, z, h);
-      foot ^= 1;
-      const side = foot ? 1 : -1;
+    // call when a foot lands. x/z: position, vx/vz: velocity (gives the facing). side: -1 left foot / +1 right foot when the animation knows it
+    step(x, z, vx, vz, sprinting, sideOverride) {
+      const { surface, h } = surfaceNow(x, z);
+      let side; if (sideOverride) side = sideOverride; else { foot ^= 1; side = foot ? 1 : -1; }
       sound(surface, sprinting, side);
       if (surface === "water") { const r = rings[ringNext++ % rings.length]; r.position.set(x, -0.33, z); r.userData.age = 0; r.visible = true; } // ripple on the surface
       leavePrint(x, z, h, Math.atan2(vx, vz), side, sprinting, surface);
     },
-    // fade footprints out over time
+    jump(x, z) { // take-off: clothing swish and a push off the ground
+      const b = buses(); if (!b) return; const { surface } = surfaceNow(x, z);
+      play(b.a, b.foot, pick(b.a, "jump"), AU.jump.gain * (0.85 + Math.random() * 0.3), 0.95 + Math.random() * 0.12);
+      play(b.a, b.foot, pick(b.a, surface), AS.gain * (SG[surface] || 0.6) * 0.6, 1.05);
+    },
+    land(power, x, z) { // landing: a step on the surface plus a thud that grows with how hard you came down; big falls add a heavy impact
+      const b = buses(); if (!b) return; const { surface, h } = surfaceNow(x, z), p = Math.max(0.5, Math.min(2.4, power));
+      play(b.a, b.foot, pick(b.a, surface), AU.jump.landGain * (SG[surface] || 0.6) * (0.6 + p * 0.5), 0.9 + Math.random() * 0.1);
+      play(b.a, b.foot, pick(b.a, "land"), AU.jump.landGain * 0.45 * p, 0.95 + Math.random() * 0.1);
+      play(b.a, b.foot, pick(b.a, "cloth"), AU.cloth.gain * 2 * p, 0.85);
+      if (p > AU.jump.heavyFrom) play(b.a, b.foot, pick(b.a, "heavy"), AU.jump.landGain * 0.6 * (p - AU.jump.heavyFrom + 0.6), 0.8);
+      if (surface === "water") { const r = rings[ringNext++ % rings.length]; r.position.set(x, -0.33, z); r.userData.age = 0; r.visible = true; }
+      void h;
+    },
+    // fade footprints out over time; also the breathing (it starts when stamina is low and fades out slowly after you rest)
     update(dt) {
       for (const r of rings) {
         if (!r.visible) continue;
@@ -1701,6 +1759,16 @@ export function makeFootsteps(ctx) {
         const k = p.age / p.life;
         if (k >= 1) { p.m.visible = false; continue; }
         p.mat.opacity = p.base * (k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4); // stays clear for most of its life, then fades out
+      }
+      const BR = AU.breath, st = ctx.getStamina ? ctx.getStamina() : 100, on = !ctx.breathOn || ctx.breathOn();
+      const need = Math.pow(Math.max(0, Math.min(1, (BR.below - st) / BR.below)), 0.8);
+      breathLevel = Math.max(need, breathLevel - dt / BR.recoverySecs); // rises with tiredness, falls slowly after resting
+      if (!on || BR.gain <= 0 || breathLevel < 0.06) { breathT = 0.5; return; }
+      breathT -= dt;
+      if (breathT <= 0) {
+        const b = buses(); if (!b) return;
+        breathT = BR.periodSlow + (BR.periodFast - BR.periodSlow) * breathLevel + Math.random() * 0.3;
+        play(b.a, b.foot, pick(b.a, "breath"), BR.gain * (0.25 + 0.75 * breathLevel) * (0.85 + Math.random() * 0.3), 0.92 + 0.2 * breathLevel + (Math.random() - 0.5) * 0.06);
       }
     },
     clear() { for (const p of prints) p.m.visible = false; },
@@ -2008,7 +2076,7 @@ function hutSites() {
 
 export function placeHuts() {
   resetHuts();
-  const THREE = TL.THREE, kinds = ["storm", "supply", "cache"], sites = hutSites();
+  const THREE = TL.THREE, kinds = ["storm", "supply", "cache", "supply", "storm"], sites = hutSites(); // 5 huts on the bigger islands: two storm shelters, two supply huts, one cache
   for (let i = 0; i < sites.length; i++) {
     const s = sites[i], kind = kinds[i], b = buildHut(THREE, kind), g = b.group;
     g.position.copy(s); g.rotation.y = s.yaw; TL.scene.add(g);

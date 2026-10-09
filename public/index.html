@@ -351,7 +351,7 @@
             <path d="M50 6 L58 42 L94 50 L58 58 L50 94 L42 58 L6 50 L42 42 Z" fill="url(#gg)" stroke="#6b4510" stroke-width="1"/>
             <path d="M50 22 L54 46 L78 50 L54 54 L50 78 L46 54 L22 50 L46 46 Z" fill="#2a1d0c" opacity=".75"/><circle cx="50" cy="50" r="4" fill="#ffe9a0"/></svg>
           <div class="mm-sign"><h1>Castaway Isle</h1></div>
-          <p class="mm-desc">Two islands, two stories. Gather wood, food and water, build shelters before storms and nightfall, and recover the relics you need to escape — or just survive all 7 days.</p>
+          <p class="mm-desc">Two islands, two stories. Gather wood, food and water, build shelters before storms and nightfall, and find the 8 vehicle parts you need to repair your way off the island.</p>
           <div class="mm-divider">✦</div>
           <p id="menuBest" class="menu-best"></p>
           <div class="menu-buttons">
@@ -388,12 +388,12 @@
           <h1>How to Play</h1>
           <div class="howto">
             <section>
-              <h3>🎯 Objective</h3>
-              <p>Survive on your island and find a way off it. Gather wood, food and water, build shelters before storms and nightfall, then either escape or outlast <strong>all 7 days</strong>.</p>
+              <h3>🎯 Goal</h3>
               <ul>
-                <li><strong>Escape:</strong> find all 5 vehicle parts (Battery, Engine part, Wheel, Fuel component, Starter / alternator) <strong>and a can of fuel</strong>, go to the broken <strong>car</strong> on the beach (marked from the start) and press <kbd>B</kbd> to build it. The shell fills up with each part you find. Then press <kbd>E</kbd> to get in and <strong>drive out</strong> along the long causeway that leaves the island: hold <kbd>W</kbd>, steer with <kbd>A</kbd> / <kbd>D</kbd>, and drive through the glowing gate at the end.</li>
-                <li><strong>Or survive:</strong> making it through all 7 days is a win on its own, parts or no parts.</li>
-                <li><strong>Storm's Fury</strong> (hardest difficulty) can't be won — see how long you last.</li>
+                <li><strong>Repair the vehicle and drive off the island</strong> &mdash; a boat on Whispering Forest, a car on Lost Civilization. You need <strong>all 8 parts + a can of fuel</strong>. Go to the broken vehicle on the beach (marked from the start), press <kbd>B</kbd> to build it, then <kbd>E</kbd> to drive out.</li>
+                <li>Survive the nights while you search: gather wood, food and water, build shelters before dark and storms.</li>
+                <li>Something sealed in the <strong>Ancient cave</strong> will get out. See <em>The Hollow Warden</em> below.</li>
+                <li><strong>Storm's Fury</strong> (hardest) can't be won &mdash; see how long you last.</li>
               </ul>
             </section>
             <section>
@@ -402,7 +402,7 @@
                 <div><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>Arrows</kbd></span><em>Move</em></div>
                 <div><span><kbd>Mouse</kbd></span><em>Look (click to lock the camera)</em></div>
                 <div><span><kbd>Shift</kbd></span><em>Sprint</em></div>
-                <div><span><kbd>E</kbd></span><em>Interact</em></div>
+                <div><span><kbd>E</kbd></span><em>Interact: pick up, read notes, use keypads, open doors</em></div>
                 <div><span><kbd>1</kbd></span><em>Eat</em></div>
                 <div><span><kbd>2</kbd></span><em>Drink</em></div>
                 <div><span><kbd>B</kbd></span><em>Build shelter / vehicle</em></div>
@@ -434,60 +434,51 @@
               </div>
             </section>
             <section>
-              <h3>🏝️ Explore</h3>
+              <h3>🔧 Finding the 8 parts</h3>
               <ul>
-                <li>Move around the island and press <kbd>E</kbd> near things to interact — gather resources, pick up relic parts, the flare gun and ammo.</li>
-                <li>Sprinting and gathering cost stamina; standing still or sitting recovers it.</li>
-                <li>The exit spot (the broken <strong>Vehicle</strong>, on the beach next to the wreck) is marked from the start so you always know where to head once you hold all 5 parts.</li>
-                <li><strong>Named places:</strong> each island has fixed areas &mdash; <em>Beach wreck</em>, <em>Camp</em> (or <em>Oasis camp</em>), <em>Wreckage</em>, <em>Settlement</em> (<em>Old village</em>), <em>Cliffs</em> (<em>Mesa</em>), a <em>Stone circle</em> on the forest island, and a <em>Hidden cave</em> you have to find yourself. Their names are written next to their markers on the minimap and the compass bar. Food, water and weapons are never labelled.</li>
-                <li>Walk close to a place and its name pops up. Most places hold something useful: supplies, a vehicle part, or a clue.</li>
-                <li><strong>Cliffs are too steep to climb.</strong> Look for the long, gentle ramp up the side.</li>
-                <li><strong>Caves:</strong> there are three caves under each island. Press <kbd>E</kbd> at a cave entrance (the big one at the cliffs, and the <em>Hidden cave</em>) to go in. You need a light: the <strong>flashlight</strong> (key <kbd>L</kbd>) or a lit torch. Inside it is pitch dark, the minimap shows the tunnels you can walk, and the arch with daylight behind it is the way out. Caves hold useful finds: <strong>medkits</strong> (health), <strong>old timbers</strong> (wood), <strong>ammo</strong>, <strong>backpacks</strong> (food and water), pools to drink from, mushrooms to eat, and lanterns that light the way. Each find can be taken once. The <em>Small cave</em> is safe; the <em>Deep cave</em> (at the cliffs) is darker and something large lives down there; its far end leads down ancient stairs to the <em>Ancient cave</em> with a locked stone door.</li>
-                <li>Parts are spread from near your start to far across the island. The <strong>Battery</strong> lies in the abandoned camp, the <strong>Engine part</strong> in the wreckage, the <strong>Wheel</strong> in the old settlement, the <strong>Fuel component</strong> deep inside the Deep cave and the <strong>Starter / alternator</strong> in the Ancient cave, down the stairs at the far end of the Deep cave. The <strong>can of fuel</strong> the car runs on is in the Small cave (the Hidden cave). Two of the five parts and the fuel are underground, so bring the flashlight.</li>
-                <li>The compass bar (top) and minimap (corner) show the places, the exit, parts you have found, shelters you built and water you have discovered. A faint <strong>?</strong> on the map is a clue (the spade is close). Once you hold the spade, a <strong>flame</strong> marked <em>Torch</em> shows where the torch is buried: dig there with <kbd>E</kbd>. Click the minimap or press <kbd>M</kbd> for the big map of the whole island, with every place named. After a while, the parts counter also points you toward the least-explored part of the island.</li>
+                <li><strong>Battery</strong> &mdash; abandoned camp. <strong>Engine part</strong> &mdash; wreckage. <strong>Wheel</strong> &mdash; old settlement.</li>
+                <li><strong>Fuel component</strong> &mdash; Deep cave. <strong>Starter / alternator</strong> &mdash; Ancient cave (stairs at the far end of the Deep cave). The <strong>can of fuel</strong> is in the Small (hidden) cave. Bring a light.</li>
+                <li><strong>Spark plugs</strong> &mdash; the swamp (forest) or the caravan wreck (ruins).</li>
+                <li><strong>Steering wheel / rudder</strong> &mdash; the hunter&rsquo;s cabin, locked: find the key in the lumber camp (forest); the collapsed temple next to the Warden&rsquo;s cave (ruins).</li>
+                <li><strong>Toolkit</strong> &mdash; the research station (forest) or buried library (ruins), behind a <strong>3-digit code</strong>. Press <kbd>E</kbd> at the keypad, set the digits (<kbd>0</kbd>&ndash;<kbd>9</kbd> or the arrows), <kbd>Enter</kbd>.</li>
+                <li><strong>Read every note</strong> (<kbd>E</kbd>): each one is saved in the <strong>VEHICLE PARTS</strong> list (left, under your stats), explains where a part is, and holds one digit of the code. Notes: lumber camp, waterfall, radio tower (forest) / quarry, riverbed, watchtower (ruins).</li>
+                <li>The <strong>radio tower</strong> and the <strong>watchtower</strong> (climb with <kbd>E</kbd>) show every place on your map.</li>
               </ul>
             </section>
             <section>
-              <h3>🎒 Items &amp; Resources</h3>
+              <h3>🏝️ The island</h3>
               <ul>
-                <li><strong>🪵 Wood</strong> — gather it to build shelters. Collect 15 and press <kbd>V</kbd> to craft a spear.</li>
-                <li><strong>🍎 Food</strong> — press <kbd>1</kbd> to eat (needs 3 food in reserve).</li>
-                <li><strong>💧 Water</strong> — press <kbd>2</kbd> to drink (needs 8 water in reserve).</li>
-                <li><strong>🔫 Flare gun</strong> — pick it up with <kbd>E</kbd>. It starts with 10 rounds and every shot uses 1. Ammo boxes (+5 each) are scattered around the island.</li>
-                <li><strong>Ammo count</strong> — the weapon panel (bottom-right) shows your weapon and rounds, like <em>Flare Gun 5/∞</em>. It turns <span style="color:#ff7a7a">red</span> at 0 rounds.</li>
-                <li><strong>🗡 Spear</strong> — press <kbd>V</kbd> with 15 wood to craft it. Unlimited use and a one-hit kill in melee range, but you must get dangerously close. If your flare gun is empty, attacking uses the spear.</li>
-                <li><strong>Attack</strong> — <kbd>F</kbd> or left click (on mobile, the 🔫 button). With no weapon the panel reminds you to craft a spear.</li>
-                <li><strong>🔦 Flashlight</strong> — lying in a crate on the beach next to the wreck. Press <kbd>E</kbd> at the crate, then <kbd>L</kbd> turns it on and off. You need it (or a torch) to enter the caves.</li>
-                <li><strong>🔥 Torch &amp; spade</strong> — nights are dark. A spade lies somewhere on the island (a faint <strong>?</strong> shows on the map when you are near); dig at the freshly disturbed earth with <kbd>E</kbd> to find a torch. <kbd>J</kbd> puts it away. A lit torch also lets the island's guardian spot you from further away.</li>
-                <li><strong>🩹 Medkit</strong> — found in the caves. It goes into your backpack (the 🩹 counter next to wood, food and water); press <kbd>G</kbd> any time you are hurt to heal 35 health.</li>
-                <li><strong>🪵 Old timbers</strong> — found in the caves. They add 8 wood at once, which you can spend on a shelter (18) or a spear (15).</li>
-                <li><strong>🛖 Huts</strong> — three small huts: a <em>storm shelter</em> (no storm damage inside), a <em>supply hut</em> (a crate of food and water) and a <em>cache hut</em> (ammo and a note).</li>
-                <li><strong>Vehicle parts</strong> — Battery, Engine part, Wheel, Fuel component and Starter / alternator. Find all 5, and the <strong>⛽ can of fuel</strong> (the HUD shows <em>Parts 3/5 · Fuel 0/1</em>), to build your escape car.</li>
+                <li>Both islands are big. Named places announce themselves when you get close and then appear on the compass and minimap. <kbd>M</kbd> opens the big map.</li>
+                <li>Each island has 6 places beyond the old camps: forest &mdash; lumber camp, research station, hunter&rsquo;s cabin, swamp, waterfall, radio tower; ruins &mdash; collapsed temple, buried library, quarry, watchtower, dry riverbed, caravan wreck. Most hold supplies, a note or a part.</li>
+                <li><strong>Swamp:</strong> mud slows you and drains stamina fast. <strong>Cliffs</strong> are too steep: use the long ramp.</li>
+                <li><strong>Caves:</strong> <kbd>E</kbd> at an entrance. You need the flashlight (crate on the beach, <kbd>L</kbd>) or a lit torch. Dark, echoing, no storms inside.</li>
               </ul>
             </section>
             <section>
-              <h3>⚠️ Dangers</h3>
+              <h3>🎒 Items &amp; survival</h3>
               <ul>
-                <li><strong>Creatures</strong> roam freely at night. Normal ones take 4 gunshots to put down; the faster "Stalker" takes 8 but bites for less.</li>
-                <li><strong>Water sources</strong> are guarded by creatures at all hours, not just at night — approach with care.</li>
-                <li><strong>Storms</strong> are announced by a warning banner. Stay properly inside a built shelter or you take damage the whole time you're exposed.</li>
+                <li><strong>🪵 Wood</strong> builds shelters (18) and a spear (15, <kbd>V</kbd>). <strong>🍎 Food</strong> (<kbd>1</kbd>) and <strong>💧 water</strong> (<kbd>2</kbd>) refill hunger and thirst; thirst drains faster. At zero you lose health; when low you move slower.</li>
+                <li><strong>Shelters</strong> (<kbd>B</kbd> at a camp spot, 6 around the island) protect from creatures and storms; eating inside gives +50%. Enter through the door side. <strong>Huts</strong>: storm shelter, supply crates, a cache.</li>
+                <li><strong>Stamina:</strong> sprinting, gathering and the swamp use it; standing still or sitting (<kbd>C</kbd>) restores it.</li>
+                <li><strong>Weapons:</strong> flare gun (10 rounds, ammo boxes around), spear. <kbd>X</kbd> switches, <kbd>F</kbd> / click attacks. <strong>🩹 Medkit</strong> (<kbd>G</kbd>) heals 35.</li>
+                <li><strong>Nights are dark:</strong> find the spade (a faint <strong>?</strong> on the map), dig the disturbed earth with <kbd>E</kbd> to get a torch (<kbd>J</kbd> puts it away).</li>
+                <li><strong>Creatures</strong> come out at night; water sources are guarded all day. <strong>Storms</strong> are announced by a banner: be inside a shelter.</li>
               </ul>
             </section>
             <section>
-              <h3>❤️ Survival</h3>
+              <h3>👁 The Hollow Warden</h3>
               <ul>
-                <li>Hunger and thirst drain constantly — thirst much faster. If either hits zero, your health starts dropping.</li>
-                <li>Running low on hunger or thirst also slows you down.</li>
-                <li>Build a shelter with <kbd>B</kbd> at a camp spot. Creatures can only be kept fully out by a shelter, and if they can't reach you for long enough they eventually retreat.</li>
+                <li>It is sealed behind the <strong>stone door</strong> in the Ancient cave. Days 1&ndash;3: growls, scratching, a red glow, the door shaking. Days 4&ndash;6: huge footprints, wrecked fences, dead animals, night roars, silent birds, eyes in the dark. It does not attack yet.</li>
+                <li><strong>It breaks free</strong> when you take the <strong>3rd part</strong>, when you <strong>force the stone door</strong> (<kbd>E</kbd> twice), or when <strong>Day 7</strong> starts. It then hunts you for good.</li>
+                <li>It <strong>sees</strong> you in a cone (less at night, more if you carry a lit torch or the flashlight) and <strong>hears</strong> sprinting and flares. Lose it and it searches, checks your shelters and <strong>tears them down</strong>. It waits outside caves but never goes in.</li>
+                <li><strong>Fight back:</strong> only the hidden <strong>Warden&rsquo;s Bane</strong> blade hurts it (8 hits). A <strong>flare</strong> that hits it slows and blinds it; one landing nearby lures it away. A lit torch held close makes it flinch. Trees and cave mouths slow it. Run, hide in a cave, break line of sight.</li>
               </ul>
             </section>
             <section>
               <h3>💡 Tips</h3>
               <ul>
-                <li>Eating or drinking inside a built shelter restores 50% more — cook your meals at camp.</li>
-                <li>Enter a shelter through the door/gate side. Approaching from the back or side doesn't count as being inside.</li>
-                <li>Keep an eye on your flare gun ammo and grab ammo boxes when you see them.</li>
-                <li>Pick a castaway, island and difficulty in New Game. Music, sensitivity and graphics can be changed in Settings from the main menu.</li>
+                <li>The 3rd part wakes the Warden, so take parts in an order you can survive.</li>
+                <li>Settings (main menu): master, music, effects and footsteps volume, breathing, look sensitivity, graphics.</li>
               </ul>
             </section>
           </div>
@@ -504,7 +495,13 @@
         </div>
         <div class="screen hidden" id="screen-settings">
           <h1>Settings</h1>
-          <div class="settings-row"><label>Music / SFX Volume</label><input type="range" id="volSlider" min="0" max="100" value="100"></div>
+          <div class="settings-row"><label>Master Volume</label><input type="range" id="volSlider" min="0" max="100" value="100"></div>
+          <div class="settings-row"><label>Music</label><input type="range" id="musicSlider" min="0" max="100" value="80"></div>
+          <div class="settings-row"><label>Sound Effects</label><input type="range" id="sfxSlider" min="0" max="100" value="100"></div>
+          <div class="settings-row"><label>Footsteps</label><input type="range" id="footSlider" min="0" max="100" value="90"></div>
+          <div class="settings-row"><label>Breathing When Tired</label>
+            <div class="row"><button class="menu-btn selected" id="breathOn">On</button><button class="menu-btn" id="breathOff">Off</button></div>
+          </div>
           <div class="settings-row"><label>Look Sensitivity</label><input type="range" id="sensSlider" min="50" max="200" value="100"></div>
           <div class="settings-row"><label>Graphics Quality</label>
             <div class="row"><button class="menu-btn" id="qualHigh">High</button><button class="menu-btn" id="qualMedium">Medium</button><button class="menu-btn" id="qualLow">Low</button></div>

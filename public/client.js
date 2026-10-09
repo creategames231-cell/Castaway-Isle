@@ -7,10 +7,12 @@ import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postpro
 import { BALANCE as B } from "/balance.js";
 let MAP_S = B.map.scale; // island size multiplier: set per map in buildWorld (balance.js map.scales)
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
-import { initCaves, buildCaves, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, CAVE } from "/caves.js";
-import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, zoneTintAt, ZN } from "/zones.js";
+import { initCaves, buildCaves, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/caves.js";
+import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, zoneTintAt, zoneCollide, inSwamp, partGate, ZN } from "/zones.js";
 import { setOutdoorsVisible, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain-visuals.js";
-import { initWarden, updateWarden, resetWarden, hitWarden, createBaneHeld, debugPlaceWarden, wardenDebug } from "/warden.js";
+import { initWarden, updateWarden, resetWarden, hitWarden, flareShot, createBaneHeld, debugPlaceWarden, wardenDebug } from "/warden.js";
+import { initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/warden-story.js";
+import { wardenStageFor } from "/balance.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
 const LEVEL_COUNT = { 1: 2, 2: 3, 3: 6 };
@@ -180,6 +182,18 @@ function softHide(obj) {
 function shadowify(g) { g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); return g; }
 
 let actx = null, masterGain = null, ambientGain = null, tensionGain = null, stormGain = null;
+// Audio graph (built on the first user interaction, see initAudioGraph): every bus goes through worldLP (muffles the outside world inside a shelter) and a limiter.
+//   masterGain = SFX bus (every playTone / playNoiseBurst), footBus, creatureBus (creatures + the Warden), ambBus (wind, crickets, storm), musicBus (score drone, tension, stings)
+let outGain = null, worldLP = null, footBus = null, creatureBus = null, ambBus = null, musicBus = null, revIn = null, revLP = null, windGain = null, windFilter = null, cricketGain = null;
+const AUDIO_KEY = "hf:audio";
+const audioPrefs = (() => { const d = Object.assign({}, B.audio.defaults); try { Object.assign(d, JSON.parse(localStorage.getItem(AUDIO_KEY) || "{}")); } catch { /* no storage */ } return d; })();
+G.masterVolume = audioPrefs.master;
+function saveAudioPrefs() { try { localStorage.setItem(AUDIO_KEY, JSON.stringify(audioPrefs)); } catch { /* no storage */ } }
+function applyAudioPrefs() {
+  if (!masterGain) return;
+  outGain.gain.value = 0.55 * audioPrefs.master; masterGain.gain.value = audioPrefs.sfx; creatureBus.gain.value = audioPrefs.sfx; ambBus.gain.value = audioPrefs.sfx;
+  footBus.gain.value = audioPrefs.foot; musicBus.gain.value = audioPrefs.music;
+}
 function ensureAudio() {
   if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
   if (actx.state === "suspended") actx.resume();
@@ -192,17 +206,19 @@ function makeNoiseBuffer(seconds) {
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   return buffer;
 }
+let _sn = null, _snCtx = null;
+function sharedNoise() { if (!_sn || _snCtx !== actx) { _sn = makeNoiseBuffer(4); _snCtx = actx; } return _sn; } // one noise buffer for every burst (no new buffer per sound)
 function playNoiseBurst(opts) {
   if (!actx) return;
   const ctx = actx;
-  const duration = opts.duration || 0.15;
-  const src = ctx.createBufferSource(); src.buffer = makeNoiseBuffer(duration);
+  const duration = Math.min(opts.duration || 0.15, 3.5);
+  const src = ctx.createBufferSource(); src.buffer = sharedNoise();
   const filt = ctx.createBiquadFilter(); filt.type = opts.filterType || "bandpass"; filt.frequency.value = opts.freq || 800; filt.Q.value = opts.q || 1;
   const g = ctx.createGain();
   g.gain.setValueAtTime(opts.gain || 0.3, ctx.currentTime);
   g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
   src.connect(filt).connect(g).connect(opts.destination || masterGain);
-  src.start(); src.stop(ctx.currentTime + duration + 0.02);
+  src.start(ctx.currentTime, Math.random() * (3.9 - duration)); src.stop(ctx.currentTime + duration + 0.02);
 }
 function playTone(opts) {
   if (!actx) return;
@@ -261,15 +277,52 @@ function sfxHurtTick() { playNoiseBurst({ duration: 0.12, filterType: "lowpass",
 function initAudioGraph() {
   const ctx = ensureAudio();
   if (masterGain) return;
-  masterGain = ctx.createGain(); masterGain.gain.value = 0.55 * G.masterVolume; masterGain.connect(ctx.destination);
-  ambientGain = ctx.createGain(); ambientGain.gain.value = 0.5; ambientGain.connect(masterGain);
-  tensionGain = ctx.createGain(); tensionGain.gain.value = 0; tensionGain.connect(masterGain);
-  stormGain = ctx.createGain(); stormGain.gain.value = 0; stormGain.connect(masterGain);
+  const A = B.audio, g = () => ctx.createGain();
+  const lim = ctx.createDynamicsCompressor(); // keeps overlapping sounds from clipping
+  lim.threshold.value = A.limiter.threshold; lim.knee.value = A.limiter.knee; lim.ratio.value = A.limiter.ratio; lim.attack.value = A.limiter.attack; lim.release.value = A.limiter.release; lim.connect(ctx.destination);
+  outGain = g(); outGain.connect(lim);
+  worldLP = ctx.createBiquadFilter(); worldLP.type = "lowpass"; worldLP.frequency.value = 20000; worldLP.Q.value = 0.5; worldLP.connect(outGain);
+  masterGain = g(); footBus = g(); creatureBus = g(); ambBus = g(); musicBus = g();
+  for (const b of [masterGain, footBus, creatureBus, ambBus]) b.connect(worldLP);
+  musicBus.connect(outGain);
+  { // cave echo: one convolver fed by every world bus; the send level and brightness change per cave (updateEnvAudio)
+    const conv = ctx.createConvolver(), n = Math.floor(ctx.sampleRate * A.reverb.secs), ir = ctx.createBuffer(2, n, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < n; i++) { const t = i / n; d[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 2.6) * (i < ctx.sampleRate * 0.012 ? i / (ctx.sampleRate * 0.012) : 1); } }
+    conv.buffer = ir; revIn = g(); revIn.gain.value = 0; revLP = ctx.createBiquadFilter(); revLP.type = "lowpass"; revLP.frequency.value = 3000;
+    for (const b of [masterGain, footBus, creatureBus]) b.connect(revIn);
+    revIn.connect(conv); conv.connect(revLP); revLP.connect(worldLP);
+  }
+  ambientGain = g(); ambientGain.gain.value = 0.5; ambientGain.connect(musicBus);
+  tensionGain = g(); tensionGain.gain.value = 0; tensionGain.connect(musicBus);
+  stormGain = g(); stormGain.gain.value = 0; stormGain.connect(ambBus);
+  { // wind: looped noise through a band-pass, with a slow gust swell
+    const src = ctx.createBufferSource(); src.buffer = makeNoiseBuffer(4); src.loop = true;
+    windFilter = ctx.createBiquadFilter(); windFilter.type = "bandpass"; windFilter.frequency.value = 650; windFilter.Q.value = 0.5;
+    const gust = g(); gust.gain.value = 0.6; const lfo = ctx.createOscillator(), lg = g(); lfo.frequency.value = 0.09; lg.gain.value = 0.4; lfo.connect(lg).connect(gust.gain);
+    windGain = g(); windGain.gain.value = 0; src.connect(windFilter).connect(gust).connect(windGain).connect(ambBus); src.start(); lfo.start();
+  }
+  { // crickets (forest nights): a looping trill, three voices, every frequency a whole number of cycles in 2 s so it loops cleanly
+    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    const voices = [[4300, 27, 0], [4650, 31, 1.3], [5000, 24, 2.1]];
+    for (let i = 0; i < n; i++) { const t = i / ctx.sampleRate; let s = 0; for (const [f, r, ph] of voices) { const gate = Math.max(0, Math.min(1, (Math.sin(2 * Math.PI * r * t + ph) - 0.2) * 3)), slow = 0.55 + 0.45 * Math.sin(2 * Math.PI * t * (r % 3 + 1) / 2 + ph); s += Math.sin(2 * Math.PI * f * t) * gate * slow * 0.12; } d[i] = s; }
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; cricketGain = g(); cricketGain.gain.value = 0; src.connect(cricketGain).connect(ambBus); src.start();
+  }
+  applyAudioPrefs();
   startAmbientLoop();
   startTensionLoop();
   startStormLoop();
 }
-const footsteps = makeFootsteps({ THREE, scene, getAudio: () => ({ actx, master: masterGain }), islandHeight, pathFactor });
+function footZone(x, z) { // what is under the player's feet, for the footstep sounds
+  if (G.inCave) return G.inCave === "cave3" ? "cave" : "cavewet"; // the ancient hall is dry stone; the two rock caves are damp
+  if (inSwamp(x, z)) return "mud";
+  const r = Math.min(B.huts.size.w, B.huts.size.d) / 2 + 0.2;
+  for (const h of hutsInfo()) if (Math.hypot(x - h.x, z - h.z) < r) return "wood"; // plank floor inside a hut
+  return G.map === "ruins" ? "ruins" : "forest";
+}
+const footsteps = makeFootsteps({
+  THREE, scene, getAudio: () => ({ actx, master: masterGain, foot: footBus, creatures: creatureBus, music: musicBus }), islandHeight, pathFactor, getZone: footZone,
+  getStamina: () => (G.view ? G.view.stamina : 100), getNight: () => !!(G.view && G.view.isNight), breathOn: () => audioPrefs.breath,
+});
 function sfxJump() { playNoiseBurst({ duration: 0.12, filterType: "bandpass", freq: 700, q: 0.8, gain: 0.12 }); playTone({ freq: 260, type: "sine", duration: 0.14, gain: 0.08, slideTo: 430 }); }
 function sfxFootstep(sprinting) { playNoiseBurst({ duration: 0.08, filterType: "bandpass", freq: sprinting ? 500 : 350, q: 1.2, gain: sprinting ? 0.22 : 0.16 }); }
 function sfxDrink() { playTone({ freq: 500, duration: 0.18, gain: 0.25, slideTo: 700 }); playTone({ freq: 350, duration: 0.22, gain: 0.15, slideTo: 550 }); }
@@ -278,8 +331,8 @@ function sfxPickup() { playTone({ freq: 660, type: "triangle", duration: 0.12, g
 function sfxHurt() { playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 700, q: 0.6, gain: 0.5 }); playTone({ freq: 180, type: "sawtooth", duration: 0.25, gain: 0.3, slideTo: 60 }); }
 function sfxBuild() { for (let i = 0; i < 4; i++) setTimeout(() => playNoiseBurst({ duration: 0.06, filterType: "bandpass", freq: 900, q: 3, gain: 0.35 }), i * 180); }
 function sfxGrowl(intensity) {
-  playNoiseBurst({ duration: 0.5, filterType: "lowpass", freq: 220 + Math.random() * 80, q: 0.5, gain: 0.18 * intensity });
-  playTone({ freq: 90 + Math.random() * 20, type: "sawtooth", duration: 0.5, gain: 0.12 * intensity, slideTo: 60 });
+  playNoiseBurst({ duration: 0.5, filterType: "lowpass", freq: 220 + Math.random() * 80, q: 0.5, gain: 0.18 * intensity, destination: creatureBus });
+  playTone({ freq: 90 + Math.random() * 20, type: "sawtooth", duration: 0.5, gain: 0.12 * intensity, slideTo: 60, destination: creatureBus });
 }
 function sfxDusk() { // low warning horn
   playTone({ freq: 196, type: "sawtooth", duration: 0.9, gain: 0.16, slideTo: 130 });
@@ -289,14 +342,19 @@ function sfxGrowlAt(c, intensity) { // growl panned to where the creature actual
   if (!actx || !player) return sfxGrowl(intensity);
   const dx = c.position.x - player.position.x, dz = c.position.z - player.position.z, d = Math.hypot(dx, dz) || 1;
   const rel = Math.atan2(dx * Math.cos(G.yaw) - dz * Math.sin(G.yaw), dx * Math.sin(G.yaw) + dz * Math.cos(G.yaw)); // 0 = ahead, +ve = right
-  const pn = actx.createStereoPanner(); pn.pan.value = Math.max(-1, Math.min(1, Math.sin(rel) * 0.95)); pn.connect(masterGain);
+  const pn = actx.createStereoPanner(); pn.pan.value = Math.max(-1, Math.min(1, Math.sin(rel) * 0.95)); pn.connect(creatureBus || masterGain);
   const vol = intensity * Math.max(0.35, 1 - d / 40);
   playNoiseBurst({ duration: 0.5, filterType: "lowpass", freq: 220 + Math.random() * 80, q: 0.5, gain: 0.2 * vol, destination: pn });
   playTone({ freq: 90 + Math.random() * 20, type: "sawtooth", duration: 0.5, gain: 0.13 * vol, slideTo: 60, destination: pn });
 }
 function sfxDeath() { playTone({ freq: 220, type: "sawtooth", duration: 2.2, gain: 0.35, slideTo: 40 }); playNoiseBurst({ duration: 2.2, filterType: "lowpass", freq: 300, q: 0.4, gain: 0.25 }); }
 function sfxVictory() { playTone({ freq: 523, type: "triangle", duration: 0.5, gain: 0.3, slideTo: 784 }); setTimeout(() => playTone({ freq: 784, type: "triangle", duration: 0.7, gain: 0.28, slideTo: 1046 }), 200); }
-document.addEventListener("click", () => initAudioGraph(), { once: true });
+{ // the browser only allows audio after a gesture: the first click, key press or touch starts it (and a tab that was backgrounded resumes)
+  const evs = ["pointerdown", "keydown", "touchstart", "click"];
+  const unlock = () => { initAudioGraph(); if (actx && actx.state === "suspended") actx.resume(); if (actx && actx.state === "running") for (const e of evs) window.removeEventListener(e, unlock, true); };
+  for (const e of evs) window.addEventListener(e, unlock, true);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && actx && actx.state === "suspended") actx.resume(); });
+}
 
 let nearestThreatDist = Infinity;
 const gltfLoader = new GLTFLoader();
@@ -494,6 +552,7 @@ function buildLocomotion(tpl, walkClip) {
   // actions keep weight 1; crossFadeTo ramps their influence. Inactive ones are simply disabled.
   walk.enabled = false; idle.enabled = true;
   tpl.action = walk;
+  tpl.footL = footL; tpl.footR = footR; // the foot bones: footContacts() hears a step when a foot comes down
   tpl.acts = { idle, walk, run: null };
   tpl.state = "idle";
 }
@@ -511,6 +570,25 @@ function setLocomotion(tpl, want, speed) {
   if (acts.run) acts.run.setEffectiveTimeScale(THREE.MathUtils.clamp(speed / 7, 0.7, 1.25));
   tpl.sprintFx = sprintFx;
 }
+// Footsteps follow the walking / running animation itself: a foot "lands" when its bone comes down to the lowest part of its own cycle.
+// Returns -1 / +1 (left / right foot just landed), 0 (none) or null (this model has no foot bones: the caller falls back to a timer).
+const _fp = new THREE.Vector3();
+function footContacts(tpl, groundY, dt) {
+  if (!tpl.footL || !tpl.footR) return null;
+  const feet = tpl.feet || (tpl.feet = [{ b: tpl.footL, side: -1, lo: 0, hi: 0, low: false, init: false }, { b: tpl.footR, side: 1, lo: 0, hi: 0, low: false, init: false }]);
+  tpl.scene.updateMatrixWorld(true);
+  let hit = 0;
+  for (const f of feet) {
+    f.b.getWorldPosition(_fp); const y = _fp.y - groundY;
+    if (!f.init) { f.lo = f.hi = y; f.init = true; }
+    if (y < f.lo) f.lo = y; else f.lo += (y - f.lo) * Math.min(1, dt * 0.3); // old extremes fade, so the range follows the current gait
+    if (y > f.hi) f.hi = y; else f.hi -= (f.hi - y) * Math.min(1, dt * 0.3);
+    const amp = f.hi - f.lo;
+    if (amp > 0.05) { if (!f.low && y < f.lo + amp * 0.25) { f.low = true; hit = f.side; } else if (f.low && y > f.lo + amp * 0.5) f.low = false; }
+  }
+  return hit;
+}
+function footReset(tpl) { if (tpl && tpl.feet) for (const f of tpl.feet) { f.low = false; f.init = false; } }
 const STRETCH_SECS = 2.2;
 // The mixer only rewrites a bone when its animated value changes, so a held idle pose is never reset for us: an extra rotation has to
 // be removed explicitly (unless the mixer has already overwritten the bone, which we detect by comparing quaternions).
@@ -1029,6 +1107,17 @@ function createVehiclePart(idx) {
     add(new THREE.CylinderGeometry(0.035, 0.035, 0.09, 8), M(0xe3c13a, 0.5, 0.3), -0.1, 0.58, 0);
     add(new THREE.TorusGeometry(0.07, 0.014, 5, 10, Math.PI), M(0x2b2b2d, 0.6), 0.07, 0.56, 0);
     add(new THREE.BoxGeometry(0.2, 0.012, 0.152), M(0xd9d2c0, 0.8), 0, 0.3, 0);
+  } else if (kind === "plugs") { // four spark plugs standing in a tray
+    gem = add(new THREE.BoxGeometry(0.42, 0.05, 0.16), M(0x3a3f44, 0.6, 0.4), 0, 0.2, 0);
+    for (const x of [-0.15, -0.05, 0.05, 0.15]) { add(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 8), M(0xe9e6dc, 0.4), x, 0.33, 0); add(new THREE.CylinderGeometry(0.02, 0.02, 0.08, 6), M(0xb8bcc2, 0.3, 0.8), x, 0.47, 0); add(new THREE.CylinderGeometry(0.036, 0.036, 0.05, 6), M(0x8a8f96, 0.4, 0.6), x, 0.24, 0); }
+  } else if (kind === "steering") { // steering wheel: a ring, three spokes and a hub
+    gem = add(new THREE.TorusGeometry(0.24, 0.035, 8, 22), M(0x1f1f21, 0.8), 0, 0.42, 0, Math.PI / 2.3, 0, 0);
+    for (let i = 0; i < 3; i++) add(new THREE.BoxGeometry(0.26, 0.03, 0.03), M(0x2a2a2d, 0.7), Math.cos(i * 2.09) * 0.12, 0.42 + Math.sin(i * 2.09) * 0.05, Math.sin(i * 2.09) * 0.12, Math.PI / 2.3, i * 2.09, 0);
+    add(new THREE.CylinderGeometry(0.06, 0.06, 0.07, 10), M(0x9aa0a6, 0.4, 0.6), 0, 0.42, 0, Math.PI / 2.3, 0, 0);
+  } else if (kind === "toolkit") { // red metal toolbox with a handle
+    gem = add(new THREE.BoxGeometry(0.5, 0.26, 0.24), M(0xb33a2a, 0.5, 0.3), 0, 0.3, 0);
+    add(new THREE.BoxGeometry(0.52, 0.04, 0.26), M(0x8f2b1f, 0.5, 0.3), 0, 0.44, 0); add(new THREE.TorusGeometry(0.1, 0.014, 5, 10, Math.PI), M(0x2b2b2d, 0.5, 0.5), 0, 0.46, 0);
+    add(new THREE.BoxGeometry(0.1, 0.05, 0.02), M(0xb8bcc2, 0.3, 0.8), 0, 0.34, 0.13);
   } else { // starter / alternator: copper-wound cylinder with end caps, bracket and wire
     gem = add(new THREE.CylinderGeometry(0.13, 0.13, 0.34, 12), M(0x8a8f96, 0.4, 0.7), 0, 0.32, 0, 0, 0, Math.PI / 2);
     add(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 12), M(0x3d4349, 0.5, 0.6), -0.19, 0.32, 0, 0, 0, Math.PI / 2);
@@ -1355,6 +1444,7 @@ function buildWorld(mapId) {
   for (const gd of guards) scene.remove(gd);
   guards.length = 0;
   resetWarden();
+  resetWardenStory();
   resetTorch();
   resetHuts();
   resetZones();
@@ -1389,8 +1479,8 @@ function buildWorld(mapId) {
   scene.add(island);
 
   const isRuins = mapId === "ruins";
-  for (let i = 0; i < 4; i++) {
-    const baseAngle = (i / 4) * Math.PI * 2;
+  for (let i = 0; i < B.map.shelterSpots; i++) { // the camp spots where shelters can be built (more on the bigger islands)
+    const baseAngle = (i / B.map.shelterSpots) * Math.PI * 2;
     let x = 0, z = 0, h = 0;
     for (let tries = 0; tries < 30; tries++) {
       const a = baseAngle + (rnd() - 0.5) * 0.6;
@@ -1419,7 +1509,7 @@ function buildWorld(mapId) {
   const woodFactory = isRuins ? createRubble : createTreeReal;
   const foodFactory = isRuins ? createVineCluster : createBush;
   const waterFactory = isRuins ? createFountain : createWaterMarker;
-  const CNT = (n) => Math.round(n * MAP_S); // object counts grow with the island's width, so walks between resources stay comparable
+  const CNT = (n) => Math.round(n * MAP_S * Math.sqrt(MAP_S / (B.map.baseScales[mapId] || MAP_S))); // object counts grow a little faster than the island's width (the bigger islands keep most of their density)
   for (let i = 0; i < CNT(isRuins ? 34 : 46); i++) {
     const before = nodes.length;
     placeNode("wood", 5 * MAP_S, 70 * MAP_S, woodFactory);
@@ -1445,11 +1535,11 @@ function buildWorld(mapId) {
     for (let i = 0; i < CNT(36); i++) placeDecor(5 * MAP_S, 70 * MAP_S, createTreeReal);
   }
   const sectorOffset = rnd() * Math.PI * 2; // the five parts sit in five different directions, from near the start (battery) to far away (starter)
-  for (let i = 0; i < 5; i++) {
-    const pd = B.parts[i], ring = isRuins && pd.ringRuins ? pd.ringRuins : pd.ring, a0 = sectorOffset + (i / 5) * Math.PI * 2;
+  for (let i = 0; i < B.parts.length; i++) {
+    const pd = B.parts[i], ring = isRuins && pd.ringRuins ? pd.ringRuins : pd.ring, a0 = sectorOffset + (i / B.parts.length) * Math.PI * 2;
     const at = partSpot(pd.name) || cavePartSpot(pd.name); // Battery: abandoned camp, Engine part: wreckage, Wheel: settlement, Fuel component: cliffs, Starter: stone circle (forest)
-    if (at) { const mesh = createVehiclePart(i); mesh.position.copy(at); scene.add(mesh); artifacts.push({ mesh, id: "part-" + i, pos: at.clone() }); }
-    else placeArtifact("part-" + i, () => createVehiclePart(i), { a0, a1: a0 + (Math.PI * 2) / 5 * 0.8, r0: ring[0], r1: ring[1] });
+    if (at) { const mesh = createVehiclePart(i); mesh.position.copy(at); scene.add(mesh); artifacts.push({ mesh, id: "part-" + i, pos: at.clone(), locked: partGate(pd.name) }); } // locked: a gate (cabin door, keypad) keeps it out of reach until it is opened
+    else placeArtifact("part-" + i, () => createVehiclePart(i), { a0, a1: a0 + (Math.PI * 2) / B.parts.length * 0.8, r0: ring[0], r1: ring[1] });
   }
 
   for (let tries = 0; tries < 60; tries++) {
@@ -1488,6 +1578,7 @@ function buildWorld(mapId) {
     }
   }
 
+  buildStoryWorld(mapId); // days 4-6 clues (footprints, branches, fences, carcasses): shown day by day
   let bx = 0, bz = 60 * MAP_S, bFound = false;
   if (ZN.vehicle) { bx = ZN.vehicle.x; bz = ZN.vehicle.z; bFound = true; }
   for (let tries = 0; tries < 60 && !bFound; tries++) {
@@ -1688,20 +1779,26 @@ initTorch({ // buried torch + hidden spade (terrain-visuals.js)
   pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n),
 });
 initZones({ // fixed areas (zones.js)
-  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave,
+  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, openCode: (...a) => openCode(...a), lookout: () => toggleLookout(),
   get player() { return player; },
 });
 initCaves({ // the three caves (caves.js)
   THREE, scene, G, ammoBoxes, pushToast, playTone, playNoiseBurst, send, islandHeight,
+  doorLabel, doorInteract, wardenFree: () => !!(G.view && G.view.wardenStage === "escaped"), // the Warden's stone door (warden-story.js)
   entrance: (k) => ZN.entrances.find((e) => e.key === k),
   get player() { return player; },
 });
 initWarden({
   THREE, scene, G, SAFE_RADIUS, islandHeight, campSpots, ammoBoxes, artifacts, radar: radarExtra,
   get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
-  sendDamage, sfxGrowlAt, playTone, playNoiseBurst, pushToast, isInShelter: isNearAnyShelter,
+  sendDamage, sfxGrowlAt, playTone: (o) => playTone(Object.assign({ destination: creatureBus }, o)), playNoiseBurst: (o) => playNoiseBurst(Object.assign({ destination: creatureBus }, o)), pushToast, isInShelter: isNearAnyShelter, send, burst, nodes, decor,
   threat: (d) => { nearestThreatDist = Math.min(nearestThreatDist, d); },
   floatText, registerKill,
+});
+initWardenStory({ // the Warden's story before it walks the island: signs, clues, the escape scene (warden-story.js)
+  THREE, scene, G, islandHeight, nodes, decor, send, pushToast, playTone, playNoiseBurst, burst,
+  getAudio: () => ({ actx, master: masterGain, creatures: creatureBus, music: musicBus }),
+  get player() { return player; },
 });
 
 const RAIN_COUNT = 700;
@@ -1811,6 +1908,10 @@ function updateFacing(dt, vel) {
 function updateMovement(dt) {
   if (G.keys["q"]) G.yaw += B.camera.keyTurnRate * dt; // keyboard look fallback
   if (G.keys["r"]) G.yaw -= B.camera.keyTurnRate * dt;
+  if (G.lookout) { // standing on top of the watchtower: frozen, looking around; E climbs down
+    player.position.set(G.lookout.x, G.lookout.y, G.lookout.z); if (G.vel) G.vel.x = G.vel.z = 0; updateFacing(dt, { x: 0, z: 0 });
+    return { sprinting: false, resting: true, sitting: false };
+  }
   if (G.sitting) {
     if (G.vel) G.vel.x = G.vel.z = 0;
     updateFacing(dt, { x: 0, z: 0 });
@@ -1848,7 +1949,8 @@ function updateMovement(dt) {
   const weak = Math.min(hunger, thirst);
   const weaknessMult = weak < 15 ? 0.45 : weak < 35 ? 0.72 : 1;
   const canSprint = G.sprint && stamina > 1 && moving && weak > 10;
-  const speed = (canSprint ? SPRINT_SPEED : WALK_SPEED) * weaknessMult;
+  G.inMud = !G.inCave && inSwamp(player.position.x, player.position.z); // the swamp: slower, and it tires you (the server drains the stamina)
+  const speed = (canSprint ? SPRINT_SPEED : WALK_SPEED) * weaknessMult * (G.inMud ? B.zones.text.swamp.slow : 1);
   // accelerate / decelerate toward the wanted velocity instead of snapping to it
   const vel = G.vel || (G.vel = { x: 0, z: 0 });
   const wantX = moving ? move.x * speed : 0, wantZ = moving ? move.z * speed : 0;
@@ -1872,6 +1974,7 @@ function updateMovement(dt) {
   if (cliffClamp(player.position, prevX, prevZ)) { vel.x = (player.position.x - prevX) / Math.max(dt, 1e-3); vel.z = (player.position.z - prevZ) / Math.max(dt, 1e-3); } // cliff face: only the ramp is walkable
   if (G.inCave && caveClamp(player.position, prevX, prevZ)) { vel.x = vel.z = 0; } // cave walls
   hutCollide(player.position, 0.35); // hut walls (the doorway is open)
+  if (!G.inCave && zoneCollide(player.position, prevX, prevZ)) { vel.x *= 0.2; vel.z *= 0.2; } // cabin / station / library walls and locked doors
   if (performance.now() < (G.lungeUntil || 0)) {
     const lx = player.position.x + forward.x * 6 * dt, lz = player.position.z + forward.z * 6 * dt;
     if (islandHeight(lx, lz) > -0.4) { player.position.x = lx; player.position.z = lz; }
@@ -1889,11 +1992,11 @@ function updateMovement(dt) {
     G.jumpReq = false;
     if (G.jumpWind > 0) {
       G.jumpWind -= dt;
-      if (G.jumpWind <= 0) { G.jumpWind = 0; G.jumpVy = JUMP_SPEED; G.jumpY = 0.001; G.jumpAir = 0; sfxJump(); } // B. take-off
+      if (G.jumpWind <= 0) { G.jumpWind = 0; G.jumpVy = JUMP_SPEED; G.jumpY = 0.001; G.jumpAir = 0; footsteps.jump(player.position.x, player.position.z); } // B. take-off
     }
     if (G.jumpY > 0) {
       G.jumpVy -= JUMP_GRAVITY * dt; G.jumpY += G.jumpVy * dt; G.jumpAir += dt;
-      if (G.jumpY <= 0) { const hard = G.jumpVy < -4; G.jumpY = 0; G.jumpVy = 0; G.landT = LAND_SECS; if (hard) footsteps.step(player.position.x, player.position.z, vel.x, vel.z, false); } // landing thud + print
+      if (G.jumpY <= 0) { const vy = -G.jumpVy; G.jumpY = 0; G.jumpVy = 0; G.landT = LAND_SECS; if (vy > 1.5) footsteps.land(vy / JUMP_SPEED, player.position.x, player.position.z); } // landing: step + thud (heavier the harder you land)
     }
     player.position.y = ground + (G.jumpY || 0);
   }
@@ -1917,12 +2020,15 @@ function updateMovement(dt) {
     playerMixer.update(dt);
   }
   footsteps.update(dt);
-  if (moving && !(G.jumpY > 0)) {
+  if (moving && !(G.jumpY > 0) && !(G.jumpWind > 0)) { // only while walking / running on the ground
     G.stepTimer = (G.stepTimer || 0) + dt;
-    const stepInterval = canSprint ? 0.26 : 0.42;
-    if (G.stepTimer > stepInterval) { G.stepTimer = 0; footsteps.step(player.position.x, player.position.z, vel.x, vel.z, canSprint); }
+    const nominal = canSprint ? 0.26 : 0.42, AS = B.audio.step;
+    let hit = 0, known = false;
+    if (playerMixer && curTpl && curTpl.acts) { const c = footContacts(curTpl, player.position.y, dt); if (c !== null) { known = true; hit = c; } }
+    if (hit && G.stepTimer >= AS.minGap) { G.stepTimer = 0; footsteps.step(player.position.x, player.position.z, vel.x, vel.z, canSprint, hit); } // the foot just came down in the animation
+    else if (G.stepTimer > nominal * (known ? AS.fallbackMult : 1)) { G.stepTimer = 0; footsteps.step(player.position.x, player.position.z, vel.x, vel.z, canSprint); } // no animation data: timer
   } else {
-    G.stepTimer = 0;
+    G.stepTimer = 0; footReset(curTpl);
   }
   return { sprinting: canSprint, resting: !moving && !G.sprint, sitting: false };
 }
@@ -1963,6 +2069,8 @@ function updateInteraction() {
   let nearestArt = null, nad = Infinity;
   for (const a of artifacts) {
     if (foundIds.includes(a.id)) { softHide(a.mesh); continue; }
+    if (a.locked && a.locked()) { a.mesh.visible = false; a.hiddenByLock = true; continue; } // behind a locked door / keypad
+    if (a.hiddenByLock) { a.mesh.visible = true; a.hiddenByLock = false; }
     const dx = a.pos.x - player.position.x, dz = a.pos.z - player.position.z;
     const d = dx * dx + dz * dz;
     if (d < nad) { nad = d; nearestArt = a; }
@@ -1979,7 +2087,7 @@ function updateInteraction() {
   const promptEl = document.getElementById("prompt");
   if (G.view && G.view.gameOver) { promptEl.style.display = "none"; return; }
   if (G.nearArtifact) {
-    const found = G.view ? G.view.artifactsFound : 0, total = G.view ? G.view.artifactsTotal : 5;
+    const found = G.view ? G.view.artifactsFound : 0, total = G.view ? G.view.artifactsTotal : B.parts.length;
     promptEl.textContent = "[E] Take the " + partName(G.nearArtifact.id) + " (" + found + "/" + total + ")";
     promptEl.style.display = "block";
   } else if (G.nearGun) {
@@ -2634,7 +2742,7 @@ function refreshMenuBest() {
   const ic = (d) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + d + "</svg>";
   el.innerHTML = b.runs
     ? '<span class="mb">' + ic('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10 H20.5 M8 3 V7 M16 3 V7"/>') + "Best run: " + b.days + " day" + (b.days === 1 ? "" : "s") + " survived</span><i></i>" +
-    '<span class="mb">' + ic('<path d="M4 20 L13 11 M15 4 L20 9 L17 12 L12 7 Z M5 5 L11 11"/>') + b.parts + "/5 parts</span><i></i>" +
+    '<span class="mb">' + ic('<path d="M4 20 L13 11 M15 4 L20 9 L17 12 L12 7 Z M5 5 L11 11"/>') + b.parts + "/" + B.parts.length + " parts</span><i></i>" +
     '<span class="mb">' + ic('<circle cx="14" cy="5" r="2"/><path d="M10 21 L12 14 L9 12 L11 8 L15 10 L18 13 M12 14 L15 21 M8 9 L5 12"/>') + b.runs + " run" + (b.runs === 1 ? "" : "s") + "</span>"
     : "";
 }
@@ -2914,6 +3022,7 @@ function fireGun() {
   send({ type: "action", action: { type: "fire_gun" } });
   const dir = new THREE.Vector3();
   camera.getWorldDirection(dir);
+  flareShot(camera.position.x, camera.position.y, camera.position.z, dir.x, dir.y, dir.z); // a flare burns / lures the Hollow Warden (warden.js)
   raycaster.set(camera.position, dir);
   raycaster.far = 26;
   const targets = creatures.concat(guards);
@@ -3005,6 +3114,7 @@ function meleeAttack() {
 
 const DESERT_HAZE = new THREE.Color(0xe8cfa2), DAY_COL = new THREE.Color(0x9fd1ff), DUSK_COL = new THREE.Color(0xf0955c), NIGHT_COL = new THREE.Color(0x050914), STORM_COL = new THREE.Color(0x2b3038);
 const CAVE_BG = new THREE.Color(B.caves.sky.fogColor);
+const WARDEN_TINT = new THREE.Color(...B.warden.fxHunt.atmos.tint);
 function caveSky() { // inside a cave: no sky, no sun, a little ambient so the walls are barely there; the flashlight and torch do the rest
   scene.background = CAVE_BG; scene.fog.color.copy(CAVE_BG); scene.fog.density = B.caves.sky.fogDensity;
   skyDome.visible = false; rain.visible = false; setOutdoorsVisible(false);
@@ -3025,13 +3135,15 @@ function updateSky(dt) {
   const stormy = v && v.weather === "storm";
   if (G.map === "ruins") sky = sky.clone().lerp(DESERT_HAZE, 0.55 * Math.min(1, (sky.r + sky.g + sky.b) / 1.6)); // dusty warm horizon, strongest in daylight
   if (stormy) sky = sky.clone().lerp(STORM_COL, 0.7);
+  const wa = G.wardenAtmos || 0; // the Hollow Warden close by: the air thickens and turns a sick red-black
+  if (wa > 0.02) sky = sky.clone().lerp(WARDEN_TINT, 0.5 * wa);
   scene.background = sky; scene.fog.color = sky;
   skyUniforms.horizon.value.copy(sky);
   phaseColor(skyUniforms.top.value, time, ZEN_NIGHT, ZEN_DUSK, ZEN_DAY);
   if (stormy) skyUniforms.top.value.lerp(ZEN_STORM, 0.7);
   skyDome.position.copy(camera.position);
   const fogTarget = (stormy ? 0.02 : v && v.isNight ? 0.014 : time > 0.68 || time < 0.28 ? 0.0115 : 0.0085) * (G.map === "ruins" ? 1.1 : 1.0); // a little more haze over the desert
-  scene.fog.density += (fogTarget - scene.fog.density) * Math.min(1, dt * 0.8);
+  scene.fog.density += (fogTarget * (1 + B.warden.fxHunt.atmos.fog * wa) - scene.fog.density) * Math.min(1, dt * 0.8);
   const angle = time * Math.PI * 2 - Math.PI / 2;
   sun.position.set(Math.cos(angle) * 50, Math.sin(angle) * 50 * (G.map === "ruins" ? 0.55 : 1), 12); // lower sun on the ruins = long shadows
   sun.target.position.copy(player.position);
@@ -3078,9 +3190,33 @@ function updateSky(dt) {
   { const t = performance.now() / 1000; if (gunPickup) animatePickupBeam(gunPickup.mesh, t); for (const ab of ammoBoxes) if (!ab.taken) animatePickupBeam(ab.mesh, t + 1.3); }
 }
 
+// Environment audio: wind, crickets, leaf gusts, ruin creaks, cave echo / far-off creatures, and the shelter muffle. Called from updateAudio.
+const ENV = { gustT: 6, creakT: 12, creatureT: 15 };
+function sfxDistantCreature() { // something big, far away in the dark (it gets the cave echo through the creature bus)
+  const gn = B.audio.ambience.cave.gain;
+  playTone({ freq: 66 + Math.random() * 24, type: "sawtooth", duration: 1.9, gain: gn * 0.3, slideTo: 40, destination: creatureBus });
+  playNoiseBurst({ duration: 1.4, filterType: "lowpass", freq: 240, q: 0.5, gain: gn * 0.5, destination: creatureBus });
+}
+function updateEnvAudio(dt) {
+  if (!windGain) return;
+  const A = B.audio, v = G.view, now = actx.currentTime, cave = G.inCave, ruins = G.map === "ruins", night = !!(v && v.isNight), storm = !!(v && v.weather === "storm");
+  const E = ruins ? A.ambience.ruins : A.ambience.forest, mm = G.audioMuffle ? A.muffle.ambienceMult : 1;
+  windGain.gain.setTargetAtTime(cave ? 0 : E.wind * (storm ? 0.4 : 1) * mm, now, 0.8);
+  windFilter.frequency.setTargetAtTime(E.windHz * (night ? 0.8 : 1), now, 1.5);
+  cricketGain.gain.setTargetAtTime(!cave && night && !storm && !ruins ? A.ambience.forest.crickets * mm : 0, now, 1.2);
+  worldLP.frequency.setTargetAtTime(G.audioMuffle ? A.muffle.hz : 20000, now, A.muffle.rampSecs / 3);
+  const send = cave && A.reverb.send[cave] ? A.reverb.send[cave] : 0;
+  revIn.gain.setTargetAtTime(send, now, 0.25); if (cave) revLP.frequency.setTargetAtTime(A.reverb.tone[cave] || 3000, now, 0.2);
+  const rr = (p) => p[0] + Math.random() * (p[1] - p[0]);
+  ENV.gustT -= dt; ENV.creakT -= dt; ENV.creatureT -= dt;
+  if (E.wind > 0 && !cave && !storm && !ruins && ENV.gustT <= 0) { ENV.gustT = rr(A.ambience.forest.leavesEvery); playNoiseBurst({ duration: 1.5, filterType: "bandpass", freq: 2100 + Math.random() * 800, q: 0.5, gain: 0.02 * mm, destination: ambBus }); } // a gust through the leaves
+  if (!cave && ruins && ENV.creakT <= 0) { ENV.creakT = rr(A.ambience.ruins.creakEvery); playTone({ freq: 150 + Math.random() * 40, type: "sawtooth", duration: 1.2, gain: 0.012 * mm, slideTo: 85, destination: ambBus }); playNoiseBurst({ duration: 0.9, filterType: "lowpass", freq: 320, q: 0.5, gain: 0.018 * mm, destination: ambBus }); } // old stone settling
+  if ((cave === "cave2" || cave === "cave3") && ENV.creatureT <= 0) { ENV.creatureT = rr(A.ambience.cave.creatureEvery); sfxDistantCreature(); }
+}
 function updateAudio(dt) {
   if (!actx || !tensionGain || !ambientGain) return;
   const now = actx.currentTime;
+  updateEnvAudio(dt);
   const chaseRange = 16;
   const intensity = nearestThreatDist < chaseRange ? THREE.MathUtils.clamp(1 - nearestThreatDist / chaseRange, 0, 1) : 0;
   tensionGain.gain.linearRampToValueAtTime(intensity * 0.6, now + 0.4);
@@ -3114,6 +3250,62 @@ function updateAudio(dt) {
     if (typeof G.lastHealth === "number" && v.health < G.lastHealth - 2) sfxHurtTick();
     G.lastHealth = v.health;
   }
+}
+
+// ── Phase 3 UI: the parts list (what you have, and the clues you found for the rest) and the code keypad ──────────────────────────
+const partsPanel = document.createElement("div"); partsPanel.id = "partsPanel";
+partsPanel.style.cssText = "position:fixed;right:12px;top:172px;width:208px;padding:8px 10px;border-radius:10px;background:rgba(10,14,12,.62);border:1px solid rgba(200,250,75,.25);color:#e8efe0;font:12px/1.35 ui-sans-serif,system-ui,sans-serif;z-index:12;pointer-events:none;display:none";
+document.body.appendChild(partsPanel);
+let partsPanelKey = "";
+function updatePartsPanel() {
+  const v = G.view; if (!v || G.menuMode || v.gameOver || !document.getElementById("app").classList.contains("playing")) { if (partsPanel.style.display !== "none") partsPanel.style.display = "none"; return; }
+  { // on the left, right under the health / stamina / hunger / thirst box (or under the tutorial objectives while they are showing)
+    const obj = document.getElementById("objective"), anchor = obj && obj.style.display !== "none" && obj.getBoundingClientRect().height > 0 ? obj : document.getElementById("stats");
+    if (anchor) { const r = anchor.getBoundingClientRect(); partsPanel.style.left = Math.round(r.left) + "px"; partsPanel.style.right = "auto"; partsPanel.style.width = Math.round(r.width) + "px"; partsPanel.style.top = Math.round(r.bottom + 10) + "px"; partsPanel.style.maxHeight = Math.max(120, innerHeight - r.bottom - 90) + "px"; partsPanel.style.overflow = "hidden"; }
+  }
+  const items = v.items || [], found = v.foundArtifactIds || [], notes = (B.zones.text.notes[G.map] || {});
+  const key = found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal;
+  if (key === partsPanelKey) { partsPanel.style.display = "block"; return; } // (position above is refreshed every call)
+  partsPanelKey = key;
+  let html = '<div style="font-weight:700;letter-spacing:.04em;margin-bottom:4px;color:#c8fa4b">VEHICLE PARTS ' + found.length + "/" + B.parts.length + "</div>";
+  B.parts.forEach((p, i) => {
+    const got = found.includes("part-" + i);
+    let hint = "";
+    if (!got) { if (i < 3) hint = p.hint; for (const id in notes) { const n = notes[id], ps = Array.isArray(n.part) ? n.part : [n.part]; if (ps.includes(i) && items.includes(id)) hint = n.hint; } }
+    html += '<div style="opacity:' + (got ? 1 : 0.85) + '">' + (got ? '<span style="color:#7dff6b">\u2713</span> ' + p.name : '<span style="opacity:.6">\u25A1</span> ' + (hint ? p.name : "???")) + (hint ? '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">' + hint + "</div>" : "") + "</div>";
+  });
+  partsPanel.innerHTML = html; partsPanel.style.display = "block";
+}
+// a 3-digit code lock (the research station / buried library keypad): up / down on each digit, Enter to try, Esc to leave
+function openCode(title, code, onOk, onBad) {
+  if (G.codeOpen) return;
+  G.codeOpen = true; for (const k in G.keys) G.keys[k] = false; if (document.pointerLockElement) document.exitPointerLock();
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:80;font:16px ui-sans-serif,system-ui,sans-serif;color:#eee";
+  const box = document.createElement("div"); box.style.cssText = "background:#15191a;border:2px solid #c8fa4b;border-radius:14px;padding:20px 26px;text-align:center;min-width:240px";
+  box.innerHTML = '<div style="font-weight:700;margin-bottom:12px">' + title + "</div>";
+  const row = document.createElement("div"); row.style.cssText = "display:flex;gap:10px;justify-content:center;margin-bottom:14px"; box.appendChild(row);
+  const digits = [0, 0, 0], els = [];
+  const btn = (txt, fn) => { const b = document.createElement("button"); b.textContent = txt; b.style.cssText = "background:#222a2c;color:#eee;border:1px solid #556;border-radius:8px;padding:6px 14px;font-size:16px;cursor:pointer"; b.addEventListener("click", fn); return b; };
+  for (let i = 0; i < 3; i++) { const col = document.createElement("div"); const num = document.createElement("div"); num.style.cssText = "font:700 34px ui-monospace,monospace;margin:4px 0"; num.textContent = "0"; els.push(num); col.append(btn("\u25B2", () => { digits[i] = (digits[i] + 1) % 10; num.textContent = digits[i]; }), num, btn("\u25BC", () => { digits[i] = (digits[i] + 9) % 10; num.textContent = digits[i]; })); row.appendChild(col); }
+  const close = () => { G.codeOpen = false; ov.remove(); window.removeEventListener("keydown", onKey, true); if (!isTouch && !G.paused) renderer.domElement.requestPointerLock(); };
+  const submit = () => { if (digits.join("") === code) { close(); onOk(); } else { onBad(); box.animate([{ transform: "translateX(-8px)" }, { transform: "translateX(8px)" }, { transform: "translateX(0)" }], { duration: 220 }); } };
+  const act = document.createElement("div"); act.style.cssText = "display:flex;gap:10px;justify-content:center"; act.append(btn("Enter", submit), btn("Close", close)); box.appendChild(act); ov.appendChild(box); document.body.appendChild(ov);
+  let cur = 0;
+  const onKey = (e) => { // number keys type digits in order; arrows change the selected digit
+    e.stopPropagation(); e.preventDefault(); const k = e.key;
+    if (k === "Escape") close(); else if (k === "Enter") submit();
+    else if (/^[0-9]$/.test(k)) { digits[cur] = +k; els[cur].textContent = k; cur = (cur + 1) % 3; }
+    else if (k === "ArrowLeft") cur = (cur + 2) % 3; else if (k === "ArrowRight") cur = (cur + 1) % 3;
+    else if (k === "ArrowUp") { digits[cur] = (digits[cur] + 1) % 10; els[cur].textContent = digits[cur]; } else if (k === "ArrowDown") { digits[cur] = (digits[cur] + 9) % 10; els[cur].textContent = digits[cur]; }
+  };
+  window.addEventListener("keydown", onKey, true);
+}
+// the watchtower lookout: E climbs up (you stand on the top, frozen), E again climbs down
+function toggleLookout() {
+  const L = ZN.lookoutTop; if (!L || !player) return;
+  if (G.lookout) { player.position.set(G.lookout.downX, islandHeight(G.lookout.downX, G.lookout.downZ), G.lookout.downZ); G.lookout = null; return; }
+  G.lookout = { x: L.s.x, z: L.s.z, y: L.s.h + L.h, downX: player.position.x, downZ: player.position.z };
 }
 // Weapon panel: current weapon + rounds, red at 0, craft hint when unarmed, and a 4s "how to attack" line on pickup.
 const wpnPanel = document.getElementById("gunIndicator");
@@ -3178,6 +3370,7 @@ function updateHud() {
   document.getElementById("relics").textContent = "Parts " + v.artifactsFound + "/" + v.artifactsTotal + "  \u00b7  \u26FD Fuel " + (v.hasFuel ? "\u2713" : "0/1") + exitLine;
   updateHeldWeapon(v);
   updateWeaponPanel(v);
+  updatePartsPanel();
   if (isTouch) document.getElementById("btnFire").classList.toggle("hidden", !(v.hasGun || v.hasSpear || G.hasBane));
   if (boatSpot) {
     boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt; refreshCarParts(v);
@@ -3842,6 +4035,7 @@ function triggerAttack() {
   else if (w === "bane" || v.hasSpear) meleeAttack();
 }
 window.addEventListener("keydown", (e) => {
+  if (G.codeOpen) return;
   G.keys[e.key.toLowerCase()] = true;
   if (e.key === "Shift") G.sprint = true;
   if (e.key.toLowerCase() === "e") triggerInteract();
@@ -3993,10 +4187,15 @@ document.getElementById("tutOn").addEventListener("click", () => { T.enabled = t
 document.getElementById("tutOff").addEventListener("click", () => { T.enabled = false; saveTutorialPref(false); syncTutorialToggle(); if (T.active) endTutorial(false); });
 syncTutorialToggle();
 refreshMenuBest();
-document.getElementById("volSlider").addEventListener("input", (e) => {
-  G.masterVolume = e.target.value / 100;
-  if (masterGain) masterGain.gain.value = 0.55 * G.masterVolume;
-});
+for (const [id, key] of [["volSlider", "master"], ["musicSlider", "music"], ["sfxSlider", "sfx"], ["footSlider", "foot"]]) { // master / music / sound effects / footsteps (saved)
+  const el = document.getElementById(id); if (!el) continue;
+  el.value = Math.round(audioPrefs[key] * 100);
+  el.addEventListener("input", (e) => { audioPrefs[key] = e.target.value / 100; if (key === "master") G.masterVolume = audioPrefs.master; applyAudioPrefs(); saveAudioPrefs(); });
+}
+function syncBreathToggle() { document.getElementById("breathOn").classList.toggle("selected", audioPrefs.breath); document.getElementById("breathOff").classList.toggle("selected", !audioPrefs.breath); }
+document.getElementById("breathOn").addEventListener("click", () => { audioPrefs.breath = true; saveAudioPrefs(); syncBreathToggle(); });
+document.getElementById("breathOff").addEventListener("click", () => { audioPrefs.breath = false; saveAudioPrefs(); syncBreathToggle(); });
+syncBreathToggle();
 document.getElementById("sensSlider").addEventListener("input", (e) => { G.sensitivity = e.target.value / 100; });
 const polish = installPolish({ THREE, camera, renderer, composer, bloomPass, scene, sun, scatter, ShaderPass, applyScatterDetail });
 for (const lv of ["Low", "Medium", "High"]) document.getElementById("qual" + lv).addEventListener("click", () => polish.setQuality(lv.toLowerCase()));
@@ -4307,7 +4506,7 @@ function menuFrame(dt) {
 }
 function setMenuMode(on) {
   G.menuMode = on;
-  if (on) { resetWarden(); resetTorch(); }
+  if (on) { resetWarden(); resetWardenStory(); resetTorch(); }
   app.classList.toggle("menu-bg", on);
   if (!on) renderer.domElement.style.opacity = "1";
 }
@@ -4344,7 +4543,8 @@ function animate() {
   const flags = updateMovement(dt);
   updateInteraction();
   nearestThreatDist = Infinity;
-  if (!G.inCave) { updateCreatures(dt); updateWarden(dt); } // nothing hunts you underground (yet)
+  if (!G.inCave) updateCreatures(dt); // nothing hunts you underground (yet)
+  updateWardenStory(dt); updateWarden(dt); // the Warden's signs / escape scene, then the Warden itself (it only waits outside a cave you are in)
   updateTorch(dt);
   updateCaves(dt);
   if (!G.inCave) { updateHuts(); updateZones(); }
@@ -4379,13 +4579,14 @@ function animate() {
     if (isNearShelterEntrance(spot, SAFE_RADIUS)) inShelterNow = true;
   }
   if (G.inStormHut || G.inCave) inShelterNow = true; // the storm hut shelters from storms only (not from creatures)
+  G.audioMuffle = inShelterNow && !G.inCave; // inside a shelter or hut the outside world sounds dull and quieter (caves have their own echo instead)
   if (player) player.visible = !hideChar;
   const stormyNow = !!(G.view && G.view.weather === "storm");
   updateStormFeedback(stormyNow && !inShelterNow);
   G.accumDt = (G.accumDt || 0) + dt;
   if (now - G.lastSync > 1000) {
     G.lastSync = now;
-    send({ type: "action", action: { type: "tick", dt: G.accumDt, sprinting: flags.sprinting, resting: flags.resting, sitting: flags.sitting, inShelter: inShelterNow } });
+    send({ type: "action", action: { type: "tick", dt: G.accumDt, sprinting: flags.sprinting, resting: flags.resting, sitting: flags.sitting, inShelter: inShelterNow, inSwamp: !!G.inMud } });
     G.accumDt = 0;
   }
   composer.render();
@@ -4404,6 +4605,9 @@ function dbgView(v) { return DEBUG && v && G.dbg ? Object.assign({}, v, G.dbg) :
 if (DEBUG) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   window.__dbg = {
+    renderer, scene, composer,
+    noRender(on) { if (!composer._r0) composer._r0 = composer.render.bind(composer); composer.render = on ? () => {} : composer._r0; return !!on; }, // ?debug=1 only: skip drawing so the game logic runs at full speed in headless tests
+    footsteps, audioDebug: () => actx && { state: actx.state, lp: worldLP && Math.round(worldLP.frequency.value), rev: revIn && +revIn.gain.value.toFixed(3), revTone: revLP && Math.round(revLP.frequency.value), wind: windGain && +windGain.gain.value.toFixed(3), crickets: cricketGain && +cricketGain.gain.value.toFixed(3), muffle: !!G.audioMuffle, prefs: audioPrefs, buses: { sfx: masterGain.gain.value, foot: footBus.gain.value, creat: creatureBus.gain.value, music: musicBus.gain.value, out: outGain.gain.value } },
     G, THREE, torch: () => { const t = torchDebug(); return t && { shovel: t.shovel && t.shovel.pos.toArray(), mound: t.mound && t.mound.pos.toArray(), torchItem: !!t.torchItem, dig: !!t.dig, hasShovel: !!G.hasShovel, hasTorch: !!G.hasTorch, spadeHint: !!t.shovel && !t.shovel.hidden && t.shovel.mapKind === "hint", moundMap: t.mound && !t.mound.hidden ? t.mound.mapKind : null, light: +t.light.toFixed(2), heldVisible: !!(torchHeldObject() && torchHeldObject().visible) }; },
     zonesFound: () => ZN.found,
     clamp: (x0, z0, x1, z1) => { const p = { x: x1, z: z1 }; const blocked = cliffClamp(p, x0, z0); return { blocked, x: p.x, z: p.z, h: islandHeight(p.x, p.z) }; },
@@ -4414,18 +4618,28 @@ if (DEBUG) {
     zones: () => JSON.stringify({ spots: ZN.spots, entrances: ZN.entrances, anchors: Object.fromEntries(Object.entries(ZN.anchors).map(([k, v]) => [k, v.toArray()])), vehicle: ZN.vehicle }),
     parts: () => artifacts.map((a) => ({ id: a.id, name: partName(a.id), pos: a.pos.toArray(), d: Math.round(Math.hypot(a.pos.x, a.pos.z)) })),
     height: islandHeight, exit: () => boatSpot && boatSpot.pos.toArray(), nodes: () => nodes.map((n) => ({ t: n.type, x: n.pos.x, z: n.pos.z })), camps: () => campSpots.map((c) => c.pos.toArray()), pos: () => player.position.toArray(), huts: hutsInfo, pickups: () => ammoBoxes.map((a) => ({ label: typeof a.label === "function" ? a.label() : a.label, pos: a.pos.toArray(), taken: a.taken })), warden: () => radarExtra[0], wardenState: wardenDebug, send, creatures: () => creatures, camera: () => camera, setCam(fn) { G.dbgCam = fn; }, key(k) { window.dispatchEvent(new KeyboardEvent("keydown", { key: k })); window.dispatchEvent(new KeyboardEvent("keyup", { key: k })); },
-    skipToDay(n, night = false) { // show day n (optionally at night); n = 7 enables the Warden
-      G.dbg = Object.assign({ day: n }, night ? { time: 0.95, isNight: true, nightIn: 0 } : {});
+    skipToDay(n, night = false) { // show day n (optionally at night). With the server started as CASTAWAY_DEBUG=1 this changes the real server state (the Warden stage follows the rules); otherwise it only changes what this client shows
+      if (G.view && G.view.debugEnabled) { lastDay = n; send({ type: "action", action: { type: "debug", day: n, time: night ? 0.95 : 0.3 } }); return n; }
+      G.dbg = Object.assign({ day: n, wardenStage: n >= B.warden.escape.rules.day ? "escaped" : wardenStageFor(n, false) }, night ? { time: 0.95, isNight: true, nightIn: 0 } : {});
       lastDay = n; G.view = dbgView(G.view); return G.view && G.view.day; // lastDay: no "Day complete" popup for the jump
     },
+    // ── Warden story test hooks ──
+    stage: () => G.view && { day: G.view.day, stage: G.view.wardenStage, reason: G.view.wardenEscapeReason, hp: G.view.wardenHp, dead: G.view.wardenDead, debug: !!G.view.debugEnabled },
+    story: storyDebug, storyTrigger: debugStoryTrigger, skipCine,
+    escape(reason = "door") { send({ type: "action", action: reason === "door" ? { type: "warden_door" } : { type: "debug", parts: 3 } }); }, // frees the Warden through the real server rules
+    collectParts(n = 5) { for (let i = 0; i < n; i++) send({ type: "action", action: { type: "find_artifact", id: "part-" + i } }); return n; },
+    resetWardenStage() { send({ type: "action", action: { type: "debug", day: 1, time: 0.3, parts: 0, resetWarden: true } }); G.dbg = null; },
+    tpCave(n = 3) { if (!player) return false; G.hasFlashlight = true; G.flashOn = true; return debugGoto("cave" + n); },
+    shelters: () => campSpots.map((s) => ({ id: s.id, x: +s.pos.x.toFixed(1), z: +s.pos.z.toFixed(1), built: !!(G.view && G.view.shelters.includes(s.id)) })),
+    entrances: () => ZN.entrances.map((e) => ({ key: e.key, x: +e.x.toFixed(1), z: +e.z.toFixed(1), outX: +e.outX.toFixed(2), outZ: +e.outZ.toFixed(2) })),
     tpTo(x, z) { if (!player) return false; player.position.set(x, islandHeight(x, z), z); return true; },
     async giveAll() { // gun + ammo + spear + wood through real actions, plus the client-side items (spade, torch, Bane)
       send({ type: "action", action: { type: "pickup_gun" } }); send({ type: "action", action: { type: "pickup_ammo", amount: 40 } });
       for (let i = 0; i < 30 && (!G.view || G.view.wood < 40); i++) { if (G.view && G.view.stamina >= 12) send({ type: "action", action: { type: "gather", resource: "wood" } }); await sleep(450); if (G.view && G.view.wood >= 15 && !G.view.hasSpear) send({ type: "action", action: { type: "craft_spear" } }); }
       G.hasShovel = true; G.hasTorch = true; G.hasBane = true; return G.view && { wood: G.view.wood, ammo: G.view.ammo, gun: G.view.hasGun, spear: G.view.hasSpear };
     },
-    spawnWarden(dist = 22) { // Day 7 + night, Warden home `dist` metres in front of the player (it patrols from there)
-      this.skipToDay(7, true);
+    spawnWarden(dist = 22) { // Day 7 + night, Warden home `dist` metres in front of the player (it patrols from there). No escape scene.
+      this.skipToDay(7, true); skipCine();
       const a = G.yaw, x = player.position.x + Math.sin(a) * dist, z = player.position.z + Math.cos(a) * dist;
       debugPlaceWarden(x, z); return { x, z };
     },

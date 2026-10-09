@@ -21,6 +21,8 @@ import * as logic from "./src/logic.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
 const PORT = process.env.PORT || 8787;
+const DEBUG_ACTIONS = process.env.CASTAWAY_DEBUG === "1"; // allows the {type:"debug"} test action (skip days, set parts, reset the Warden)
+const newState = (seats) => ({ ...logic.setup(seats), debugEnabled: DEBUG_ACTIONS });
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -89,7 +91,7 @@ function handleMessage(room, ws, raw) {
       }
     }
     if (room.status === "waiting" && room.seats.length >= logic.meta.minPlayers) {
-      room.state = logic.setup(room.seats);
+      room.state = newState(room.seats);
       room.status = "playing";
     }
     return broadcast(room);
@@ -126,7 +128,7 @@ function handleMessage(room, ws, raw) {
   if (msg.type === "reset") {
     if (!room.seats.includes(playerId)) return sendError(ws, "spectators cannot reset");
     const enough = room.seats.length >= logic.meta.minPlayers;
-    room.state = enough ? logic.setup(room.seats) : null;
+    room.state = enough ? newState(room.seats) : null;
     room.status = enough ? "playing" : "waiting";
     room.result = null;
     return broadcast(room);

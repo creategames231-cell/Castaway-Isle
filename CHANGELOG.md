@@ -1,5 +1,27 @@
 # Changelog
 
+## Phase 3A: bigger islands, new places, 8 parts (uncommitted, awaiting review)
+- **Islands**: Whispering Forest 2.2 -> 3.2, Lost Civilization 2.8 -> 3.8 (`map.scales`). Object counts grow with scale * sqrt(scale / baseScale). Shelter spots 4 -> 6, huts 3 -> 5.
+- **Bug fixed on the way**: the desert island's pillar meshes had a fixed capacity of 24 (the stone walls 520, rubble 260); on the bigger island they overflowed and blanked the whole frame. Capacities now follow the number of items.
+- **12 new places** (`zones.js`, `balance.js zones.maps`): forest: lumber camp, research station, hunter's cabin (locked), swamp (mud slows you, drains stamina, mud footsteps), waterfall, radio tower. Ruins: collapsed temple, buried library, quarry (a pit), watchtower (climb to the lookout), dry riverbed (a carved channel), caravan wreck.
+- **8 parts** (was 5): + Spark plugs, Steering wheel / rudder, Toolkit. Gated parts: the cabin needs the key from the lumber camp, the station / library need a 3-digit code made of digits in notes found around the island. Notes and keys are saved on the server (`items`, action `collect_item`).
+- **HUD**: "VEHICLE PARTS n/8" panel on the right: found parts are ticked, the others show a hint only after you read the note that explains them.
+- Server: `artifactsTotal` = number of parts, `items`, `collect_item`, swamp stamina drain (`inSwamp` in the tick).
+
+## Phase 2: audio (uncommitted, awaiting review)
+- **Footsteps** (`terrain-visuals.js`): 7 pre-rendered variants per surface (forest leaves, grass, dirt/gravel, sand, rock, ruins stone, dry cave, wet cave, shallow water, wood floors in huts, mud ready but no mud exists in the game). Rendered once, never per step; a variant never repeats within 3 steps; random pitch/level; clothing swish every step, backpack clink every few steps. Steps follow the walk/run animation (foot bones coming down), with a timer fallback; none while standing or in the air.
+- **Movement sounds**: jump swish, landing (heavier with impact), splash in shallow water, breathing when stamina is low (fades slowly after resting; toggle in Settings).
+- **Audio graph** (`client.js`): separate buses (music, effects, footsteps, creatures, ambience) with Master / Music / Sound effects / Footsteps sliders (saved), a limiter, one shared noise buffer, audio starts on the first click / key / touch.
+- **Environment**: forest wind, leaf gusts and night crickets; ruins wind and stone creaks; cave echo (small cave dry, ancient halls big); far-off creatures in caves 2 and 3; outside sounds muffled inside a shelter or hut. Warden and creature sounds use the creature bus.
+- All numbers in `balance.js` under `audio`.
+
+## Hollow Warden, phase 1: story, escape and hunt (uncommitted, awaiting review)
+- **Server**: `wardenStage` (trapped / stirring / escaped), escape reason, Warden hp and dead flag are saved in the game state; new actions `warden_door`, `warden_hit`, `destroy_shelter`; test action `debug` only when the server runs with `CASTAWAY_DEBUG=1`.
+- **New `public/warden-story.js`**: signs while it is sealed in (door glow / shake, dust, scratching, growls, claw marks, footprints, branches, fences, carcasses, roars, silent birds, eyes), the escape scene, the door interaction.
+- **`caves.js`**: breakable stone door, the Warden's cell behind it, claw marks, ceiling dust, door collision.
+- **`warden.js`**: the Warden walks out of the cliffs cave and hunts with sight / hearing / memory, searches, checks and breaks shelters, waits outside caves, is slowed by trees and cave mouths, flinches from a torch, is slowed / lured by flares; heavy footsteps with camera jolts, breathing, growls, red fog.
+- **`balance.js`**: all new numbers under `warden.stage / escape / atmosphere / senses / search / track / shelter / cave / squeeze / defend / fxHunt`.
+
 ## Phase 1: fix what is broken (uncommitted, awaiting review)
 
 ### Rules (server, `src/logic.js`; numbers in `public/balance.js`)

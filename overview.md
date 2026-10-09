@@ -104,7 +104,7 @@ Wire protocol: in `{type:"join",playerId}`, `{type:"action",action}`, `{type:"re
 ## 4. Game rules (server, `src/logic.js`)
 
 - **Clock:** a normal day is 120 s (`SEC_PER_DAY`). A run starts at time 0.3. Night is time >= 0.75 or < 0.18. **Day 1 daylight lasts 240 s** (`BALANCE.time.day1DaylightSecs`) so a new player can finish the tutorial and a shelter before the first dusk. `nightIn` (seconds to dusk) is sent to the client for the warning banner.
-- **Survival drain:** hunger empties in 1800 s, thirst in 600 s. Sprinting costs 10 stamina/s, walking regenerates 2/s, resting 7/s, sitting 13/s. At 0 hunger you lose 4 hp/s, at 0 thirst 5 hp/s. Sitting heals 0.35/s; being well fed and watered heals 0.15/s.
+- **Survival drain:** hunger empties in 1800 s, thirst in 600 s. Sprinting costs 3.5 stamina/s (~28 s from full), walking regenerates 3/s, resting 7/s, sitting 13/s. At 0 hunger you lose 4 hp/s, at 0 thirst 5 hp/s. Sitting heals 0.35/s; being well fed and watered heals 0.15/s.
 - **Costs:** gather uses 12 stamina and gives +4 wood / +3 food / +3 water. Shelter costs 18 wood, spear 15 wood. Eating needs 3 food (restores 28 hunger), drinking needs 8 water (restores 32 thirst). Eating by a fire gives a 1.5x bonus. Dodge costs 15 stamina.
 - **Storms** (per difficulty): warning, then storm, 3.2 hp/s unless sheltered. Surviving 8 s inside a shelter ends the storm early.
 
@@ -151,12 +151,15 @@ Weapons are shown in the hand (hand-bone attach). **X** switches weapon, **H** h
 - Night creatures spawn 26-40 m from the player and are moved back near the player if they are further than 75 m (so the big map never leaves you alone). They retreat and despawn when the storm clears.
 - **Danger radar:** creatures within 25 m show as pulsing red dots on the minimap plus a screen-edge arrow. Nothing is shown beyond 25 m. A fear vignette and heartbeat build as they close in.
 
-### Day 7: the Hollow Warden (`warden.js`)
-- A ~3.8 m tall guardian built from 55 primitives. It **patrols** the island along a waypoint loop (speed 2.0) and sees the player in a forward cone up to 24 m, hears within 7 m. A lit torch at night makes it easier to spot.
-- State machine: PATROL → ALERT (1.2 s grace) → STALK/hunt (speed 5.0, eyes turn red) → WINDUP (900 ms telegraph) → STRIKE (18-28 damage, capped at 30) → COOLDOWN (backs away). It loses track if you are > 45 m away or sheltered for 10 s. Shelters protect you.
+### The Hollow Warden: story and hunt (`warden-story.js`, `warden.js`)
+- **Story stage (server, `src/logic.js`)**: `wardenStage` = trapped (days 1-3) → stirring (days 4-6) → escaped. Also saved: escape reason, Warden hp, dead flag. It is freed by the first enabled rule in `BALANCE.warden.escape.rules`: the 3rd vehicle part, forcing the stone door (two [E] presses in cave 3), or the start of Day 7. Server actions: `warden_door`, `warden_hit`, `destroy_shelter`.
+- **Trapped / stirring (`warden-story.js`)**: the Ancient Cave's stone door glows red through its cracks, shakes, dust falls, claw marks on cave walls (`caves.js`), growls and scratching near the caves. Days 4-6 add huge footprints, broken branches and fences, dead animals, distant night roars, birds that go silent, and glimpses of eyes. Nothing attacks.
+- **Escape**: camera shake, stone cracking, two roars, music sting, red flash and banner; the door breaks apart (the Warden's cell behind it opens). After `emergeDelaySecs` the Warden walks out of the cave under the cliffs. Freed before Day 7 it is weaker at first (`escape.earlyScale`).
+- **Hunt**: ~3.8 m guardian built from 55 primitives. Senses: sight cone (shorter at night / storm, longer with a lit torch or the flashlight), hearing (walking 7 m, sprinting 30 m, flares 40 m), memory of the last known spot. States: EMERGE → PATROL (roams, pulled towards you) / ALERT → STALK → WINDUP → STRIKE → COOLDOWN; lost you → SEARCH → CHECK a shelter → POUND (breaks it; weaker shelters sooner; server removes it); you in a cave → GUARD (waits outside, never goes in). Never gives up for good (`hunt.persistent`). STRIKE is 18-28 damage (cap 30). Shelters protect you until they are broken.
+- **Defence**: a lit torch held close makes it flinch and slow; a flare that hits it slows and blinds it; a flare landing nearby lures it away; trees / rubble and cave mouths slow it; sprinting costs stamina (3.5/s).
 - Ordinary weapons do nothing ("It shrugs off ordinary weapons!"). The **Warden's Bane** kills it in 8 hits. Clues (poles) around the island point toward the Bane. A cache of 10 ammo near its territory enrages it for 6 s when taken.
 - Difficulty scales detection, stalk speed, wind-up, cooldown and damage per level.
-- Fear effects: heartbeat from 30 m, screen vignette from 15 m, camera shake under 9 m, low hum, dust kicked up by its feet, dark fog aura.
+- Fear effects: heartbeat from 30 m, screen vignette from 15 m, camera shake under 9 m (each heavy step jolts the camera under 16 m), deep breathing and growls, red-tinted fog, low hum, dust kicked up by its feet, dark fog aura.
 
 ### Areas (both islands, `zones.js`)
 Fixed places (same every game, `BALANCE.zones.maps`), each on a levelled pad. Every place is on the minimap and compass with its name from the start (the hidden cave only after you find it); the first time you get within 15 m it is also announced.
@@ -322,7 +325,7 @@ Day 1 daylight is now **240 s** (`CHANGELOG.md` says 420 s). Later days are **12
 
 ## 8. Testing and debugging
 
-- `?debug=1` exposes `window.__dbg` with: `G`, `torch()`, `height`, `exit()`, `nodes()`, `camps()`, `pos()`, `huts`, `pickups()`, `parts()`, `zones()`, `zonesFound()`, `clamp()`, `warden()`, `wardenState()`, `send(msg)`, `creatures()`, `camera()`, `setCam(fn)`, `key(k)`, `skipToDay(n, night)`, `tpTo(x, z)`, `giveAll()`, `spawnWarden(dist)`. `skipToDay` and the Warden/Bane/torch overrides are client-side only; the server stays authoritative.
+- `?debug=1` exposes `window.__dbg` with: `G`, `torch()`, `height`, `exit()`, `nodes()`, `camps()`, `pos()`, `huts`, `pickups()`, `parts()`, `zones()`, `zonesFound()`, `clamp()`, `warden()`, `wardenState()`, `send(msg)`, `creatures()`, `camera()`, `setCam(fn)`, `key(k)`, `skipToDay(n, night)`, `tpTo(x, z)`, `giveAll()`, `spawnWarden(dist)`, `stage()`, `story()`, `storyTrigger(what)`, `skipCine()`, `escape(reason)`, `collectParts(n)`, `resetWardenStage()`, `tpCave(n)`, `shelters()`, `entrances()`. Start the server with `CASTAWAY_DEBUG=1` and `skipToDay` / `collectParts` / `resetWardenStage` change the real server state (the Warden stage follows the real rules); without it `skipToDay` only changes what the client shows.
 - Earlier work used a headless Chrome bot (`bot.mjs`, puppeteer-core). It is not in the repo.
 - Not tested so far: real phones, real GPU frame rates, audio by ear.
 

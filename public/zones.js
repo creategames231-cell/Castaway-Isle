@@ -13,7 +13,7 @@ import { BALANCE } from "/balance.js";
 
 const Z = BALANCE.zones;
 const D2R = Math.PI / 180;
-export const ZN = { active: false, map: "", spots: {}, pads: [], cliffs: [], groups: [], res: { geo: [], mat: [] }, found: new Set(), anchors: {}, vehicle: null, entrances: [] };
+export const ZN = { active: false, map: "", spots: {}, pads: [], cliffs: [], groups: [], res: { geo: [], mat: [] }, found: new Set(), anchors: {}, vehicle: null, entrances: [], gates: {}, anims: [], solids: [], river: null, lookoutTop: null, lookoutSeen: false };
 let TL = null; // ctx from client.js
 export function initZones(ctx) { TL = ctx; }
 
@@ -23,7 +23,7 @@ const mkRand = (seed) => () => { seed = (Math.imul(seed, 1103515245) + 12345) & 
 
 // ── layout: where everything is (deterministic: same places every game) ─────────────────────────────────────
 export function layoutZones(mapId, baseH) {
-  ZN.active = false; ZN.map = mapId; ZN.spots = {}; ZN.pads = []; ZN.cliffs = []; ZN.anchors = {}; ZN.found = new Set(); ZN.vehicle = null; ZN.entrances = [];
+  ZN.active = false; ZN.map = mapId; ZN.spots = {}; ZN.pads = []; ZN.cliffs = []; ZN.anchors = {}; ZN.found = new Set(); ZN.vehicle = null; ZN.entrances = []; ZN.gates = {}; ZN.anims = []; ZN.solids = []; ZN.river = null; ZN.lookoutTop = null; ZN.lookoutSeen = false;
   const S = BALANCE.map.scale, defs = Z.maps[mapId] || Z.maps.forest;
   for (const [name, d] of Object.entries(defs)) {
     const a = d.a * D2R;
@@ -31,11 +31,14 @@ export function layoutZones(mapId, baseH) {
     if (d.shore !== undefined) { // walk in from the sea until the ground is dry
       for (let rr = (d.r + 16) * S; rr > (d.r - 28) * S; rr -= 0.5) { x = Math.cos(a) * rr; z = Math.sin(a) * rr; if (baseH(x, z) >= d.shore) break; }
     }
-    const h = baseH(x, z), len = Math.hypot(x, z) || 1, ix = -x / len, iz = -z / len; // (ix, iz): unit vector pointing inland
+    let h = baseH(x, z); const len = Math.hypot(x, z) || 1, ix = -x / len, iz = -z / len; // (ix, iz): unit vector pointing inland
+    if (d.dh) h = Math.max(0.12, h + d.dh); // a pad lower (swamp, quarry) than the land around it
     const spot = { name, x, z, h, ix, iz, yaw: Math.atan2(ix, iz), pad: d.pad || Z.pad.radius }; // yaw: local +Z of a landmark points inland
     ZN.spots[name] = spot;
     if (name === "cliffs") ZN.cliffs.push({ x, z, h, ra: Math.atan2(iz, ix) }); else ZN.pads.push({ x, z, h, r: spot.pad });
   }
+  const rb = ZN.spots.riverbed; // the dry river: a winding channel running inland along the riverbed's local +Z
+  if (rb) { const pts = []; for (let i = -5; i <= 5; i++) { const t = i * 9, lat = Math.sin(i * 0.8) * 4; pts.push({ x: rb.x + rb.ix * t - rb.iz * lat, z: rb.z + rb.iz * t + rb.ix * lat }); } ZN.river = { pts, w: 3.6, depth: 1.2, cx: rb.x, cz: rb.z, reach: 62 }; }
   const sw = ZN.spots.shipwreck; // the broken vehicle (escape point) sits a little inland of the wreck
   if (sw) { // the broken vehicle stands beside the wreck (not in it): 13 m along the beach, on whichever side is dry land
     const px = -sw.iz, pz = sw.ix;
@@ -52,6 +55,12 @@ export function zoneHeightMod(x, z, h) {
   for (const p of ZN.pads) {
     const dx = x - p.x, dz = z - p.z, R = p.r + B, d2 = dx * dx + dz * dz;
     if (d2 < R * R) h += (p.h - h) * (1 - sm(p.r, R, Math.sqrt(d2)));
+  }
+  const RV = ZN.river;
+  if (RV && Math.abs(x - RV.cx) < RV.reach && Math.abs(z - RV.cz) < RV.reach) { // the dry riverbed: a channel cut into the ground
+    let dmin = 1e9;
+    for (let i = 0; i < RV.pts.length - 1; i++) { const a = RV.pts[i], b = RV.pts[i + 1], abx = b.x - a.x, abz = b.z - a.z, t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / (abx * abx + abz * abz))), d = Math.hypot(x - a.x - abx * t, z - a.z - abz * t); if (d < dmin) dmin = d; }
+    if (dmin < RV.w * 1.7) h -= RV.depth * (1 - sm(RV.w * 0.5, RV.w * 1.7, dmin));
   }
   const C = Z.cliff;
   for (const c of ZN.cliffs) {
@@ -86,8 +95,8 @@ export function zoneClearPoints() { // points the grass / shrub passes keep away
   return out;
 }
 // each area gets its own ground colour around it, so the places do not all look alike from a distance
-const TINT = { shipwreck: [0xd8c58e, 26], camp: [0x7a5c3a, 18], wreckage: [0x453d36, 16], settlement: [0x8a7050, 22], circle: [0x6d7868, 18], hidden: [0x34503a, 16] }; // [colour, radius in metres]
-const TINT_DESERT = { shipwreck: [0xe8d6a0, 26], camp: [0xa8845a, 18], wreckage: [0x5a4a3a, 16], settlement: [0xb8946a, 22], hidden: [0x8a6a3e, 16] };
+const TINT = { shipwreck: [0xd8c58e, 26], camp: [0x7a5c3a, 18], wreckage: [0x453d36, 16], settlement: [0x8a7050, 22], circle: [0x6d7868, 18], hidden: [0x34503a, 16], lumber: [0x6b5636, 16], station: [0x55604a, 14], cabin: [0x5a4a30, 13], swamp: [0x2b3626, 22], waterfall: [0x4a5a50, 14], tower: [0x7a7060, 12] }; // [colour, radius in metres]
+const TINT_DESERT = { shipwreck: [0xe8d6a0, 26], camp: [0xa8845a, 18], wreckage: [0x5a4a3a, 16], settlement: [0xb8946a, 22], hidden: [0x8a6a3e, 16], temple: [0xb89a68, 18], library: [0xc8a870, 16], quarry: [0x8a7a68, 20], watchtower: [0xa89060, 12], riverbed: [0xb0905c, 16], caravan: [0xa07a4a, 14] };
 export function zoneTintAt(x, z, out) { // returns the blend weight (0 = none) and sets out (a THREE.Color) to the tint
   if (!ZN.active) return 0;
   let best = 0;
@@ -287,11 +296,233 @@ function sealedEntrance(K, P, x, z, h, outX, outZ, big, key) {
   return g;
 }
 
+// ── Phase 3 locations ───────────────────────────────────────────────────────────────────────────────────────────
+// Six new places per island (BALANCE.zones.maps). Each one is built from primitives and has a purpose: a clue note (the parts list shows what it says),
+// supplies, a key, a gated part, or a view. Anything the player takes is saved on the server (items / hutsLooted), never given twice.
+// Gates: ZN.gates[key]() is true while that location's part is still locked. Solids: walls and doors the player cannot walk through.
+const LT = Z.text.loc, NOTES = () => (Z.text.notes[ZN.map] || Z.text.notes.forest);
+const hasItem = (id) => !!(TL.G.view && (TL.G.view.items || []).includes(id));
+const collect = (id) => { if (!hasItem(id)) TL.send({ type: "action", action: { type: "collect_item", id } }); };
+const entryAt = (s, lx, lz, ly, label, onTake) => { // an interaction spot in a location's local frame (invisible mesh + the shared pickup list)
+  const p = worldAt(s, lx, lz), h = TL.islandHeight(p.x, p.z) + ly;
+  const mesh = new TL.THREE.Mesh(new TL.THREE.BoxGeometry(0.2, 0.2, 0.2), new TL.THREE.MeshBasicMaterial({ visible: false })); mesh.position.set(p.x, h, p.z); TL.scene.add(mesh); ZN.groups.push(mesh);
+  const e = { mesh, pos: new TL.THREE.Vector3(p.x, h, p.z), taken: false, hidden: true, label, onTake }; TL.ammoBoxes.push(e); return e;
+};
+const noteEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.noteLabel, () => { // a clue note: shows its text, saves it once
+  const n = NOTES()[id]; if (!n) return false;
+  TL.pushToast(n.text, true); if (!hasItem(id)) { collect(id); setTimeout(() => TL.pushToast(LT.noteSaved, true), 2600); }
+  TL.playTone({ freq: 300, type: "sine", duration: 0.3, gain: 0.18, slideTo: 460 }); return false;
+});
+const crateEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.crate, () => { // food + water, once (server: hutsLooted)
+  if (((TL.G.view && TL.G.view.hutsLooted) || []).includes(id)) { TL.pushToast(LT.crateEmpty, true); return false; }
+  TL.send({ type: "action", action: { type: "hut_supplies", id } }); TL.pushToast(LT.crateTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 });
+});
+function solidAt(s, lx, lz, w, d, active) { // a wall the player cannot walk through: w x d metres in the location's local frame
+  const p = worldAt(s, lx, lz); ZN.solids.push({ x: p.x, z: p.z, hw: w / 2, hd: d / 2, yaw: s.yaw, active: active || (() => true) });
+}
+export function zoneCollide(pos, px, pz) { // keeps the player out of the solids (walls, locked doors); returns true when the move was blocked
+  if (!ZN.solids.length) return false;
+  const inside = (x, z) => { for (const o of ZN.solids) { if (!o.active()) continue; const dx = x - o.x, dz = z - o.z, c = Math.cos(o.yaw), sn = Math.sin(o.yaw), lx = dx * c - dz * sn, lz = dx * sn + dz * c; if (Math.abs(lx) < o.hw + 0.3 && Math.abs(lz) < o.hd + 0.3) return true; } return false; };
+  if (!inside(pos.x, pos.z)) return false;
+  if (!inside(pos.x, pz)) pos.z = pz; else if (!inside(px, pos.z)) pos.x = px; else { pos.x = px; pos.z = pz; }
+  return true;
+}
+export function inSwamp(x, z) { const s = ZN.spots.swamp; return !!s && Math.hypot(x - s.x, z - s.z) < s.pad * 0.8; }
+export function partGate(name) { for (const k in Z.parts) if (Z.parts[k] === name && ZN.anchors[k]) return ZN.gates[k] || null; return null; } // () => true while that part is still locked away
+export function revealAllPlaces() { for (const k in ZN.spots) ZN.found.add(k); }
+
+const PART_Y = 0.35;
+function anchor(key, s, lx, lz, y = PART_Y) { const p = worldAt(s, lx, lz); ZN.anchors[key] = new TL.THREE.Vector3(p.x, TL.islandHeight(p.x, p.z) + y, p.z); }
+
+// code lock: a small keypad entry that opens the number prompt (client.js). Solving it saves "solved-<key>" on the server.
+function keypad(s, key, lx, lz, ly) {
+  entryAt(s, lx, lz, ly, () => (hasItem("solved-" + key) ? LT.codeSolvedLabel : LT.codeLabel), () => {
+    if (hasItem("solved-" + key)) { TL.pushToast(LT.codeSolvedLabel, true); return false; }
+    TL.openCode(LT.codeTitle, Z.text.codes[ZN.map], () => { collect("solved-" + key); TL.pushToast(LT.codeRight, true); TL.playTone({ freq: 520, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 880 }); }, () => { TL.pushToast(LT.codeWrong, true); TL.playTone({ freq: 140, type: "square", duration: 0.2, gain: 0.15, slideTo: 90 }); });
+    return false;
+  });
+  ZN.gates[key] = () => !hasItem("solved-" + key);
+}
+
+// ── forest ──
+function buildLumber(K, P, s) { // abandoned lumber camp: the hunter's cabin key, a foreman's note, a supply crate
+  const { THREE, box, cyl } = K, g = new THREE.Group(), R = mkRand(101), wood = K.mat(P.wood, 0.9), dk = K.mat(P.woodDark, 0.95), bark = K.mat(0x5a4128, 1), steel = K.mat(0x7a7f85, 0.4, 0.7);
+  for (const [x, z, n] of [[-6, -3, 5], [-6.6, 1.2, 4], [5.5, -5, 4]]) for (let i = 0; i < n; i++) cyl(g, 0.3, 0.3, 3.4, bark, x + (i % 3) * 0.62 - 0.6, 0.3 + Math.floor(i / 3) * 0.55, z, 0, 0.1, Math.PI / 2, 8); // log piles
+  box(g, 4.2, 0.1, 3.2, dk, 3.6, 2.2, 3.6); for (const [x, z] of [[1.7, 2.2], [5.5, 2.2], [1.7, 5], [5.5, 5]]) box(g, 0.2, 2.2, 0.2, wood, x, 1.1, z); // open shed
+  box(g, 4.3, 0.12, 3.4, wood, 3.6, 2.35, 3.6, 0.12, 0, 0.1);
+  box(g, 1.7, 0.1, 0.8, wood, 3.4, 0.85, 4.4); for (const [x, z] of [[2.7, 4.1], [4.1, 4.1], [2.7, 4.7], [4.1, 4.7]]) box(g, 0.1, 0.8, 0.1, dk, x, 0.4, z); // workbench
+  box(g, 0.9, 0.04, 0.12, steel, 3.0, 0.92, 4.6, 0, 0.3, 0);
+  cyl(g, 0.4, 0.45, 0.5, bark, -2.2, 0.25, 4.2, 0, 0, 0, 9); box(g, 0.08, 0.9, 0.08, wood, -2.2, 0.85, 4.2, 0, 0, 0.5); box(g, 0.3, 0.2, 0.06, steel, -1.95, 1.25, 4.2, 0, 0, 0.5); // stump with an axe
+  box(g, 0.55, 0.3, 0.32, K.mat(0xa33a2a, 0.6), 3.9, 1.05, 4.5); box(g, 0.2, 0.04, 0.1, steel, 3.9, 1.22, 4.5); // red toolbox
+  for (let i = 0; i < 4; i++) cyl(g, 0.22, 0.28, 2.6 + R(), bark, -1.5 + R() * 6, 0.25, -8 + R() * 3, 0.1, R() * 6, Math.PI / 2, 7);
+  box(g, 0.9, 0.7, 0.8, wood, -3.6, 0.35, 5.2, 0, 0.4, 0);
+  placeGroup(g, s);
+  entryAt(s, 3.9, 4.5, 1.0, LT.keyLabel, () => { if (hasItem("key-cabin")) { TL.pushToast(LT.crateEmpty, true); return false; } collect("key-cabin"); TL.pushToast(LT.keyTaken, true); TL.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 700 }); return false; });
+  noteEntry(s, 3.0, 4.9, 1.0, "n-lumber"); crateEntry(s, -3.6, 5.2, 0.7, "loc-lumber");
+}
+function buildStation(K, P, s) { // overgrown research station: a code-locked locker with the Toolkit, a desk with notes
+  const { THREE, box, cyl, plane } = K, g = new THREE.Group(), R = mkRand(103), wall = K.mat(0x7d8479, 0.95), roof = K.mat(0x4b5446, 0.95), moss = K.mat(P.moss, 1), vine = K.mat(0x3f6a2e, 1, 0, { side: THREE.DoubleSide }), led = K.basic(0x38ff7a), dark = K.mat(0x2a2d2f, 0.6, 0.4);
+  const W = 5.2, D = 4.2, H = 2.6, t = 0.25;
+  box(g, W, H, t, wall, 0, H / 2, -D / 2); box(g, t, H, D, wall, -W / 2, H / 2, 0); box(g, t, H, D, wall, W / 2, H / 2, 0);
+  box(g, (W - 1.3) / 2, H, t, wall, -(W + 1.3) / 4, H / 2, D / 2); box(g, (W - 1.3) / 2, H, t, wall, (W + 1.3) / 4, H / 2, D / 2); box(g, 1.3, 0.6, t, wall, 0, H - 0.3, D / 2); // front with a doorway
+  box(g, W + 0.5, 0.3, D + 0.5, roof, 0, H + 0.15, 0); for (let i = 0; i < 6; i++) box(g, 0.8 + R(), 0.12, 0.8 + R(), moss, (R() - 0.5) * W, H + 0.34, (R() - 0.5) * D, 0, R() * 6, 0); // overgrown roof
+  cyl(g, 0.05, 0.05, 1.6, dark, 1.5, H + 1.1, -1, 0, 0, 0.1, 6); cyl(g, 0.6, 0.1, 0.2, K.mat(0xbfc4c8, 0.4, 0.5), 1.5, H + 1.9, -1, 0.9, 0, 0, 12); // dish
+  for (let i = 0; i < 9; i++) plane(g, 0.35, 1.2 + R() * 1.2, vine, (R() - 0.5) * W, H - 0.8, D / 2 + 0.14 * (R() > 0.5 ? 1 : -1) * 0 + 0.02, 0, 0, 0);
+  box(g, 1.6, 0.08, 0.7, K.mat(P.wood, 0.9), -1.2, 0.8, -1.4); for (const x of [-1.9, -0.5]) box(g, 0.08, 0.8, 0.08, K.mat(P.woodDark, 0.95), x, 0.4, -1.4);   // desk
+  box(g, 0.9, 1.9, 0.6, dark, 1.8, 0.95, -1.6); box(g, 0.04, 1.6, 0.02, K.mat(0x8b9094, 0.4, 0.6), 1.8, 0.95, -1.29);                                     // the locker
+  box(g, 0.34, 0.5, 0.1, dark, W / 2 + 0.2, 1.2, 1.2); box(g, 0.2, 0.1, 0.04, led, W / 2 + 0.28, 1.35, 1.2);                                              // keypad on the wall outside
+  box(g, 0.35, 0.5, 0.08, K.mat(0x3a3f44, 0.5, 0.4), -2.3, 1.2, -1.9); // radio set
+  placeGroup(g, s);
+  for (const [x, z, w, d] of [[0, -D / 2, W, t], [-W / 2, 0, t, D], [W / 2, 0, t, D], [-(W + 1.3) / 4, D / 2, (W - 1.3) / 2, t], [(W + 1.3) / 4, D / 2, (W - 1.3) / 2, t]]) solidAt(s, x, z, w, d);
+  anchor("station", s, 1.8, -1.0, 1.0);
+  keypad(s, "station", W / 2 + 0.7, 1.2, 1.1);
+  noteEntry(s, -1.2, -1.0, 1.0, "n-station");
+}
+function buildCabin(K, P, s) { // hunter's cabin: a locked door (the key is in the lumber camp); the Rudder and supplies inside
+  const { THREE, box, cyl } = K, g = new THREE.Group(), wood = K.mat(P.wood, 0.9), dk = K.mat(P.woodDark, 0.95), roof = K.mat(0x4a3b2a, 0.95);
+  const W = 5, D = 4, H = 2.4, t = 0.28;
+  for (let i = 0; i < 8; i++) { const y = 0.15 + i * 0.3; box(g, W, 0.3, t, i % 2 ? wood : dk, 0, y, -D / 2); box(g, t, 0.3, D, i % 2 ? wood : dk, -W / 2, y, 0); box(g, t, 0.3, D, i % 2 ? dk : wood, W / 2, y, 0); box(g, (W - 1.2) / 2, 0.3, t, i % 2 ? wood : dk, -(W + 1.2) / 4, y, D / 2); box(g, (W - 1.2) / 2, 0.3, t, i % 2 ? dk : wood, (W + 1.2) / 4, y, D / 2); }
+  box(g, W + 0.8, 0.12, D / 2 + 0.7, roof, 0, H + 0.7, -D / 4 - 0.1, 0.55, 0, 0); box(g, W + 0.8, 0.12, D / 2 + 0.7, roof, 0, H + 0.7, D / 4 + 0.1, -0.55, 0, 0);
+  const door = new THREE.Group(); g.add(door); box(door, 1.2, H - 0.1, 0.14, dk, 0, (H - 0.1) / 2, D / 2); box(door, 0.2, 0.26, 0.1, K.mat(0xb08a4c, 0.4, 0.7), 0.4, 1.2, D / 2 + 0.1); // the locked door and its padlock
+  box(g, 1.8, 0.3, 0.9, wood, -1.4, 0.4, -1.2); box(g, 1.8, 0.12, 0.9, K.mat(0x8a7a60, 1), -1.4, 0.62, -1.2);                                 // a bed
+  box(g, 0.8, 0.6, 0.6, wood, 1.6, 0.3, -1.4);                                                                                              // crate
+  cyl(g, 0.1, 0.1, 1.2, dk, -2.2, 1.9, -1.9, 0, 0, Math.PI / 2, 6);
+  placeGroup(g, s);
+  for (const [x, z, w, d] of [[0, -D / 2, W, t], [-W / 2, 0, t, D], [W / 2, 0, t, D], [-(W + 1.2) / 4, D / 2, (W - 1.2) / 2, t], [(W + 1.2) / 4, D / 2, (W - 1.2) / 2, t]]) solidAt(s, x, z, w, d);
+  const open = () => hasItem("opened-cabin");
+  solidAt(s, 0, D / 2, 1.2, t, () => !open());
+  ZN.gates.cabin = () => !open(); ZN.anims.push(() => { door.visible = !open(); });
+  anchor("cabin", s, 1.6, -1.4, 0.8);
+  entryAt(s, 0, D / 2 + 0.9, 1.0, () => (open() ? LT.crateEmpty : hasItem("key-cabin") ? LT.cabinUnlock : LT.cabinLocked), () => {
+    if (open()) return false;
+    if (!hasItem("key-cabin")) { TL.pushToast(LT.cabinNeedKey, true); TL.playTone({ freq: 130, type: "square", duration: 0.2, gain: 0.14, slideTo: 90 }); return false; }
+    collect("opened-cabin"); TL.pushToast(LT.cabinOpened, true); TL.playTone({ freq: 240, type: "triangle", duration: 0.35, gain: 0.25, slideTo: 420 }); return false;
+  });
+  crateEntry(s, 1.6, -1.4 + 0.8, 0.9, "loc-cabin");
+}
+function buildSwamp(K, P, s) { // swamp: dark water and mud (slow, tiring), dead trees, reeds; the Spark plugs lie in a crate on a mound
+  const { THREE, box, cyl, rock } = K, g = new THREE.Group(), R = mkRand(107), mud = K.basic(0x2a2a1c, { transparent: true, opacity: 0.92 }), water = K.basic(0x1d2d26, { transparent: true, opacity: 0.88 }), dead = K.mat(0x3a3128, 1), reed = K.mat(0x6d7a3a, 1);
+  const pool = (r, y, m, x = 0, z = 0) => { const o = new THREE.Mesh(K.geo("pool" + r, () => new THREE.CircleGeometry(r, 24).rotateX(-Math.PI / 2)), m); o.position.set(x, y, z); o.renderOrder = 1; g.add(o); };
+  pool(s.pad * 0.85, 0.05, mud); for (let i = 0; i < 5; i++) pool(2 + R() * 3, 0.08, water, (R() - 0.5) * s.pad, (R() - 0.5) * s.pad);
+  for (let i = 0; i < 9; i++) { const a = R() * 6.28, d = 3 + R() * (s.pad * 0.7), h = 2.5 + R() * 3; cyl(g, 0.12, 0.28, h, dead, Math.cos(a) * d, h / 2, Math.sin(a) * d, (R() - 0.5) * 0.3, 0, (R() - 0.5) * 0.3, 6); for (let b = 0; b < 3; b++) cyl(g, 0.03, 0.08, 1.2, dead, Math.cos(a) * d, h * (0.5 + b * 0.15), Math.sin(a) * d, 0.5, R() * 6, 0.8, 5); } // dead trees
+  for (let i = 0; i < 40; i++) { const a = R() * 6.28, d = R() * s.pad * 0.9; cyl(g, 0.0, 0.05, 0.9 + R() * 0.8, reed, Math.cos(a) * d, 0.5, Math.sin(a) * d, (R() - 0.5) * 0.3, 0, (R() - 0.5) * 0.3, 4); } // reeds
+  rock(g, 1.1, K.mat(0x4a4538, 1), 4, 0.15, -3, 1.4, 0.4, 1.2); box(g, 0.8, 0.5, 0.6, K.mat(P.wood, 0.9), 4, 0.5, -3, 0, 0.5, 0); box(g, 0.84, 0.06, 0.64, K.mat(0x7a7f85, 0.5, 0.5), 4, 0.78, -3, 0, 0.5, 0); // the crate on its mound
+  placeGroup(g, s);
+  anchor("swamp", s, 4, -3, 0.95);
+}
+function buildWaterfall(K, P, s) { // waterfall: a rock face with falling water and a pool; a note and a supply crate in the dry alcove behind it
+  const { THREE, box, rock, plane } = K, g = new THREE.Group(), R = mkRand(109), rk = K.mat(0x6b6e68, 1), rk2 = K.mat(0x585a55, 1);
+  box(g, 3.2, 8, 3, rk, -4.4, 4, -1.5, 0, 0.1, 0.02); box(g, 3.2, 7.5, 3, rk2, 4.4, 3.75, -1.5, 0, -0.1, -0.02); box(g, 12, 2.4, 3.2, rk, 0, 7.4, -1.5);
+  for (let i = 0; i < 7; i++) rock(g, 0.5 + R() * 0.9, i % 2 ? rk : rk2, (R() - 0.5) * 11, 0.4, 0.6 + R() * 3, 1, 0.7, 1, R() * 6);
+  box(g, 5.6, 6.2, 0.4, rk2, 0, 3.1, -3.0); // back wall of the alcove
+  const fall = K.basic(0xcfeaff, { transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }), falls = [];
+  for (const dx of [-1.6, 0, 1.6]) { const p = plane(g, 1.5, 7.6, fall, dx, 3.8, 0.1); p.renderOrder = 2; falls.push(p); }
+  const pool = new THREE.Mesh(K.geo("wpool", () => new THREE.CircleGeometry(4.2, 24).rotateX(-Math.PI / 2)), K.basic(0x2c6f93, { transparent: true, opacity: 0.85 })); pool.position.set(0, 0.06, 2.4); g.add(pool);
+  const mist = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xffffff, transparent: true, opacity: 0.25, depthWrite: false })); mist.scale.set(6, 3, 1); mist.position.set(0, 0.9, 0.9); g.add(mist);
+  box(g, 0.9, 0.7, 0.8, K.mat(P.wood, 0.9), 1.7, 0.35, -2.2, 0, 0.3, 0);
+  placeGroup(g, s);
+  ZN.anims.push((t) => { falls.forEach((f, i) => { f.material.opacity = 0.42 + Math.sin(t * 6 + i) * 0.1; f.scale.x = 1 + Math.sin(t * 5 + i * 2) * 0.05; }); mist.material.opacity = 0.2 + Math.sin(t * 2) * 0.05; });
+  noteEntry(s, -1.4, -2.2, 0.6, "n-waterfall"); crateEntry(s, 1.7, -2.2, 0.6, "loc-waterfall");
+}
+function buildTower(K, P, s) { // radio tower: a steel mast with a blinking light; the radio in the shed holds a code digit and reveals every place on the map
+  const { THREE, box, cyl } = K, g = new THREE.Group(), steel = K.mat(0x8b9094, 0.5, 0.6), shed = K.mat(0x6a6e66, 0.9), red = K.basic(0xff2a1a);
+  for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) cyl(g, 0.06, 0.1, 18, steel, x * 1.1, 9, z * 1.1, -z * 0.04, 0, x * 0.04, 5);
+  for (let y = 1.5; y < 17; y += 1.8) for (const [dx, dz, ry] of [[0, -1, 0], [0, 1, 0], [-1, 0, 1.57], [1, 0, 1.57]]) box(g, 2.2, 0.05, 0.05, steel, dx * 1.05, y, dz * 1.05, 0, ry, 0);
+  box(g, 0.1, 6, 0.1, steel, 0, 19, 0);
+  const beacon = new THREE.Mesh(K.geo("bcn", () => new THREE.SphereGeometry(0.25, 8, 6)), red); beacon.position.y = 22.3; g.add(beacon);
+  box(g, 3.2, 2.4, 2.6, shed, 4, 1.2, 1); box(g, 3.4, 0.16, 2.8, K.mat(0x4a4e48, 0.9), 4, 2.5, 1); box(g, 0.6, 1.0, 0.4, K.mat(0x2a2d2f, 0.5, 0.4), 4, 1.0, 2.1); box(g, 0.3, 0.1, 0.05, K.basic(0x38ff7a), 4, 1.3, 2.32);
+  placeGroup(g, s);
+  ZN.anims.push((t) => { beacon.visible = Math.sin(t * 3.2) > 0; });
+  solidAt(s, 4, 1, 3.2, 2.6);
+  entryAt(s, 4, 3.0, 1.0, LT.radioLabel, () => {
+    TL.pushToast(LT.radioText, true); const n = NOTES()["n-tower"]; if (n) setTimeout(() => TL.pushToast(n.text, true), 1800);
+    if (!hasItem("n-tower")) { collect("n-tower"); revealAllPlaces(); setTimeout(() => TL.pushToast(LT.lookoutMap, true), 5200); }
+    return false;
+  });
+}
+
+// ── ruins ──
+function buildTemple(K, P, s) { // collapsed temple near the mesa: broken columns and slabs; the Steering wheel lies in the rubble (the Warden comes out of the cave close by)
+  const { THREE, box, cyl, rock } = K, g = new THREE.Group(), R = mkRand(111), st = K.mat(P.stone, 1), sd = K.mat(P.stoneDark, 1), rune = K.basic(0x59f0d0, { transparent: true, opacity: 0.8 });
+  box(g, 14, 0.3, 11, sd, 0, 0.15, 0);
+  for (let i = 0; i < 8; i++) { const x = -5.5 + (i % 4) * 3.7, z = i < 4 ? -4 : 4, h = i % 3 === 0 ? 1.2 : 4.4; cyl(g, 0.5, 0.6, h, i % 2 ? st : sd, x, 0.3 + h / 2, z, 0, 0, 0, 9); if (h > 3) box(g, 1.3, 0.3, 1.3, st, x, 0.3 + h + 0.15, z); }
+  for (let i = 0; i < 4; i++) cyl(g, 0.5, 0.55, 3.2, st, -3 + i * 2.4 + R(), 0.55, 1.5 + R() * 2.5, 0, R() * 3, Math.PI / 2 - 0.1, 9);        // fallen columns
+  for (let i = 0; i < 5; i++) box(g, 2.5 + R() * 1.5, 0.35, 1.8 + R(), st, -4 + R() * 8, 0.5 + R() * 0.6, -2 + R() * 4, (R() - 0.5) * 0.5, R() * 3, (R() - 0.5) * 0.4); // collapsed roof slabs
+  for (let i = 0; i < 6; i++) rock(g, 0.3 + R() * 0.5, sd, (R() - 0.5) * 12, 0.3, (R() - 0.5) * 9, 1, 0.7, 1, R() * 6);
+  box(g, 2.2, 0.9, 1.1, sd, 0, 0.75, -3.4); for (let i = -2; i <= 2; i++) box(g, 0.05, 0.02, 0.8, rune, i * 0.3, 1.22, -3.4);                                        // altar with faint runes
+  box(g, 0.1, 0.5, 0.04, K.mat(0x14110f, 1), 5.5, 1.0, 3.2); // claw gouges in a column
+  placeGroup(g, s);
+  anchor("temple", s, 2.4, 1.4, 0.7);
+}
+function buildLibrary(K, P, s) { // buried library: a sandstone facade half in the dunes, a door with a 3-number lock; the Toolkit on a lectern inside
+  const { THREE, box, rock } = K, g = new THREE.Group(), R = mkRand(113), sand = K.mat(0xc9ab72, 1), st = K.mat(P.stone, 1), sd = K.mat(P.stoneDark, 1), rune = K.basic(0x59f0d0, { transparent: true, opacity: 0.85 }), wood = K.mat(P.wood, 0.9);
+  const W = 6, D = 5, H = 3.2, t = 0.4;
+  box(g, W, H, t, st, 0, H / 2, -D / 2); box(g, t, H, D, st, -W / 2, H / 2, 0); box(g, t, H, D, st, W / 2, H / 2, 0);
+  box(g, (W - 1.6) / 2, H, t, st, -(W + 1.6) / 4, H / 2, D / 2); box(g, (W - 1.6) / 2, H, t, st, (W + 1.6) / 4, H / 2, D / 2); box(g, 1.6, 0.7, t, sd, 0, H - 0.35, D / 2);
+  box(g, W + 0.6, 0.35, D + 0.6, sd, 0, H + 0.17, 0);
+  for (const x of [-2, 0, 2]) { box(g, 0.5, 2.4, 1.6, wood, x, 1.2, -1.4); for (const y of [0.6, 1.2, 1.8]) box(g, 0.45, 0.06, 1.4, K.mat(0x8a6a40, 1), x, y, -1.4); } // shelves
+  for (let i = 0; i < 6; i++) rock(g, 1.2 + R() * 1.4, sand, (R() - 0.5) * 11, 0.2, (R() - 0.5) * 10, 1.8, 0.6, 1.5, R() * 6);                                     // the dunes burying it
+  const slab = new THREE.Group(); g.add(slab); box(slab, 1.6, H - 0.7, 0.3, sd, 0, (H - 0.7) / 2, D / 2); for (let i = 0; i < 3; i++) box(slab, 0.28, 0.28, 0.04, rune, -0.5 + i * 0.5, 1.4, D / 2 + 0.17);
+  box(g, 0.6, 1.0, 0.5, sd, -1.4, 0.5, 1.8); box(g, 0.5, 0.05, 0.4, wood, -1.4, 1.02, 1.8, 0.3, 0, 0);                                                          // lectern with a page
+  placeGroup(g, s);
+  for (const [x, z, w, d] of [[0, -D / 2, W, t], [-W / 2, 0, t, D], [W / 2, 0, t, D], [-(W + 1.6) / 4, D / 2, (W - 1.6) / 2, t], [(W + 1.6) / 4, D / 2, (W - 1.6) / 2, t]]) solidAt(s, x, z, w, d);
+  solidAt(s, 0, D / 2, 1.6, t, () => !hasItem("solved-library"));
+  ZN.anims.push(() => { slab.visible = !hasItem("solved-library"); });
+  anchor("library", s, 1.0, -1.6, 0.9);
+  keypad(s, "library", 2.0, D / 2 + 0.9, 1.1);
+  noteEntry(s, -1.4, 1.8, 1.1, "n-library");
+}
+function buildQuarry(K, P, s) { // quarry pit: cut stone blocks, a crane, carts; a foreman's note and a supply crate at the bottom
+  const { THREE, box, cyl, rock } = K, g = new THREE.Group(), R = mkRand(115), st = K.mat(0xb09a76, 1), sd = K.mat(0x8c7a5c, 1), wood = K.mat(P.wood, 0.9), dk = K.mat(P.woodDark, 0.95);
+  for (let i = 0; i < 9; i++) box(g, 1.6 + R() * 1.4, 1 + R() * 0.8, 1.2 + R(), i % 2 ? st : sd, (R() - 0.5) * 10, 0.6, (R() - 0.5) * 10, 0, R() * 3, 0);
+  for (const [x, z] of [[-2.6, -2], [2.6, -2]]) cyl(g, 0.12, 0.16, 7, dk, x, 3.5, z, 0, 0, x * 0.03, 6); box(g, 6, 0.2, 0.2, dk, 0, 6.9, -2); cyl(g, 0.03, 0.03, 4, K.mat(0x6b5a45, 1), 0, 4.8, -2, 0, 0, 0, 5); box(g, 0.8, 0.8, 0.8, st, 0, 2.6, -2); // crane with a hanging block
+  box(g, 1.6, 0.6, 0.9, wood, 4, 0.7, 3); for (const x of [3.4, 4.6]) cyl(g, 0.3, 0.3, 0.1, dk, x, 0.3, 3.5, Math.PI / 2, 0, 0, 10);                                                   // cart
+  for (let i = 0; i < 8; i++) rock(g, 0.3 + R() * 0.5, sd, (R() - 0.5) * 12, 0.25, (R() - 0.5) * 12, 1, 0.8, 1, R() * 6);
+  box(g, 0.9, 0.7, 0.8, wood, -3.6, 0.35, 3.2, 0, 0.4, 0);
+  placeGroup(g, s);
+  noteEntry(s, -3.6, 2.4, 0.9, "n-quarry"); crateEntry(s, -3.6, 3.2, 0.7, "loc-quarry");
+}
+function buildWatchtower(K, P, s) { // ancient watchtower: climb to the lookout to see every place on the island; a note at its foot
+  const { THREE, box } = K, g = new THREE.Group(), st = K.mat(P.stone, 1), sd = K.mat(P.stoneDark, 1);
+  const H = 13; for (let i = 0; i < 13; i++) box(g, 3.4 - i * 0.07, 1, 3.4 - i * 0.07, i % 2 ? st : sd, 0, 0.5 + i, 0);
+  box(g, 4.4, 0.5, 4.4, sd, 0, H + 0.25, 0); for (const [x, z] of [[-1.9, -1.9], [1.9, -1.9], [-1.9, 1.9], [1.9, 1.9], [0, -1.9], [0, 1.9], [-1.9, 0], [1.9, 0]]) box(g, 0.6, 0.7, 0.6, st, x, H + 0.85, z);
+  box(g, 1.1, 2.2, 0.3, K.basic(0x080808), 0, 1.1, 1.75); // door (dark)
+  placeGroup(g, s);
+  solidAt(s, 0, 0, 3.4, 3.4);
+  ZN.lookoutTop = { s, h: H + 0.6 };
+  entryAt(s, 0, 2.8, 1.0, () => (TL.G.lookout ? LT.lookoutDown : LT.lookoutUp), () => { const up = !TL.G.lookout; TL.lookout(); if (up && !ZN.lookoutSeen) { ZN.lookoutSeen = true; revealAllPlaces(); setTimeout(() => TL.pushToast(LT.lookoutMap, true), 1200); } return false; });
+  noteEntry(s, 1.6, 2.8, 0.9, "n-watchtower");
+}
+function buildRiverbed(K, P, s) { // dry riverbed: cracked mud, bones, a stranded boat; a buried stash under the sand and a carved note
+  const { THREE, box, cyl, rock } = K, g = new THREE.Group(), R = mkRand(117), bone = K.mat(0xd8d0b8, 0.9), wood = K.mat(P.wood, 0.9), st = K.mat(0x9a8566, 1);
+  for (let i = 0; i < 6; i++) cyl(g, 0.03, 0.03, 0.5 + R() * 0.5, bone, (R() - 0.5) * 8, 0.04, (R() - 0.5) * 8, 0, R() * 6, Math.PI / 2, 5);
+  box(g, 3.2, 0.4, 1.1, wood, -2, 0.35, -1.5, 0.15, 0.6, 0.2); box(g, 3.0, 0.05, 0.9, K.mat(0x4a3b2a, 1), -2, 0.52, -1.5, 0.15, 0.6, 0.2); // stranded rowing boat
+  for (let i = 0; i < 8; i++) rock(g, 0.2 + R() * 0.4, st, (R() - 0.5) * 9, 0.2, (R() - 0.5) * 9, 1, 0.7, 1, R() * 6);
+  rock(g, 0.9, st, 2.4, 0.35, 1.2, 1.5, 0.5, 1.2); // the flat stone with the note
+  placeGroup(g, s);
+  noteEntry(s, 2.4, 1.9, 0.8, "n-riverbed");
+  entryAt(s, -0.6, 2.4, 0.2, LT.dryLabel, () => { if (((TL.G.view && TL.G.view.hutsLooted) || []).includes("loc-riverbed")) { TL.pushToast(LT.crateEmpty, true); return false; } TL.send({ type: "action", action: { type: "hut_supplies", id: "loc-riverbed" } }); TL.pushToast(LT.dugUp, true); TL.playTone({ freq: 300, type: "triangle", duration: 0.3, gain: 0.22, slideTo: 560 }); });
+}
+function buildCaravan(K, P, s) { // wrecked caravan, far out: a broken wagon, torn canvas, crates and a skeleton; the Spark plugs in a toolbox
+  const { THREE, box, cyl, torus, plane } = K, g = new THREE.Group(), R = mkRand(119), wood = K.mat(P.wood, 0.9), dk = K.mat(P.woodDark, 0.95), bone = K.mat(0xd8d0b8, 0.9), cloth = K.mat(0xd8cfb4, 1, 0, { side: THREE.DoubleSide });
+  box(g, 3.6, 0.2, 1.7, wood, 0, 0.9, 0, 0.05, 0.4, 0.22); for (const [x, z] of [[-1.2, 1], [1.2, 1], [-1.2, -1]]) torus(g, 0.55, 0.08, dk, x, 0.55, z, 0, 0.4, 0);
+  torus(g, 0.55, 0.08, dk, 3, 0.2, 2.4, 1.4, 0.2, 0);                                                                               // the wheel that came off
+  for (let i = 0; i < 4; i++) cyl(g, 0.04, 0.04, 1.8, dk, -1.4 + i * 0.9, 1.7, 0, 0, 0, 0.1 * i, 5);                                // bare hoops
+  plane(g, 3.2, 1.8, cloth, 0.4, 1.7, -0.6, 0.2, 0.4, 0.3); plane(g, 2.6, 1.2, cloth, 3, 0.25, -1.5, -1.3, 0.2, 0);
+  for (const [x, z, ry] of [[3, -1, 0.3], [-2.6, 2.3, 0.9], [4.2, 1.2, 0.1]]) box(g, 0.8, 0.6, 0.7, wood, x, 0.3, z, 0, ry, 0);
+  cyl(g, 0.13, 0.13, 0.25, bone, -3.4, 0.14, -0.4, 0, 0, 0, 7); for (let i = 0; i < 5; i++) cyl(g, 0.02, 0.02, 0.5, bone, -3.6 + i * 0.12, 0.05, -0.2 - R() * 0.4, 0, 0.3, Math.PI / 2, 5);
+  box(g, 0.7, 0.4, 0.4, K.mat(0x3b4a3a, 0.7), 1.2, 0.45, 2.8, 0, 0.5, 0);                                                           // the toolbox
+  placeGroup(g, s);
+  anchor("caravan", s, 1.2, 2.8, 0.85);
+  crateEntry(s, 4.2, 1.2, 0.7, "loc-caravan");
+}
+const LOCATIONS = { lumber: buildLumber, station: buildStation, cabin: buildCabin, swamp: buildSwamp, waterfall: buildWaterfall, tower: buildTower, temple: buildTemple, library: buildLibrary, quarry: buildQuarry, watchtower: buildWatchtower, riverbed: buildRiverbed, caravan: buildCaravan };
+
 export function resetZones() {
   for (const g of ZN.groups) { if (g.removeFromParent) g.removeFromParent(); }
   ZN.groups.length = 0;
   for (const g of ZN.res.geo) g.dispose(); for (const m of ZN.res.mat) m.dispose();
-  ZN.res.geo.length = 0; ZN.res.mat.length = 0; ZN.entrances.length = 0;
+  ZN.res.geo.length = 0; ZN.res.mat.length = 0; ZN.entrances.length = 0; ZN.gates = {}; ZN.anims = []; ZN.solids = []; ZN.lookoutTop = null;
 }
 
 export function buildZones(mapId) {
@@ -302,6 +533,7 @@ export function buildZones(mapId) {
   if (sp.wreckage) buildWreckage(K, P, sp.wreckage);
   if (sp.settlement) buildSettlement(K, P, sp.settlement, mapId);
   if (sp.circle) buildCircle(K, P, sp.circle);
+  for (const k in LOCATIONS) if (sp[k]) LOCATIONS[k](K, P, sp[k], mapId); // the Phase 3 places
   if (sp.hidden) sealedEntrance(K, P, sp.hidden.x, sp.hidden.z, sp.hidden.h, sp.hidden.ix, sp.hidden.iz, false, "hidden");
   if (sp.cliffs && ZN.cliffs.length) { // big entrance at the foot of the cliff, on the side facing along the coast (90 degrees from the ramp)
     const c = ZN.cliffs[0], a = c.ra + Math.PI / 2, dx = Math.cos(a), dz = Math.sin(a), C = Z.cliff;
@@ -316,6 +548,7 @@ export function buildZones(mapId) {
 // announce an area the first time the player walks up to it
 export function updateZones() {
   if (!ZN.active || !TL.player) return;
+  const tt = performance.now() / 1000; for (const f of ZN.anims) f(tt); // waterfall, beacon, doors that open
   const px = TL.player.position.x, pz = TL.player.position.z;
   for (const k in ZN.spots) {
     if (ZN.found.has(k)) continue;

@@ -10,7 +10,7 @@ import { BALANCE } from "/balance.js";
 import { makeKit } from "/zones.js";
 
 const CV = BALANCE.caves;
-export const CAVE = { list: {}, current: null, groups: [], res: { geo: [], mat: [] }, anchors: {}, lamps: {}, busy: false, ret: null, mapId: "forest" };
+export const CAVE = { list: {}, current: null, groups: [], res: { geo: [], mat: [] }, anchors: {}, lamps: {}, busy: false, ret: null, mapId: "forest", door: null, debris: [], dust: null };
 let TL = null, spot = null, spotTarget = null, fadeEl = null, nextDrip = 0, nextRumble = 0, lampLights = [];
 
 export function initCaves(ctx) {
@@ -167,8 +167,125 @@ function wallDir(def, c) { // direction (dx, dz) of the nearest rock neighbour, 
   for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) if (!g.c[(c[1] + dz) * g.w + c[0] + dx]) { best = [dx, dz]; break; }
   return best;
 }
-function addEntry(e) { TL.ammoBoxes.push(Object.assign({ taken: false, hidden: true }, e)); }
+function addEntry(e) { const o = Object.assign({ taken: false, hidden: true }, e); TL.ammoBoxes.push(o); return o; }
 function invisible(K, x, y, z) { const m = new K.THREE.Mesh(K.geo("inv", () => new K.THREE.BoxGeometry(0.3, 0.3, 0.3)), K.basic(0x000000, { transparent: true, opacity: 0 })); m.position.set(x, y, z); TL.scene.add(m); CAVE.groups.push(m); return m; }
+
+
+// ── the Warden's stone door (cave 3) ────────────────────────────────────────────────────────────────────────
+// Behind the door is the Warden's cell (carved in buildCaves, def.prison). The door has cracks that glow red, can shake, and can break apart. The story
+// (public/warden-story.js) drives all of it through the exports at the bottom of this file; src/logic.js decides when the Warden is free.
+let glowTex = null;
+function glowTexture(THREE) {
+  if (glowTex) return glowTex;
+  const c = document.createElement("canvas"); c.width = c.height = 64; const x = c.getContext("2d"), q = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  q.addColorStop(0, "rgba(255,255,255,1)"); q.addColorStop(0.35, "rgba(255,255,255,0.45)"); q.addColorStop(1, "rgba(255,255,255,0)"); x.fillStyle = q; x.fillRect(0, 0, 64, 64);
+  return (glowTex = new THREE.CanvasTexture(c));
+}
+function buildDoor(K, def, mk, p, R, root) {
+  const { THREE, box, torus } = K, glyphM = K.basic(0x59f0d0), [dx] = mk.dir, CS = CV.cell, WC = BALANCE.warden.atmosphere.cave;
+  const dg = new THREE.Group(); dg.position.set(p.x + dx * (CS / 2 - 0.2), 0, p.z); dg.rotation.y = -Math.PI / 2 * dx; root.add(dg);
+  const slab = new THREE.Group(); dg.add(slab);
+  box(slab, 4.4, 4.2, 0.4, K.mat(0x8b8678, 1), 0, 2.1, 0); torus(slab, 1.1, 0.06, glyphM, 0, 2.3, 0.22, 0, 0, 0); box(slab, 0.08, 2.0, 0.03, glyphM, 0, 2.3, 0.22); box(slab, 2.0, 0.08, 0.03, glyphM, 0, 2.3, 0.22);
+  for (const s2 of [-1.7, 1.7]) box(slab, 0.5, 4.4, 0.5, K.mat(0x6e6a60, 1), s2, 2.2, 0.1);
+  const crackM = new THREE.MeshBasicMaterial({ color: 0xff2a10, transparent: true, opacity: 0, depthWrite: false, fog: false }); CAVE.res.mat.push(crackM); // cracks that glow red from behind
+  for (const [x, y, h, t] of [[-1.3, 0.9, 0.9, 0.3], [-1.1, 1.7, 0.7, -0.2], [-0.5, 2.9, 1.0, 0.15], [0.2, 0.7, 0.8, -0.35], [0.6, 1.9, 1.1, 0.25], [1.2, 3.0, 0.8, -0.1], [1.5, 1.2, 0.6, 0.4], [-0.2, 3.6, 0.5, 0.3]]) box(slab, 0.045, h, 0.02, crackM, x, y, 0.215, 0, 0, t);
+  const spillM = new THREE.MeshBasicMaterial({ map: glowTexture(THREE), color: 0xff3010, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }); CAVE.res.mat.push(spillM);
+  const spill = new THREE.Mesh(K.geo("spill", () => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), spillM); spill.scale.set(7, 1, 7); spill.position.set(0, 0.05, 2.4); spill.raycast = () => { }; dg.add(spill); // red light on the floor in front of the door
+  const innerM = new THREE.SpriteMaterial({ map: glowTexture(THREE), color: 0xff2a10, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }); CAVE.res.mat.push(innerM);
+  const dbgGroup = new THREE.Group(); TL.scene.add(dbgGroup); CAVE.groups.push(dbgGroup);
+  const m = invisible(K, p.x + dx * 1.2, 0.8, p.z);
+  const ent = addEntry({ mesh: m, pos: new THREE.Vector3(p.x + dx * 0.2, 0, p.z), label: () => TL.doorLabel(), onTake: () => { TL.doorInteract(); return false; } });
+  const d = CAVE.door = { def, group: dg, slab, crackM, spillM, innerM, debrisGroup: dbgGroup, glow: 0, glowT: WC.redGlow.base, phase: R() * 6, shakeUntil: 0, shakeMag: 0, broken: false, entry: ent, x: dg.position.x, z: dg.position.z, dx };
+  def.door = d;
+  if (def.prison) {
+    const P = def.prison, cx = def.ox + (P.x0 + 6) * CS, cz = def.oz + (P.y + 0.5) * CS, bone = K.mat(0xd8d0b8, 0.9), iron = K.mat(0x2b2b2d, 0.6, 0.5), g = new THREE.Group(); g.position.set(cx, 0, cz); root.add(g);
+    const sp = new THREE.Sprite(innerM); sp.scale.set(10, 6, 1); sp.position.set(2.5, 1.6, 0); sp.raycast = () => { }; g.add(sp);   // the red glow deep in the cell
+    K.cyl(g, 0.35, 0.45, 0.35, K.mat(0x3a3530, 1), 0.6, 0.18, 0, 0, 0, 0, 8);                                                // the ring the chains are fixed to
+    for (let i = 0; i < 4; i++) { const a = i * 1.7 + 0.4, r = 1.4 + R() * 1.2; K.cyl(g, 0.05, 0.04, 1.6 + R(), iron, Math.cos(a) * r, Math.min(def.H - 0.8, 3.1), Math.sin(a) * r, 0, 0, (R() - 0.5) * 0.1, 5); } // chains from the ceiling
+    for (let i = 0; i < 14; i++) K.cyl(g, 0.03, 0.03, 0.4 + R() * 0.7, bone, (R() - 0.5) * 7, 0.05, (R() - 0.5) * 7, 0, R() * 6, Math.PI / 2, 5); // old bones
+    for (let i = 0; i < 3; i++) K.rock(g, 0.13, bone, (R() - 0.5) * 5, 0.1, (R() - 0.5) * 6, 1, 1.1, 1);                       // skulls
+    for (let i = 0; i < 3; i++) K.torus(g, 0.2, 0.03, iron, 0.4 + i * 0.35, 0.04, (i - 1) * 0.5, Math.PI / 2, 0, 0);          // manacles on the floor
+  }
+  if (TL.wardenFree && TL.wardenFree()) applyBroken(d, false);
+}
+function applyBroken(d, animate) { // the door breaks apart (animate) or is simply already in pieces (a world built after the escape)
+  if (d.broken) return; d.broken = true; d.slab.visible = false; d.crackM.opacity = 0; d.glowT = 0; d.shakeUntil = 0;
+  if (d.entry) d.entry.taken = true;
+  const THREE = TL.THREE, geo = new THREE.BoxGeometry(1, 1, 1), mat = new THREE.MeshStandardMaterial({ color: 0x8b8678, roughness: 1 }); CAVE.res.geo.push(geo); CAVE.res.mat.push(mat);
+  const n = animate ? BALANCE.warden.escape.cine.debris : 9, dx = d.dx;
+  for (let i = 0; i < n; i++) {
+    const s = 0.25 + Math.random() * 0.8, m = new THREE.Mesh(geo, mat); m.scale.set(s, s * (0.5 + Math.random() * 0.6), s * (0.6 + Math.random() * 0.7));
+    const z = d.z + (Math.random() - 0.5) * 4, y = animate ? 0.4 + Math.random() * 3.6 : s * 0.3;
+    m.position.set(d.x - dx * (animate ? 0.3 : 0.4 + Math.random() * 3.5), y, z); m.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    d.debrisGroup.add(m);
+    CAVE.debris.push({ m, vx: animate ? -dx * (2 + Math.random() * 5) : 0, vy: animate ? 1 + Math.random() * 4 : 0, vz: animate ? (Math.random() - 0.5) * 4 : 0, sx: (Math.random() - 0.5) * 6, sy: (Math.random() - 0.5) * 6, rest: !animate, h: s * 0.3 });
+  }
+  if (!animate) return;
+  if (d.def === CAVE.current) caveDust(70, d.x - dx * 3, d.z, 4); // a cloud of stone dust over the broken door
+}
+function placeClaws(K, def, R, root) { // claw marks gouged into the walls: caves 2 and 3, mostly around the stone door
+  const WC = BALANCE.warden.atmosphere.cave, n = def.key === "cave3" ? WC.claws : def.key === "cave2" ? Math.floor(WC.claws / 2) : 0; if (!n || !def.wallEdges.length) return;
+  const door = def.marks.find((m) => m.t === "door"), dp = door ? cellPos(def, door.c) : null;
+  const pool = def.key === "cave3" && dp ? def.wallEdges.filter((w) => Math.hypot(w.x - dp.x, w.z - dp.z) < 34) : def.wallEdges;
+  if (!pool.length) return;
+  const rock = def.style === "rock", gm = K.basic(0x0b0806);
+  for (let i = 0; i < n; i++) {
+    const w = pool[Math.floor(R() * pool.length)], g = new K.THREE.Group(), lean = (R() - 0.5) * 0.5 + 0.25;
+    g.position.set(w.x + w.nx * (rock ? -0.3 : 0.03), 1.3 + R() * 1.1, w.z + w.nz * (rock ? -0.3 : 0.03)); g.rotation.y = Math.atan2(w.nx, w.nz);
+    for (let k = 0; k < 4; k++) K.box(g, 0.05, 0.9 + R() * 0.6, rock ? 0.7 : 0.03, gm, (k - 1.5) * 0.17, (R() - 0.5) * 0.1, 0, 0, 0, lean);
+    root.add(g);
+  }
+}
+
+// ── dust falling from the cave ceiling (a small pool of points, created once per world) ──
+const DUST_N = 140;
+function ensureDust() {
+  if (CAVE.dust) return CAVE.dust;
+  const THREE = TL.THREE, pos = new Float32Array(DUST_N * 3).fill(-1000), g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  const m = new THREE.PointsMaterial({ color: 0xcdb892, size: 0.11, transparent: true, opacity: 0.8, depthWrite: false, sizeAttenuation: true });
+  const pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.raycast = () => { }; TL.scene.add(pts); CAVE.groups.push(pts); CAVE.res.geo.push(g); CAVE.res.mat.push(m);
+  return (CAVE.dust = { pts, pos, vy: new Float32Array(DUST_N), next: 0 });
+}
+export function caveDust(n, cx, cz, spread = 5) { // dust falls from the ceiling around (cx, cz)
+  if (!CAVE.current) return; const D = ensureDust(), H = CAVE.current.H;
+  for (let k = 0; k < n; k++) { const i = D.next; D.next = (D.next + 1) % DUST_N; D.pos[i * 3] = cx + (Math.random() - 0.5) * spread * 2; D.pos[i * 3 + 1] = H - 0.1 - Math.random() * 0.6; D.pos[i * 3 + 2] = cz + (Math.random() - 0.5) * spread * 2; D.vy[i] = -(0.5 + Math.random() * 1.6); }
+  D.pts.geometry.attributes.position.needsUpdate = true;
+}
+function updateDust(dt) {
+  const D = CAVE.dust; if (!D) return; let live = false;
+  for (let i = 0; i < DUST_N; i++) { if (D.pos[i * 3 + 1] < -500) continue; live = true; D.pos[i * 3 + 1] += D.vy[i] * dt; D.pos[i * 3] += Math.sin(i + performance.now() / 700) * dt * 0.1; if (D.pos[i * 3 + 1] < 0.02) D.pos[i * 3 + 1] = -1000; }
+  if (live) D.pts.geometry.attributes.position.needsUpdate = true;
+}
+function updateDoor(dt) {
+  const d = CAVE.door; if (!d) return;
+  const t = performance.now() / 1000, now = performance.now();
+  d.glow += (d.glowT - d.glow) * Math.min(1, dt * 1.5);
+  const pulse = 1 + Math.sin(t * 1.7 + d.phase) * 0.3 + Math.sin(t * 4.3 + d.phase) * 0.1;
+  d.crackM.opacity = d.broken ? 0 : Math.min(1, d.glow * pulse * 2.2);
+  d.spillM.opacity = Math.min(0.9, d.glow * pulse * 1.3);
+  d.innerM.opacity = Math.min(0.9, d.glow * pulse * 1.1);
+  if (!d.broken) {
+    if (now < d.shakeUntil) { const k = Math.min(1, (d.shakeUntil - now) / 400); d.slab.position.set((Math.random() - 0.5) * d.shakeMag * k, 0, (Math.random() - 0.5) * d.shakeMag * 0.4 * k); d.slab.rotation.z = (Math.random() - 0.5) * d.shakeMag * 0.25 * k; }
+    else { d.slab.position.set(0, 0, 0); d.slab.rotation.z = 0; }
+  }
+  for (const p of CAVE.debris) { // broken stone: thrown out, bounces, settles
+    if (p.rest) continue;
+    p.vy -= 14 * dt; p.m.position.x += p.vx * dt; p.m.position.y += p.vy * dt; p.m.position.z += p.vz * dt; p.m.rotation.x += p.sx * dt; p.m.rotation.z += p.sy * dt;
+    if (p.m.position.y < p.h) { p.m.position.y = p.h; if (Math.abs(p.vy) > 1.2) { p.vy = -p.vy * 0.3; p.vx *= 0.6; p.vz *= 0.6; p.sx *= 0.5; p.sy *= 0.5; } else { p.rest = true; } }
+  }
+}
+// ── Warden story API (used by public/warden-story.js) ──
+export function doorInfo() { const d = CAVE.door; return d ? { broken: d.broken, x: d.x, z: d.z, cave: d.def.key, inside: CAVE.current === d.def } : null; }
+export function shakeDoor(secs, mag) { const d = CAVE.door; if (d && !d.broken) { d.shakeUntil = performance.now() + secs * 1000; d.shakeMag = mag; } }
+export function setDoorGlow(k) { if (CAVE.door && !CAVE.door.broken) CAVE.door.glowT = k; }
+export function breakDoor(animate = true) { if (CAVE.door) applyBroken(CAVE.door, animate); }
+export function debugGoto(id) { // ?debug=1 only: jump straight into a cave
+  const def = CAVE.list[id]; if (!def || !TL.player) return false;
+  const en = TL.entrance(id === "cave1" ? "hidden" : "cliffs"), door = def.marks.find((m) => m.t === "door");
+  CAVE.ret = { x: en ? en.x + en.outX * 3.6 : 0, z: en ? en.z + en.outZ * 3.6 : 0, yaw: en ? Math.atan2(en.outX, en.outZ) : 0 };
+  CAVE.current = def; TL.G.inCave = id; CAVE.busy = false; if (TL.G.hasFlashlight) TL.G.flashOn = true;
+  place(def, id === "cave3" && door ? [door.c[0] - 6, door.c[1]] : [def.entrance.c[0] + 2, def.entrance.c[1]], id === "cave3" ? [1, 0] : def.entrance.dir); return true;
+}
 
 function buildProps(K, def, mapId, R) {
   const { THREE, box, cyl, rock, torus, plane } = K, root = new THREE.Group(); TL.scene.add(root); CAVE.groups.push(root);
@@ -241,15 +358,12 @@ function buildProps(K, def, mapId, R) {
       box(g, 2.2, 0.5, 1.2, K.mat(0x6e6a60, 1), 0, 0.25, 0); box(g, 1.9, 0.18, 1.0, K.mat(0x827d70, 1), 0, 0.59, 0); for (let i = -2; i <= 2; i++) box(g, 0.05, 0.02, 0.8, glyphM, i * 0.3, 0.7, 0); root.add(g);
     } else if (mk.t === "rubble") {
       for (let i = 0; i < 7; i++) rock(g, 0.2 + R() * 0.35, K.mat(0x76716a, 1), (R() - 0.5) * 2, 0.15, (R() - 0.5) * 2, 1, 0.7, 1, R() * 6); box(g, 0.5, 2.2, 0.5, K.mat(0x827d70, 1), 1.1, 0.4, 0.4, 1.3, 0.4, 0.1); root.add(g);
-    } else if (mk.t === "door") { // the locked stone door at the end of the ancient hall
-      const [dx] = mk.dir; const dg = new THREE.Group(); dg.position.set(p.x + dx * (CV.cell / 2 - 0.2), 0, p.z); dg.rotation.y = -Math.PI / 2 * dx;
-      box(dg, 4.4, 4.2, 0.4, K.mat(0x8b8678, 1), 0, 2.1, 0); torus(dg, 1.1, 0.06, glyphM, 0, 2.3, 0.22, 0, 0, 0); box(dg, 0.08, 2.0, 0.03, glyphM, 0, 2.3, 0.22); box(dg, 2.0, 0.08, 0.03, glyphM, 0, 2.3, 0.22);
-      for (const s2 of [-1.7, 1.7]) box(dg, 0.5, 4.4, 0.5, K.mat(0x6e6a60, 1), s2, 2.2, 0.1); root.add(dg);
-      const m = invisible(K, p.x + dx * 1.2, 0.8, p.z);
-      addEntry({ mesh: m, pos: new THREE.Vector3(p.x + dx * 0.2, 0, p.z), label: CV.text.door, onTake: () => { TL.pushToast(CV.text.doorText, true); TL.playTone({ freq: 120, type: "square", duration: 0.2, gain: 0.12, slideTo: 90 }); return false; } });
+    } else if (mk.t === "door") { // the stone door at the end of the ancient hall: the Hollow Warden is sealed behind it
+      buildDoor(K, def, mk, p, R, root);
     } else if (mk.t === "fuel" || mk.t === "starter") { CAVE.anchors[def.key] = new THREE.Vector3(p.x, 0.05, p.z); }
   }
   buildDecor(K, def, mapId, R, root);
+  placeClaws(K, def, R, root);
   // the way out: an arch with daylight behind it, at the entrance cell
   const e = def.entrance, ep = cellPos(def, e.c), back = [-e.dir[0], -e.dir[1]];
   if (def.key !== "cave3") {
@@ -270,6 +384,7 @@ function buildProps(K, def, mapId, R) {
 // ── building / resetting ────────────────────────────────────────────────────────────────────────────────────
 export function resetCaves() {
   for (const g of CAVE.groups) if (g.removeFromParent) g.removeFromParent();
+  CAVE.door = null; CAVE.debris.length = 0; CAVE.dust = null;
   CAVE.groups.length = 0; for (const g of CAVE.res.geo) g.dispose(); for (const m of CAVE.res.mat) m.dispose();
   CAVE.res.geo.length = 0; CAVE.res.mat.length = 0; CAVE.list = {}; CAVE.anchors = {}; CAVE.lamps = {}; CAVE.current = null; CAVE.busy = false; CAVE.ret = null;
   if (spot) spot.intensity = 0;
@@ -302,12 +417,18 @@ function finalizePlan(def) { // joins cells that only touch diagonally, then mak
   disk(g2, def.entrance.c[0] + 1, def.entrance.c[1], 2.6);
   for (const m of def.marks) if (m.t === "stairs") disk(g2, m.c[0], m.c[1], 2.4);
 }
+function carvePrison(def) { // the Warden's cell behind the stone door: a short corridor the width of the door, then a chamber (sealed by the door until it breaks)
+  const door = def.marks.find((m) => m.t === "door"); if (!door) return;
+  const g = def.g, x0 = door.c[0] + 1, y = door.c[1];
+  rect(g, x0, y - 1, x0 + 2, y + 1); rect(g, x0 + 3, y - 4, x0 + 8, y + 4);
+  def.prison = { x0, y, edgeX: def.ox + x0 * CV.cell };
+}
 export function buildCaves(mapId) {
   resetCaves(); CAVE.mapId = mapId;
   const THREE = TL.THREE, K = makeKit(THREE, CAVE.res); let idx = 0;
   for (const key of Object.keys(PLANS)) {
     const R = mkRand(900 + idx * 31 + (mapId === "ruins" ? 7 : 0)), def = Object.assign({ key, ox: CV.origin.x + idx * CV.origin.gap, oz: CV.origin.z }, PLANS[key](R));
-    finalizePlan(def); CAVE.list[key] = def;
+    finalizePlan(def); if (key === "cave3") carvePrison(def); CAVE.list[key] = def;
     for (const m of buildMesh(THREE, def, mapId)) { TL.scene.add(m); CAVE.groups.push(m); }
     buildProps(K, def, mapId, R); idx++;
   }
@@ -316,7 +437,7 @@ export function cavePartSpot(partName) { for (const k in CV.parts) if (CV.parts[
 
 // ── collision, camera, map ──────────────────────────────────────────────────────────────────────────────────
 const cellAt = (def, x, z) => { const i = Math.floor((x - def.ox) / CV.cell), j = Math.floor((z - def.oz) / CV.cell); return i >= 0 && j >= 0 && i < def.g.w && j < def.g.h ? def.g.c[j * def.g.w + i] === 1 : false; };
-const walk = (def, x, z, r) => cellAt(def, x - r, z - r) && cellAt(def, x + r, z - r) && cellAt(def, x - r, z + r) && cellAt(def, x + r, z + r);
+const walk = (def, x, z, r) => (!def.door || def.door.broken || !def.prison || x + r <= def.prison.edgeX) && cellAt(def, x - r, z - r) && cellAt(def, x + r, z - r) && cellAt(def, x - r, z + r) && cellAt(def, x + r, z + r);
 export function caveClamp(pos, px, pz) { // returns true when the move was (partly) blocked
   const def = CAVE.current; if (!def || walk(def, pos.x, pos.z, CV.radius)) return false;
   if (walk(def, pos.x, pz, CV.radius)) pos.z = pz; else if (walk(def, px, pos.z, CV.radius)) pos.x = px; else { pos.x = px; pos.z = pz; }
@@ -382,6 +503,7 @@ export function toggleFlashlight() {
 }
 export function updateCaves(dt) {
   if (!TL || !spot) return;
+  updateDoor(dt); updateDust(dt);
   const G = TL.G, pl = TL.player, on = !!(G.hasFlashlight && G.flashOn && pl && G.view && !G.view.gameOver);
   spot.intensity += ((on ? CV.flash.intensity : 0) - spot.intensity) * Math.min(1, dt * 12);
   if (pl && spot.intensity > 0.5) {

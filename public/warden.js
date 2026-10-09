@@ -7,11 +7,15 @@
 // The cache is pushed into the game's ammoBoxes list, so pickup, prompt, minimap icon and the +ammo reward all use the existing
 // "pickup_ammo" action. All timing uses performance.now() timestamps checked in update (no setTimeout / setInterval to leak).
 import { BALANCE } from "/balance.js";
+import { ZN } from "/zones.js";
+import { CAVE } from "/caves.js";
+import { isWardenFree, emergeSpot, cliffsEntrance } from "/warden-story.js";
 
 const W = BALANCE.warden;
 // states: PATROL (roams the land along a waypoint loop, spots the player by sight / hearing), ALERT (spotted, grace period),
 // STALK (hunts the player), WINDUP (900 ms telegraph), STRIKE (claw sweep, one hit check), COOLDOWN (backs away, no attacks), DEAD
 const DEAD = "dead", PATROL = "patrol", ALERT = "alert", STALK = "stalk", WINDUP = "windup", STRIKE = "strike", COOLDOWN = "cooldown";
+const SEARCH = "search", CHECK = "check", POUND = "pound", GUARD = "guard", EMERGE = "emerge"; // the hunt states: see the comment above updateWarden()
 
 let C = null; // ctx from client.js
 let S = blank(); // all mutable state; replaced wholesale by resetWarden()
@@ -24,6 +28,10 @@ function blank() {
     aura: null, dust: null, dustAcc: 0, heartCount: 0, nextHeartAt: 0, heartStage: 0, huntToasted: false,
     cacheDone: false, enraged: false, enrageUntil: 0, nextHumAt: 0, nextBeatAt: 0, beatStage: 0, inRadar: false,
     bane: null, baneRes: null, baneTried: false, hunting: false, hp: W.health, stagger: 0, shrugAt: 0, baneHinted: false,
+    known: null, seenAt: -1e9, suspect: -1, checked: {}, searchPts: null, searchI: 0, searchEnd: 0, scanUntil: 0, roamT: null, nextRoamAt: 0, caveIgnore: false,
+    guardUntil: 0, guardSpot: null, wasUnderground: false, checkSpot: null, inspectAt: 0, poundSpot: null, poundStart: 0, poundNext: 0, poundHits: 0, poundUp: false, tentUntil: 0,
+    slowUntil: 0, blindUntil: 0, lure: null, lureToasted: false, flares: [], flareMat: null, flareTex: null, emerging: false, emergeUntil: 0,
+    nextBreathAt: 0, exhaleAt: 0, exhaleV: 0, nextGrowlAt: 0, prevPx: null, prevPz: null, pspeed: 0, flinchAt: 0, D: null,
   };
 }
 
@@ -37,7 +45,7 @@ export function initWarden(ctx) {
     let cur = C.G.view;
     Object.defineProperty(C.G, "view", {
       configurable: true, enumerable: true, get() { return cur; },
-      set(v) { cur = v ? Object.assign({}, v, { day: W.day, isNight: true, time: W.testTime }) : v; },
+      set(v) { cur = v ? Object.assign({}, v, { day: W.day, isNight: true, time: W.testTime, wardenStage: "escaped" }) : v; },
     });
     C.G.view = cur;
   }
@@ -50,7 +58,9 @@ export function resetWarden() {
     for (const g of S.baneRes.geo) g.dispose();
     for (const m of S.baneRes.mat) m.dispose();
   }
-  if (C) { C.G.hasBane = false; if (C.G.weapon === "bane") C.G.weapon = "gun"; C.G.wardenFear = 0; C.G.shakeW = false; }
+  if (C) { C.G.hasBane = false; if (C.G.weapon === "bane") C.G.weapon = "gun"; C.G.wardenFear = 0; C.G.wardenAtmos = 0; C.G.shakeW = false; }
+  if (C) for (const f of S.flares) { C.scene.remove(f.sp); f.sp.material.dispose(); }
+  if (C && S.flareTex) { S.flareTex.dispose(); S.flareMat.dispose(); }
   if (C && S.dust) { C.scene.remove(S.dust.pts); }
   if (C && S.built) {
     C.scene.remove(S.root); C.scene.remove(S.clues); C.scene.remove(S.cache);
@@ -270,12 +280,12 @@ export function hitWarden(kind, fx, fz) {
   if (d > W.bane.reach || d < 0.001 || (dx * fx + dz * fz) / d < W.bane.dot) return;
   const now = performance.now();
   if (kind !== "bane") { if (now - S.shrugAt > 2500) { S.shrugAt = now; C.pushToast(W.bane.shrugText, true); } return; }
-  S.hp -= 1; S.stagger = now + W.bane.staggerMs;
+  S.hp -= 1; S.stagger = now + W.bane.staggerMs; C.send({ type: "action", action: { type: "warden_hit" } }); // the server keeps its hp / death, so a refresh does not heal it
   C.floatText("-1", "#9dff4a", rp);
   C.playTone({ freq: 220, type: "square", duration: 0.1, gain: 0.3, slideTo: 90 });
   if (S.hp <= 0) { die(now); return; }
   if (!S.hunting) startHunt();
-  if (S.state === PATROL || S.state === ALERT || S.state === WINDUP || S.state === STRIKE) enter(STALK, now); // a hit wakes it / breaks its attack
+  if (S.state === PATROL || S.state === ALERT || S.state === WINDUP || S.state === STRIKE || S.state === SEARCH || S.state === CHECK || S.state === POUND) { shakeTent(S.poundSpot, false); S.known = { x: C.player.position.x, z: C.player.position.z, t: now }; S.seenAt = now; enter(STALK, now); } // a hit wakes it / breaks its attack
   S.nextAttackAt = Math.max(S.nextAttackAt, now + W.bane.rearmGraceMs);
 }
 function die(now) {
@@ -341,7 +351,8 @@ function buildWaypoints(T) {
 }
 function trySpawn() {
   if (!C.player) return false;
-  const T = S.forceT || findTerritory();
+  const sp = S.forceT ? null : emergeSpot(); // freed: it walks out of the cliffs cave (warden-story.js owns the escape scene)
+  const T = S.forceT || (sp ? { cx: sp.x, cz: sp.z } : findTerritory());
   if (!T) return false; // no safe land found: no Warden, rather than a guess
   const THREE = C.THREE, R = makeResources(THREE), H = C.islandHeight;
   const { root, rig } = buildCreature(THREE, R);
@@ -367,10 +378,16 @@ function trySpawn() {
     const pts = new THREE.Points(g, R.m.dustM); pts.frustumCulled = false; pts.raycast = () => { }; C.scene.add(pts);
     S.dust = { pts, pos, col, vx: new Float32Array(N), vy: new Float32Array(N), vz: new Float32Array(N), age: new Float32Array(N).fill(1e9), next: 0 };
   }
-  S.built = true; S.hp = W.health;
+  S.built = true; S.hp = C.G.view && typeof C.G.view.wardenHp === "number" ? C.G.view.wardenHp : W.health; // the server keeps its hp across a refresh
   S.wps = buildWaypoints(T); S.wpi = 0;
   pose(0.0001, performance.now()); S.posture = 0.9; pose(0.0001, performance.now()); // starts upright, patrolling
   addToRadar();
+  if (sp) { // starts inside the cave mouth and walks out
+    const en = cliffsEntrance(), now = performance.now();
+    root.position.set(en.x, H(en.x, en.z) + 0.02, en.z); S.yaw = Math.atan2(sp.outX, sp.outZ); root.rotation.y = S.yaw;
+    S.emerging = true; S.emergeUntil = now + 4500; S.state = EMERGE; S.enterAt = now;
+  }
+  if (W.hunt.persistent) startHunt();
   return true;
 }
 
@@ -387,7 +404,7 @@ function inBuiltShelterRing(x, z, pad) { // same rule the creatures use: built s
 const vol = (distance, range) => clamp01(1 - distance / range);
 
 function enter(state, now) {
-  S.state = state; S.enterAt = now; S.hitDone = false;
+  S.state = state; S.enterAt = now; S.hitDone = false; S.stuck = 0; if (state !== EMERGE) S.emerging = false; if (state !== POUND) S.poundUp = false;
   S.root.userData.windupAt = state === WINDUP ? now : 0; // client.js updateThreat() reads windupAt for the red screen-edge arrow / vignette
   addToRadar(); // the Warden is on the danger radar (within radar range) whenever it is alive
   const A = W.audio;
@@ -408,17 +425,30 @@ function enter(state, now) {
 function disengage(now) { if (S.hunting) return; enter(PATROL, now); }
 
 // walk toward (tx,tz): on land, off steep steps, out of built shelter rings; slides along the obstacle if the straight line is blocked
-function stepOk(x, z, p) {
+function stepOk(x, z, p, free) {
   const H = C.islandHeight;
-  return H(x, z) >= W.territory.minLandHeight * 0.6 && Math.abs(H(x, z) - H(p.x, p.z)) <= W.territory.maxStepHeight && !inBuiltShelterRing(x, z, 1);
+  if (!S.emerging) for (const en of ZN.entrances) { const nd = Math.hypot(x - en.x, z - en.z); if (nd < W.cave.keepOut && nd < Math.hypot(p.x - en.x, p.z - en.z)) return false; } // it never walks into a cave mouth (it can always walk away from one)
+  return H(x, z) >= W.territory.minLandHeight * 0.6 && Math.abs(H(x, z) - H(p.x, p.z)) <= W.territory.maxStepHeight && (free || !inBuiltShelterRing(x, z, 1));
+}
+// slow-downs: trees / rubble in the way (narrow passages), the mouth of any cave, a flare that hit it
+function moveMult(p, now) {
+  const Q = W.squeeze, r2 = Q.radius * Q.radius; let cnt = 0, m = 1;
+  for (const n of C.nodes) { const dx = n.pos.x - p.x, dz = n.pos.z - p.z; if (dx * dx + dz * dz < r2) cnt++; }
+  for (const d of C.decor) { const dx = d.position.x - p.x, dz = d.position.z - p.z; if (dx * dx + dz * dz < r2) cnt++; }
+  m *= 1 - Math.min(Q.maxSlow, cnt * Q.perObstacle);
+  for (const en of ZN.entrances) { const d = Math.hypot(p.x - en.x, p.z - en.z); if (d < W.cave.slowRadius) m *= W.cave.slowMult + (1 - W.cave.slowMult) * (d / W.cave.slowRadius); }
+  if (now < S.slowUntil) m *= W.defend.flare.slowMult;
+  return m;
 }
 function step(tx, tz, speed, dt) {
   const p = S.root.position, dx = tx - p.x, dz = tz - p.z, l = Math.hypot(dx, dz);
   if (l < 0.02) return;
+  speed *= moveMult(p, performance.now());
+  const free = S.state === CHECK || S.state === POUND; // up to a shelter's door: the protected ring only keeps it out while it is not checking / breaking that shelter
   const k = Math.min(speed * dt, l) / l, nx = p.x + dx * k, nz = p.z + dz * k;
-  if (stepOk(nx, nz, p)) { p.x = nx; p.z = nz; }
-  else if (Math.abs(dx) > 0.05 && stepOk(nx, p.z, p)) p.x = nx;
-  else if (Math.abs(dz) > 0.05 && stepOk(p.x, nz, p)) p.z = nz;
+  if (stepOk(nx, nz, p, free)) { p.x = nx; p.z = nz; }
+  else if (Math.abs(dx) > 0.05 && stepOk(nx, p.z, p, free)) p.x = nx;
+  else if (Math.abs(dz) > 0.05 && stepOk(p.x, nz, p, free)) p.z = nz;
   else return;
   S.moving = true; S.curSpeed = speed;
 }
@@ -428,6 +458,18 @@ function stomp(distance) {
   const v = vol(distance, W.audio.stompRange); if (v <= 0) return;
   C.playTone({ freq: 62, type: "sine", duration: 0.22, gain: W.audio.stompGain * v, slideTo: 36 });
   C.playNoiseBurst({ duration: 0.12, filterType: "lowpass", freq: 260, q: 0.5, gain: 0.18 * v });
+  const F = W.fxHunt.footShake, sk = vol(distance, F.range), G = C.G, now = performance.now(); // every heavy step jolts the camera a little when it is close
+  if (sk > 0 && !G.inCave && (now >= (G.shakeUntil || 0) || F.mag * sk * 1.6 > (G.shakeMag || 0))) { G.shakeW = false; G.shakeMag = F.mag * sk * 1.6; G.shakeUntil = now + 260; }
+}
+// deep, wet breathing and the odd growl while it is near (it is hunting you the whole time)
+function huntAudio(now, dist) {
+  const F = W.fxHunt;
+  if (S.exhaleAt && now >= S.exhaleAt) { S.exhaleAt = 0; C.playNoiseBurst({ duration: 0.8, filterType: "lowpass", freq: 260, q: 0.6, gain: 0.2 * S.exhaleV }); }
+  if (dist < F.breath.range && now >= S.nextBreathAt) {
+    S.nextBreathAt = now + F.breath.everySecs * 1000 * (0.8 + Math.random() * 0.4); const v = vol(dist, F.breath.range) * F.breath.gain; S.exhaleV = v; S.exhaleAt = now + 650;
+    C.playNoiseBurst({ duration: 0.6, filterType: "lowpass", freq: 420, q: 0.6, gain: 0.2 * v }); C.playTone({ freq: 62, type: "sawtooth", duration: 1.1, gain: 0.06 * v, slideTo: 48 });
+  }
+  if (dist < F.growl.range && now >= S.nextGrowlAt) { S.nextGrowlAt = now + rrange(F.growl.everySecs) * 1000; C.sfxGrowlAt(S.root, F.growl.gain); C.playTone({ freq: 46, type: "sawtooth", duration: 0.9, gain: 0.16 * vol(dist, F.growl.range), slideTo: 34 }); }
 }
 function ambientAudio(now, homeDist, playerDist) {
   const A = W.audio, hv = vol(homeDist, A.humRange); // faint hum that grows toward the territory centre
@@ -442,10 +484,10 @@ function ambientAudio(now, homeDist, playerDist) {
 // ── animation: scalar maths only, no allocations ──────────────────────────────────────────────────────────
 function pose(dt, now) {
   const A = W.anim, rg = S.rig, E = W.eye, st = S.state;
-  S.postureTarget = st === DEAD ? 0 : st === PATROL ? 0.9 : st === COOLDOWN ? 0.55 : 1;
+  S.postureTarget = st === DEAD ? 0 : st === PATROL || st === GUARD || st === EMERGE ? 0.9 : st === COOLDOWN ? 0.55 : 1;
   S.posture += (S.postureTarget - S.posture) * Math.min(1, dt * A.postureRate);
   if (st === STRIKE) { const t = clamp01((now - S.enterAt) / W.attack.strikeMs); S.strike = Math.sin(t * Math.PI * 0.5); S.wind = 1 - S.strike; }
-  else { S.strike += (0 - S.strike) * Math.min(1, dt * A.windRate * 0.5); S.wind += ((st === WINDUP ? 1 : 0) - S.wind) * Math.min(1, dt * A.windRate); }
+  else { S.strike += (0 - S.strike) * Math.min(1, dt * A.windRate * 0.5); S.wind += (((st === WINDUP || (st === POUND && S.poundUp)) ? 1 : 0) - S.wind) * Math.min(1, dt * A.windRate); }
   const p = S.posture, w = S.wind, s = S.strike, tm = now / 1000;
   if (S.moving) S.phase += dt * A.phaseRate * (S.curSpeed / W.move.stalkSpeed); else S.phase += dt * 0.5;
   const sw = S.moving ? Math.sin(S.phase) * A.stepSwing : 0, cs = Math.cos(S.phase);
@@ -470,11 +512,11 @@ function pose(dt, now) {
     v.rotation.z = Math.sin(tm * A.vineHz + ph) * amp; v.rotation.x = Math.sin(tm * A.vineHz * 0.7 + ph * 1.3) * amp * 0.6;
   }
   // eyes: dark while hidden, brighter with each state, a little brighter at night
-  const target = (st === PATROL ? E.patrol : st === ALERT ? E.alert : st === STALK ? E.stalk : st === WINDUP ? E.windup : st === STRIKE ? E.strike : st === COOLDOWN ? E.cooldown : E.hidden)
+  const target = (st === PATROL ? E.patrol : st === ALERT || st === EMERGE ? E.alert : st === STALK || st === SEARCH || st === CHECK || st === GUARD ? E.stalk : st === WINDUP || st === POUND ? E.windup : st === STRIKE ? E.strike : st === COOLDOWN ? E.cooldown : E.hidden)
     * (C.G.view && C.G.view.isNight ? E.nightMult : 1);
   S.eye += (target - S.eye) * Math.min(1, dt * E.fadeRate);
   const g = S.eye, on = g > 0.05, EC = W.eyeColor;
-  const redT = st === DEAD ? 0 : (S.hunting || st === ALERT || st === WINDUP || st === STRIKE || st === STALK) ? 1 : 0;
+  const redT = st === DEAD ? 0 : (S.hunting || st === ALERT || st === WINDUP || st === STRIKE || st === STALK || st === SEARCH || st === POUND) ? 1 : 0;
   S.red += (redT - S.red) * Math.min(1, dt * EC.redRate);
   const er = EC.calm[0] + (EC.hunting[0] - EC.calm[0]) * S.red, eg = EC.calm[1] + (EC.hunting[1] - EC.calm[1]) * S.red, eb = EC.calm[2] + (EC.hunting[2] - EC.calm[2]) * S.red;
   S.res.m.eye.color.setRGB(er * g, eg * g, eb * g);
@@ -521,83 +563,284 @@ function fearFx(now, dist, inShelter) {
   }
   const vt = vol(dist, F.vignetteRange);
   G.wardenFear = vt > 0 ? F.vignetteMax * (0.15 + 0.85 * Math.pow(vt, 1.2)) * (inShelter ? 0.4 : 1) : 0; // visible from the first metre inside the range // client.js updateFear() mixes this into the red screen edge
+  G.wardenAtmos = vol(dist, W.fxHunt.atmos.range) * (S.hunting ? 1 : 0.5); // client.js updateSky() fogs and reddens the air around it
   const sk = vol(dist, F.shakeRange);
   if (sk > 0 && !inShelter) { if (G.shakeW || now >= (G.shakeUntil || 0)) { G.shakeW = true; G.shakeMag = F.shakeMag * sk * 1.2; G.shakeUntil = now + 420; } }
   else if (G.shakeW) G.shakeW = false;
 }
 
-// ── per-frame update (called right after updateCreatures) ─────────────────────────────────────────────────
+// ── the hunt (called every frame; also while you are in a cave, when it only waits outside) ─────────────────────
+// Once freed (server stage "escaped" and the escape scene is over) it hunts for good. How it finds you:
+//   SIGHT   a cone in front of it, shorter at night / in a storm, longer if you carry a lit torch or the flashlight   (BALANCE.warden.senses.sight)
+//   HEARING walking is quiet, sprinting is loud, shooting a flare is loud (where the flare lands)                     (senses.hearing)
+//   MEMORY  it chases your real position while it sees you, then walks to the last place it saw / heard you
+// States: EMERGE (walks out of the cave) -> PATROL (roams, biased towards you) / ALERT -> STALK -> WINDUP -> STRIKE -> COOLDOWN
+//         STALK loses you -> SEARCH (last known spot, then a few points around it) -> CHECK (a shelter near there) -> POUND (breaks it) -> PATROL
+//         you go into a cave -> GUARD (waits outside the entrance for a while, never goes in)
+const lerp1 = (a, b, t) => a + (b - a) * t;
+function earlyK(v) { // freed before Day 7: slower and half-blind at first, growing to full strength by Day 7
+  const R = BALANCE.warden.escape;
+  if (v.day >= R.rules.day) return { speed: 1, sense: 1 };
+  const f = clamp01((v.day - 1) / Math.max(1, R.earlyScale.daysToFull - 1));
+  return { speed: lerp1(R.earlyScale.speed, 1, f), sense: lerp1(R.earlyScale.sense, 1, f) };
+}
+const rrange = (p) => p[0] + Math.random() * (p[1] - p[0]);
+function builtSpots() { const ids = C.G.view.shelters || []; return C.campSpots.filter((s) => ids.includes(s.id)); }
+function playerInSpot(spot) { return C.player.position.distanceTo(spot.pos) < C.SAFE_RADIUS; }
+function weakFactor(id) { const h = Math.sin((id + 1) * 91.7) * 10000; return lerp1(W.shelter.weakMin, W.shelter.weakMax, h - Math.floor(h)); } // some shelters are simply weaker than others
+function shakeTent(spot, on) { if (!spot || !spot.tent) return; const p = spot.pos; if (on) spot.tent.position.set(p.x + (Math.random() - 0.5) * 0.12, p.y, p.z + (Math.random() - 0.5) * 0.12); else spot.tent.position.copy(p); }
+
+function startSearch(now) {
+  const rp = S.root.position, K = S.known || { x: rp.x, z: rp.z }, pts = [{ x: K.x, z: K.z }], P = W.search, D = S.D || W.difficulty[2];
+  for (let i = 0; i < P.points; i++) {
+    for (let t = 0; t < 12; t++) {
+      const a = Math.random() * 6.283, d = P.radius * (0.4 + Math.random() * 0.6), x = K.x + Math.cos(a) * d, z = K.z + Math.sin(a) * d;
+      if (C.islandHeight(x, z) >= W.territory.minLandHeight) { pts.push({ x, z }); break; }
+    }
+  }
+  const travel = Math.hypot(K.x - rp.x, K.z - rp.z) / (W.hunt.speed * D.stalk * 0.7); // the search clock starts once it can get there
+  S.searchPts = pts; S.searchI = 0; S.scanUntil = 0; S.searchEnd = now + (P.secs * D.search + travel) * 1000;
+  enter(SEARCH, now);
+}
+function pickShelterToCheck(now) { // a built shelter near the last known spot (the one it saw you go into comes first)
+  const K = S.known || { x: S.root.position.x, z: S.root.position.z };
+  let best = null, bd = W.shelter.checkRange;
+  for (const sp of builtSpots()) {
+    if ((S.checked[sp.id] || 0) > now) continue;
+    const d = Math.hypot(sp.pos.x - K.x, sp.pos.z - K.z) - (sp.id === S.suspect ? 100 : 0);
+    if (d < bd) { bd = d; best = sp; }
+  }
+  return best;
+}
+function afterSearch(now) {
+  S.lure = null;
+  const sp = pickShelterToCheck(now);
+  if (sp) { S.checkSpot = sp; S.inspectAt = 0; enter(CHECK, now); } else { S.known = null; S.suspect = -1; enter(PATROL, now); }
+}
+function pickRoam(playerPos, track) { // a wandering target: a waypoint of the island loop, pulled part-way towards the player (with error) while it is hunting
+  const wp = S.wps[S.wpi]; S.wpi = (S.wpi + 1) % S.wps.length;
+  let x = wp.x, z = wp.z;
+  if (track && playerPos) { const b = W.track.bias; x = lerp1(x, playerPos.x, b) + (Math.random() - 0.5) * W.track.jitter; z = lerp1(z, playerPos.z, b) + (Math.random() - 0.5) * W.track.jitter; }
+  return { x, z };
+}
+function collapseShelter(spot, now) {
+  C.send({ type: "action", action: { type: "destroy_shelter", spotId: spot.id } });
+  shakeTent(spot, false);
+  C.burst(spot.pos.x, spot.pos.y + 0.8, spot.pos.z, 0x6b4e30, 36);
+  C.playNoiseBurst({ duration: 0.8, filterType: "lowpass", freq: 600, q: 0.5, gain: 0.5 });
+  C.playTone({ freq: 90, type: "sawtooth", duration: 0.9, gain: 0.3, slideTo: 35 });
+  C.pushToast(W.shelter.collapseText, true);
+  C.G.shakeW = false; C.G.shakeMag = 0.45; C.G.shakeUntil = performance.now() + 500;
+  S.checked[spot.id] = now + 60000; S.suspect = -1; S.checkSpot = null;
+}
+
+function flareFx(x, z, now) { // a burning flare lying on the ground: an orange glow for a few seconds
+  const THREE = C.THREE;
+  if (!S.flareMat) { const cv = document.createElement("canvas"); cv.width = cv.height = 32; const g = cv.getContext("2d"), q = g.createRadialGradient(16, 16, 0, 16, 16, 16); q.addColorStop(0, "rgba(255,255,255,1)"); q.addColorStop(0.3, "rgba(255,170,70,0.8)"); q.addColorStop(1, "rgba(255,90,20,0)"); g.fillStyle = q; g.fillRect(0, 0, 32, 32); S.flareTex = new THREE.CanvasTexture(cv); S.flareMat = new THREE.SpriteMaterial({ map: S.flareTex, color: 0xff7a30, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }); }
+  const sp = new THREE.Sprite(S.flareMat.clone()); sp.scale.setScalar(3.2); sp.position.set(x, C.islandHeight(x, z) + 0.6, z); sp.raycast = () => { }; C.scene.add(sp);
+  S.flares.push({ sp, until: now + W.defend.flare.flameSecs * 1000, born: now });
+}
+function updateFlares(dt, now) {
+  for (let i = S.flares.length - 1; i >= 0; i--) {
+    const f = S.flares[i], left = f.until - now;
+    if (left <= 0) { C.scene.remove(f.sp); f.sp.material.dispose(); S.flares.splice(i, 1); continue; }
+    f.sp.material.opacity = Math.min(1, left / 800) * (0.75 + 0.25 * Math.sin(now / 55 + i)); f.sp.scale.setScalar(2.6 + Math.sin(now / 80) * 0.5);
+  }
+}
+// called by client.js when a flare is fired (origin / unit direction of the shot): a direct hit slows and blinds it, a flare landing near it lures it away
+export function flareShot(ox, oy, oz, dx, dy, dz) {
+  if (!C || !S.built || S.state === DEAD) return null;
+  const F = W.defend.flare, now = performance.now(), rp = S.root.position;
+  const cx = rp.x - ox, cy = rp.y + 1.8 - oy, cz = rp.z - oz, along = cx * dx + cy * dy + cz * dz;
+  const perp = Math.sqrt(Math.max(0, cx * cx + cy * cy + cz * cz - along * along));
+  if (along > 1 && along < F.range + 6 && perp < F.hitRadius && !C.G.inCave) {
+    S.slowUntil = now + F.slowSecs * 1000; S.blindUntil = now + F.blindSecs * 1000; S.stagger = now + 700; S.nextAttackAt = Math.max(S.nextAttackAt, now + F.blindSecs * 1000);
+    C.floatText("\u{1F525}", "#ffb84a", rp); C.pushToast(F.hitText, true);
+    if (S.state === WINDUP || S.state === STRIKE) enter(STALK, now);
+    flareFx(rp.x, rp.z, now);
+    return { hit: true };
+  }
+  let t = 3, lx = ox + dx * t, lz = oz + dz * t;
+  for (; t < F.range; t += 1.5) { lx = ox + dx * t; lz = oz + dz * t; if (oy + dy * t <= C.islandHeight(lx, lz) + 0.1) break; } // where the flare comes down
+  flareFx(lx, lz, now);
+  if (!C.G.inCave) {
+    const d = Math.hypot(lx - rp.x, lz - rp.z);
+    if (d < F.lureRange && ![WINDUP, STRIKE, ALERT, POUND, EMERGE].includes(S.state)) { S.lure = { x: lx, z: lz, until: now + F.lureSecs * 1000 }; S.known = { x: lx, z: lz, t: now, lure: true }; if (S.state !== SEARCH || !S.lureToasted) { S.lureToasted = true; C.pushToast(F.lureText, true); } startSearch(now); }
+  }
+  return { hit: false, x: lx, z: lz };
+}
+// any other loud noise at (x, z) (radius in metres)
+export function noteNoise(x, z, radius) {
+  if (!C || !S.built || S.state === DEAD || C.G.inCave || !C.G.view) return;
+  const now = performance.now(), rp = S.root.position, k = earlyK(C.G.view);
+  if (Math.hypot(x - rp.x, z - rp.z) > radius * k.sense) return;
+  if ([WINDUP, STRIKE, COOLDOWN, ALERT, POUND, EMERGE].includes(S.state) || (S.state === STALK && now - S.seenAt < 4000)) return;
+  S.known = { x, z, t: now, heard: true }; startSearch(now);
+}
+
 export function updateWarden(dt) {
   if (!C) return;
   const G = C.G, v = G.view;
-  if (!v || v.gameOver || v.win || G.menuMode) { if (S.built || S.bane) resetWarden(); return; } // over / won / menu: everything is torn down
+  if (!v || v.gameOver || v.win || G.menuMode) { if (S.built || S.bane || S.flares.length) resetWarden(); return; } // over / won / menu: everything is torn down
   if (G.paused || G.escaping) return;
-  if (!S.baneTried && C.player) spawnBane(); // the hidden weapon exists from the start of a run, so it can be found before day 7
-  if (v.day !== W.day) return; // days 1-6: no Warden is created, nothing of it runs
+  if (!S.baneTried && C.player) spawnBane(); // the hidden weapon exists from the start of a run, so it can be found before the Warden is free
+  if (!isWardenFree()) { G.wardenAtmos = 0; return; } // still sealed behind the stone door (stage trapped / stirring), or the escape scene is playing
+  if (v.wardenDead && !S.built) return; // killed before a refresh: it stays dead
   const now = performance.now();
-  if (!S.banner) { S.banner = true; C.pushToast(W.bannerText); } // once per game session
+  if (!S.banner) { S.banner = true; if (v.day >= W.day) C.pushToast(W.bannerText); }
   if (!S.built && !trySpawn()) return;
   if (dt > 0.1) dt = 0.1;
-  if (S.state === DEAD) { pose(dt, now); C.G.wardenFear = 0; C.G.shakeW = false; return; }
+  updateFlares(dt, now);
+  if (S.state === DEAD) { pose(dt, now); G.wardenFear = 0; G.shakeW = false; G.wardenAtmos = 0; return; }
 
-  const D = W.difficulty[G.level] || W.difficulty[2], pl = C.player;
-  const px = pl.position.x, pz = pl.position.z, r = S.root, rp = r.position;
-  const dx = px - rp.x, dz = pz - rp.z, dist = Math.hypot(dx, dz);
-  const homeDist = Math.hypot(px - S.cx, pz - S.cz);
-  const inShelter = C.isInShelter();
-  const torchLit = !!G.hasTorch && !!v.isNight; // a lit torch makes you easier to spot
-  const sightR = W.sight.range * D.detect * (torchLit ? W.sight.torchMult : 1);
+  const D = W.difficulty[G.level] || W.difficulty[2], K = earlyK(v), pl = C.player, r = S.root, rp = r.position;
+  S.D = D;
+  const px = pl.position.x, pz = pl.position.z, under = !!G.inCave;
+  if (under) S.prevPx = null; else { if (S.prevPx !== null) S.pspeed = Math.hypot(px - S.prevPx, pz - S.prevPz) / Math.max(dt, 0.001); S.prevPx = px; S.prevPz = pz; }
+  const dx = under ? 0 : px - rp.x, dz = under ? 0 : pz - rp.z, dist = under ? 999 : Math.hypot(dx, dz);
+  const homeDist = under ? 999 : Math.hypot(px - S.cx, pz - S.cz);
+  const inShelter = !under && C.isInShelter();
+  const torchLit = !!G.hasTorch && !G.torchStowed && !!v.isNight; // a lit torch makes you easier to spot, but keeps it back when it gets close
+  const SS = W.senses.sight, HR = W.senses.hearing;
+  let sightR = SS.range * D.detect * K.sense * (v.isNight ? SS.nightMult : 1) * (v.weather === "storm" ? SS.stormMult : 1);
+  if (torchLit) sightR *= SS.torchMult; if (G.hasFlashlight && G.flashOn) sightR *= SS.flashlightMult;
+  const staggered = now < S.stagger, blind = now < S.blindUntil;
+  const facing = dist > 0.01 ? (dx * Math.sin(S.yaw) + dz * Math.cos(S.yaw)) / dist : 1;
+  const seen = !under && !inShelter && !blind && dist < sightR && (dist < SS.nearRadius * K.sense || facing > SS.fovDot);
+  const noiseR = (G.sprintingNow ? HR.sprint : S.pspeed > 0.6 ? HR.walk : 0) * D.sense * K.sense * (inShelter ? 0.35 : 1);
+  const heard = !under && !seen && dist < noiseR;
   S.moving = false;
-  const staggered = now < S.stagger;
   let faceX = 0, faceZ = 0, lookAtPlayer = false;
 
+  if (seen) { S.known = { x: px, z: pz, t: now }; S.seenAt = now; }
+  else if (heard) { const e = W.senses.noiseError; S.known = { x: px + (Math.random() - 0.5) * e, z: pz + (Math.random() - 0.5) * e, t: now, heard: true }; }
+  if (inShelter && now - S.seenAt < 4000) { let bd = 1e9; for (const sp of builtSpots()) { const d = sp.pos.distanceTo(pl.position); if (d < bd) { bd = d; S.suspect = sp.id; } } } // it saw you duck into a shelter
+  if (S.lure && now > S.lure.until) S.lure = null;
   // shelter safety has priority over everything: no attack ever starts or lands while the player is protected
   if (inShelter && (S.state === WINDUP || S.state === STRIKE)) enter(STALK, now);
   // cache taken (the existing pickup code flips entry.taken): one short enraged chase, once, if the Warden is anywhere near
   if (S.entry.taken && !S.cacheDone) {
     S.cacheDone = true;
-    if (!inShelter && dist < W.enrage.range) {
-      S.enraged = true; S.enrageUntil = now + W.enrage.secs * 1000; S.graceUntil = 0; startHunt();
-      if (S.state === PATROL || S.state === ALERT) { enter(STALK, now); C.playNoiseBurst({ duration: 0.5, filterType: "highpass", freq: 3000, q: 0.5, gain: W.audio.rustleGain }); }
+    if (!under && !inShelter && dist < W.enrage.range) {
+      S.enraged = true; S.enrageUntil = now + W.enrage.secs * 1000; S.graceUntil = 0; S.known = { x: px, z: pz, t: now }; S.seenAt = now;
+      if ([PATROL, ALERT, SEARCH, CHECK, GUARD].includes(S.state)) { enter(STALK, now); C.playNoiseBurst({ duration: 0.5, filterType: "highpass", freq: 3000, q: 0.5, gain: W.audio.rustleGain }); }
     }
   }
   if (S.enraged && now > S.enrageUntil) S.enraged = false;
 
+  // you went into a cave: it cannot follow. It waits outside the entrance for a while, then wanders off
+  if (under) {
+    if (!S.wasUnderground) {
+      S.wasUnderground = true; S.guardUntil = now + W.cave.guardSecs * 1000; S.known = null; S.suspect = -1; shakeTent(S.checkSpot, false);
+      const ret = CAVE.ret, out = ret ? { x: Math.sin(ret.yaw), z: Math.cos(ret.yaw) } : null;
+      S.guardSpot = ret ? { x: ret.x + out.x * Math.max(0, W.cave.standoff - 3.6), z: ret.z + out.z * Math.max(0, W.cave.standoff - 3.6), lx: ret.x, lz: ret.z } : null;
+      if (S.state !== DEAD && S.guardSpot) enter(GUARD, now); else enter(PATROL, now);
+    }
+  } else if (S.wasUnderground) { S.wasUnderground = false; S.caveIgnore = false; S.guardSpot = null; if (S.state === GUARD) enter(PATROL, now); }
+
+  const spdBase = W.hunt.speed * D.stalk * K.speed;
   switch (S.state) {
-    case PATROL: { // roams the waypoint loop, pausing to look around; notices the player by sight (cone in front) or hearing (close by)
-      if (!inShelter && dist < sightR && (dist < W.sight.nearRadius || (dx * Math.sin(S.yaw) + dz * Math.cos(S.yaw)) / dist > W.sight.fovDot)) { enter(ALERT, now); break; }
+    case EMERGE: { // walking out of the cave mouth (the roar and dust were played by warden-story.js)
+      step(S.cx, S.cz, W.move.emergeSpeed * K.speed, dt); faceX = S.cx - rp.x; faceZ = S.cz - rp.z;
+      if (Math.hypot(S.cx - rp.x, S.cz - rp.z) < 1.5 || now > S.emergeUntil) { S.emerging = false; S.roamT = null; if (seen) enter(ALERT, now); else { S.known = { x: px, z: pz, t: now }; S.seenAt = now - 1500; enter(STALK, now); } } // it knows you are out there
+      break;
+    }
+    case PATROL: { // roams the island, pulled towards where you are; notices you by sight (cone in front) or hearing
+      if (!under && seen) { enter(ALERT, now); break; }
+      if (!under && (heard || S.lure)) { if (S.lure) S.known = { x: S.lure.x, z: S.lure.z, t: now }; startSearch(now); break; }
       if (now < S.pauseUntil) { S.yaw += dt * W.patrol.scanRate; r.rotation.y = S.yaw; break; }
-      const wp = S.wps[S.wpi];
-      if (Math.hypot(wp.x - rp.x, wp.z - rp.z) < W.patrol.arrive) { S.wpi = (S.wpi + 1) % S.wps.length; S.pauseUntil = now + W.patrol.pauseSecs * 1000; S.stuck = 0; break; }
-      step(wp.x, wp.z, W.patrol.speed * D.stalk, dt);
-      if (S.moving) { S.stuck = 0; faceX = wp.x - rp.x; faceZ = wp.z - rp.z; }
-      else { S.stuck += dt; if (S.stuck > W.patrol.stuckSecs) { S.wpi = (S.wpi + 1) % S.wps.length; S.stuck = 0; } } // water / cliff in the way: next waypoint
+      if (!S.roamT || now > S.nextRoamAt || Math.hypot(S.roamT.x - rp.x, S.roamT.z - rp.z) < W.patrol.arrive) {
+        if (S.roamT && Math.hypot(S.roamT.x - rp.x, S.roamT.z - rp.z) < W.patrol.arrive) { S.roamT = null; S.pauseUntil = now + W.patrol.pauseSecs * 1000 * 0.5; break; }
+        S.roamT = pickRoam(under || S.caveIgnore ? null : pl.position, W.hunt.persistent && !under); S.nextRoamAt = now + W.track.retargetSecs * 1000;
+      }
+      step(S.roamT.x, S.roamT.z, spdBase * W.track.speedMult, dt);
+      if (S.moving) { S.stuck = 0; faceX = S.roamT.x - rp.x; faceZ = S.roamT.z - rp.z; } else { S.stuck += dt; if (S.stuck > W.patrol.stuckSecs) { S.roamT = null; S.stuck = 0; } }
       break;
     }
     case ALERT: // spotted the player: eyes flare, hint + heartbeat; the player gets the grace period to break line of sight
       lookAtPlayer = true;
-      if (inShelter || dist > sightR * 1.3) enter(PATROL, now);
+      if (under || inShelter || (!seen && now - S.seenAt > W.senses.sightLostSecs * 1000)) startSearch(now);
       else if (now >= S.graceUntil) { startHunt(); enter(dist < W.detect.windupRadius && now >= S.nextAttackAt ? WINDUP : STALK, now); }
       break;
-    case STALK: // hunting: chases the player anywhere on land; loses track if the player gets far away or hides in a shelter for long
-      lookAtPlayer = true;
-      if (dist > W.hunt.loseRange || inShelter) {
-        S.lostTimer += dt;
-        if (S.lostTimer > W.hunt.loseSecs) { S.hunting = false; S.enraged = false; S.lostTimer = 0; S.huntToasted = false; enter(PATROL, now); break; }
-      } else S.lostTimer = 0;
-      if (dist < W.detect.windupRadius && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered) { enter(WINDUP, now); break; }
-      if (!staggered && dist > W.detect.minApproach) step(px, pz, W.hunt.speed * D.stalk * (S.enraged ? W.enrage.speedMult : 1), dt);
+    case STALK: { // chasing: your real position while it sees you, otherwise the last place it saw / heard you
+      if (!seen && now - S.seenAt > W.senses.sightLostSecs * 1000) { startSearch(now); break; }
+      if (!W.hunt.persistent && dist > W.hunt.loseRange) { S.lostTimer += dt; if (S.lostTimer > W.hunt.loseSecs) { S.hunting = false; S.enraged = false; S.lostTimer = 0; S.huntToasted = false; enter(PATROL, now); break; } } else S.lostTimer = 0;
+      const tgt = seen ? { x: px, z: pz } : S.known || { x: px, z: pz };
+      lookAtPlayer = seen;
+      const attackOk = seen && dist < W.detect.windupRadius && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered && !blind;
+      if (attackOk) { enter(WINDUP, now); break; }
+      let sp = spdBase * (S.enraged ? W.enrage.speedMult : 1);
+      if (dist < W.hunt.closeRange) sp *= lerp1(1, W.hunt.closeBoost, 1 - dist / W.hunt.closeRange); // more dangerous the closer it gets
+      const TR = W.defend.torch;
+      if (torchLit && seen && dist < TR.range) { // a lit torch held close: it slows, flinches, and hesitates before attacking
+        sp *= TR.speedMult;
+        if (now - S.flinchAt > 2500) { S.flinchAt = now; S.stagger = now + TR.flinchSecs * 1000; S.nextAttackAt = Math.max(S.nextAttackAt, now + TR.cooldownAdd * 1000); C.playNoiseBurst({ duration: 0.4, filterType: "highpass", freq: 2500, q: 0.6, gain: 0.25 }); C.playTone({ freq: 160, type: "sawtooth", duration: 0.35, gain: 0.18, slideTo: 90 }); }
+      }
+      if (!staggered && Math.hypot(tgt.x - rp.x, tgt.z - rp.z) > (seen ? W.detect.minApproach : 1.5)) { step(tgt.x, tgt.z, sp, dt); faceX = tgt.x - rp.x; faceZ = tgt.z - rp.z; }
+      else if (!seen && Math.hypot(tgt.x - rp.x, tgt.z - rp.z) <= 1.5) startSearch(now);
       break;
+    }
+    case SEARCH: { // at the last known spot, then a few points around it, looking about
+      if (!under && seen) { enter(STALK, now); break; }
+      if (!under && heard && S.known) { S.searchPts[0] = { x: S.known.x, z: S.known.z }; S.searchI = 0; S.searchEnd = Math.max(S.searchEnd, now + 5000); }
+      if (now >= S.searchEnd) { afterSearch(now); break; }
+      if (now < S.scanUntil) { S.yaw += dt * W.search.scanRate * (S.searchI % 2 ? 1 : -1); r.rotation.y = S.yaw; break; }
+      const pt = S.searchPts[S.searchI];
+      if (!pt) { afterSearch(now); break; }
+      step(pt.x, pt.z, spdBase * W.search.speedMult, dt); faceX = pt.x - rp.x; faceZ = pt.z - rp.z;
+      if (Math.hypot(pt.x - rp.x, pt.z - rp.z) < 1.8 || (!S.moving && (S.stuck += dt) > 1.2)) { S.stuck = 0; S.searchI++; S.scanUntil = now + 1300; }
+      break;
+    }
+    case CHECK: { // walks up to a shelter and looks it over; if it thinks you are inside, it starts tearing it down
+      const sp = S.checkSpot;
+      if (!sp || !builtSpots().includes(sp)) { S.checkSpot = null; enter(PATROL, now); break; }
+      if (!under && seen) { enter(STALK, now); break; }
+      const sd = Math.hypot(sp.pos.x - rp.x, sp.pos.z - rp.z);
+      if (sd > 4.4) { step(sp.pos.x, sp.pos.z, spdBase * 0.9, dt); faceX = sp.pos.x - rp.x; faceZ = sp.pos.z - rp.z; if (!S.moving && (S.stuck += dt) > 1.5) { S.stuck = 0; S.checked[sp.id] = now + 30000; S.checkSpot = null; enter(PATROL, now); } break; }
+      faceX = sp.pos.x - rp.x; faceZ = sp.pos.z - rp.z;
+      if (!S.inspectAt) S.inspectAt = now;
+      if (now - S.inspectAt >= W.shelter.inspectSecs * 1000) {
+        const inside = playerInSpot(sp), suspects = S.suspect === sp.id && now - S.seenAt < 9000;
+        if (W.shelter.canBreak && (inside || suspects)) { S.poundStart = now; S.poundNext = now + 300; S.poundHits = 0; S.poundSpot = sp; enter(POUND, now); }
+        else { S.checked[sp.id] = now + 45000; S.checkSpot = null; S.suspect = -1; startSearch(now); }
+      }
+      break;
+    }
+    case POUND: { // tearing at the shelter: it holds for a while (weaker shelters give way sooner), then collapses
+      const sp = S.poundSpot;
+      if (!sp || !builtSpots().includes(sp)) { shakeTent(sp, false); S.poundSpot = null; enter(PATROL, now); break; }
+      faceX = sp.pos.x - rp.x; faceZ = sp.pos.z - rp.z;
+      if (seen && !playerInSpot(sp)) { shakeTent(sp, false); enter(STALK, now); break; } // you came out: it goes for you
+      if (now >= S.poundNext) {
+        S.poundNext = now + W.shelter.hitEverySecs * 1000; S.poundHits++; S.strike = 1; S.wind = 0;
+        S.tentUntil = now + 140;
+        C.playNoiseBurst({ duration: 0.18, filterType: "bandpass", freq: 700, q: 1.2, gain: 0.5 }); C.playTone({ freq: 80, type: "sine", duration: 0.25, gain: 0.5, slideTo: 38 });
+        C.burst(sp.pos.x, sp.pos.y + 0.6, sp.pos.z, 0x7a6548, 6);
+        if (playerInSpot(sp)) { G.shakeW = false; G.shakeMag = 0.22; G.shakeUntil = now + 300; if (S.poundHits === 1) C.pushToast(W.shelter.poundText, true); }
+      }
+      shakeTent(sp, now < S.tentUntil);
+      S.poundUp = (S.poundNext - now) < W.shelter.hitEverySecs * 1000 * 0.45;
+      if ((now - S.poundStart) / 1000 >= W.shelter.breakSecs * D.breakMul * weakFactor(sp.id)) { collapseShelter(sp, now); S.poundSpot = null; S.known = { x: px, z: pz, t: now }; S.seenAt = now; enter(STALK, now); }
+      break;
+    }
+    case GUARD: { // you are underground: it waits outside the entrance, never goes in
+      const gs = S.guardSpot;
+      if (!gs || now > S.guardUntil) { S.known = null; S.caveIgnore = true; S.roamT = null; enter(PATROL, now); break; }
+      if (Math.hypot(gs.x - rp.x, gs.z - rp.z) > 1.5) { step(gs.x, gs.z, spdBase, dt); faceX = gs.x - rp.x; faceZ = gs.z - rp.z; }
+      else { faceX = gs.lx - rp.x; faceZ = gs.lz - rp.z; }
+      break;
+    }
     case WINDUP: // rears back, arms up, eyes flare: a readable 900 ms telegraph, no damage
       lookAtPlayer = true;
-      if (dist > W.detect.windupRadius + 2.5) enter(STALK, now);
+      if (under) enter(GUARD, now);
+      else if (dist > W.detect.windupRadius + 2.5 || blind) enter(STALK, now);
       else if (now - S.enterAt >= W.attack.windupMs * D.windup) enter(STRIKE, now);
       break;
     case STRIKE: // fast long-armed sweep; exactly one hit check, through the game's own sendDamage (dodge + throttle + server clamp)
       lookAtPlayer = true;
       if (!S.hitDone && now - S.enterAt >= W.attack.strikeMs * W.attack.hitAt) {
         S.hitDone = true;
-        if (!inShelter && dist < W.attack.reach) {
+        if (!under && !inShelter && dist < W.attack.reach) {
           const amt = Math.min(W.attack.damageCap, (W.attack.damageMin + Math.random() * (W.attack.damageMax - W.attack.damageMin)) * D.damage);
           C.sendDamage("warden", rp, amt);
         }
@@ -605,14 +848,14 @@ export function updateWarden(dt) {
       if (now - S.enterAt >= W.attack.strikeMs) { S.nextAttackAt = now + W.attack.cooldownSecs * 1000 * D.cooldown; enter(COOLDOWN, now); }
       break;
     case COOLDOWN: // backs off from the player, eyes dim, no attacks until the timer is up
-      lookAtPlayer = true;
-      step(rp.x - dx, rp.z - dz, W.move.cooldownBackSpeed, dt);
-      if (now >= S.nextAttackAt) enter(S.hunting ? STALK : PATROL, now);
+      lookAtPlayer = !under;
+      if (!under) step(rp.x - dx, rp.z - dz, W.move.cooldownBackSpeed, dt);
+      if (now >= S.nextAttackAt) enter(under ? GUARD : STALK, now);
       break;
   }
 
-  // turn: toward the player while engaged, toward where it walks while patrolling
-  const tx = lookAtPlayer ? dx : faceX, tz = lookAtPlayer ? dz : faceZ;
+  // turn: toward the player while engaged, toward where it walks otherwise
+  const tx = lookAtPlayer && !under ? dx : faceX, tz = lookAtPlayer && !under ? dz : faceZ;
   if (tx || tz) {
     let d = Math.atan2(tx, tz) - S.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
     S.yaw += d * Math.min(1, dt * W.move.turnRate); r.rotation.y = S.yaw;
@@ -620,14 +863,16 @@ export function updateWarden(dt) {
   rp.y = C.islandHeight(rp.x, rp.z) + 0.02;
   if (S.moving) { const st = Math.floor(S.phase / Math.PI); if (st !== S.lastStep) { S.lastStep = st; stomp(dist); } }
   pose(dt, now);
+  if (under) { G.wardenFear = 0; G.shakeW = false; G.wardenAtmos = 0; return; }
   fearFx(now, dist, inShelter);
   ambientAudio(now, homeDist, dist);
-  if (S.state !== PATROL) C.threat(dist); // adds to the shared fear / growl system once it has noticed the player
+  huntAudio(now, dist);
+  if (S.state !== PATROL && S.state !== GUARD) C.threat(dist); // adds to the shared fear / growl system once it has noticed the player
 }
 
 // ?debug=1 only (client.js __dbg.spawnWarden): put the Warden's home at (x, z). Builds it now if it is not built yet, otherwise moves it.
 export function debugPlaceWarden(x, z) {
   S.forceT = { cx: x, cz: z };
-  if (S.built) { S.root.position.set(x, C.islandHeight(x, z) + 0.02, z); S.cx = x; S.cz = z; if (S.state === DEAD) return; S.hunting = false; enter(PATROL, performance.now()); }
+  if (S.built) { S.root.position.set(x, C.islandHeight(x, z) + 0.02, z); S.cx = x; S.cz = z; if (S.state === DEAD) return; S.emerging = false; S.roamT = null; enter(PATROL, performance.now()); }
 }
-export function wardenDebug() { return { built: S.built, state: S.state, hunting: S.hunting, red: +S.red.toFixed(2), eye: +S.eye.toFixed(2), hp: S.hp, yaw: +S.yaw.toFixed(2), enraged: S.enraged, lost: +S.lostTimer.toFixed(2), heartStage: S.heartStage, heartCount: S.heartCount, heartIn: Math.round(S.nextHeartAt - performance.now()), dust: S.dust ? Array.from(S.dust.age).filter((a) => a < W.dust.life).length : -1 }; } // ?debug=1 only
+export function wardenDebug() { return { built: S.built, state: S.state, hunting: S.hunting, red: +S.red.toFixed(2), eye: +S.eye.toFixed(2), hp: S.hp, yaw: +S.yaw.toFixed(2), enraged: S.enraged, known: S.known && { x: Math.round(S.known.x), z: Math.round(S.known.z), heard: !!S.known.heard }, suspect: S.suspect, check: S.checkSpot && S.checkSpot.id, pound: S.poundSpot && { id: S.poundSpot.id, hits: S.poundHits, secs: +((performance.now() - S.poundStart) / 1000).toFixed(1) }, guard: S.guardSpot && { x: Math.round(S.guardSpot.x), z: Math.round(S.guardSpot.z) }, slow: performance.now() < S.slowUntil, blind: performance.now() < S.blindUntil, lure: !!S.lure, flares: S.flares.length, pos: S.root && [+S.root.position.x.toFixed(1), +S.root.position.z.toFixed(1)], speedNow: +S.curSpeed.toFixed(2), heartStage: S.heartStage, heartCount: S.heartCount, heartIn: Math.round(S.nextHeartAt - performance.now()), dust: S.dust ? Array.from(S.dust.age).filter((a) => a < W.dust.life).length : -1 }; } // ?debug=1 only
