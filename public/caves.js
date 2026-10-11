@@ -10,7 +10,7 @@ import { BALANCE } from "/balance.js";
 import { makeKit } from "/zones.js";
 
 const CV = BALANCE.caves;
-export const CAVE = { list: {}, current: null, groups: [], res: { geo: [], mat: [] }, anchors: {}, lamps: {}, busy: false, ret: null, mapId: "forest", door: null, debris: [], dust: null };
+export const CAVE = { water: [], list: {}, current: null, groups: [], res: { geo: [], mat: [] }, anchors: {}, lamps: {}, busy: false, ret: null, mapId: "forest", door: null, debris: [], dust: null };
 let TL = null, spot = null, spotTarget = null, fadeEl = null, nextDrip = 0, nextRumble = 0, lampLights = [];
 
 export function initCaves(ctx) {
@@ -87,29 +87,42 @@ function planCave3(R) {
 const PLANS = { cave1: planCave1, cave2: planCave2, cave3: planCave3 };
 
 // ── geometry: merged floor / walls / ceiling ────────────────────────────────────────────────────────────────
-function palette(mapId, style) { // earth and rock: warm browns (the desert island a little redder / yellower)
+function palette(mapId, style) { // earth and rock: warm browns (the desert island a little redder / yellower); the Whispering Forest: damp grey stone
   const des = mapId === "ruins";
+  if (mapId === "forest") return style === "stone"
+    ? { wall: 0x7d8081, floor: 0x55595a, ceil: 0x33373a }
+    : { wall: 0x72767a, floor: 0x4c5052, ceil: 0x2a2e31 };
   return style === "stone"
     ? { wall: des ? 0x9a8260 : 0x8a7a64, floor: des ? 0x6c5a42 : 0x5c4f3e, ceil: des ? 0x483a2a : 0x40362b }
     : { wall: des ? 0x82664a : 0x6a5740, floor: des ? 0x6a5036 : 0x514132, ceil: des ? 0x3b2c20 : 0x31281f };
 }
 function buildMesh(THREE, def, mapId) {
   const g = def.g, W = g.w, Hh = g.h, CS = CV.cell, H = def.H, P = palette(mapId, def.style), rockStyle = def.style === "rock";
-  const col = new THREE.Color();
+  const forest = mapId === "forest", mossC = new THREE.Color(0x3f5c33), col = new THREE.Color();
+  const ex = def.ox + (def.entrance.c[0] + 0.5) * CS, ez = def.oz + (def.entrance.c[1] + 0.5) * CS; // lighter grey (and more moss) near the way out, darker deeper in
   const fp = [], fc = [], wpos = [], wcol = [], cpos = [], ccol = []; def.wallEdges = [];
   const tri = (pos, cols, a, b, c, ca, cb, cc) => { pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); cols.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], cc[0], cc[1], cc[2]); };
   const quad = (pos, cols, a, b, c, d, cl) => { tri(pos, cols, a, b, c, cl, cl, cl); tri(pos, cols, a, c, d, cl, cl, cl); };
   const shade = (hex, k) => { col.setHex(hex).multiplyScalar(k); return [col.r, col.g, col.b]; };
   const isFloor = (i, j) => i >= 0 && j >= 0 && i < W && j < Hh && g.c[j * W + i] === 1;
-  const N = 5; // wall subdivisions along and up
+  const N = forest && rockStyle ? 7 : 5; // wall subdivisions along and up (finer rock in the forest caves)
   const wall = (ax, az, bx, bz, nx, nz) => {
     const grid = [];
     for (let u = 0; u <= N; u++) { grid.push([]); for (let v = 0; v <= N; v++) {
       const t = u / N, x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = H * v / N;
-      const edge = u === 0 || u === N || v === 0 || v === N, d = rockStyle && !edge ? (0.1 + hv(x * 3.1, y * 2.3, z * 3.1) * 0.85) : 0; // pushed into the rock: lumpy walls
+      const edge = u === 0 || u === N || v === 0 || v === N;
+      let d = rockStyle && !edge ? (0.1 + hv(x * 3.1, y * 2.3, z * 3.1) * 0.85) : 0; // pushed into the rock: lumpy walls
+      if (forest && rockStyle && !edge) d = Math.min(1.0, 0.08 + 0.52 * hv(x * 2.7, y * 2.1, z * 2.7) + 0.3 * hv(x * 7.3 + 4, y * 5.1, z * 7.3 + 9) + (Math.sin(y * 3.3 + hv(Math.floor(x / 2), 1, Math.floor(z / 2)) * 6) > 0.82 ? 0.16 : 0)); // two octaves of lumps + ledges
       const strata = 0.92 + 0.14 * Math.sin(y * 2.6 + hv(Math.floor(x / 3), 0, Math.floor(z / 3)) * 6); // layers in the rock
       const k = (rockStyle ? 0.7 + hv(x * 5, y * 3, z * 5) * 0.55 : 0.85 + hv(Math.floor(x / 1.1), Math.floor(y / 0.8), Math.floor(z / 1.1)) * 0.25) * strata * (0.62 + 0.38 * Math.min(1, v / 2.5));
-      grid[u].push({ p: [x - nx * d, y, z - nz * d], c: shade(P.wall, k) });
+      let cc;
+      if (forest) { // damp grey rock: lighter near the entrance, darker and wetter low down, moss on the lower and the upper part of the wall
+        const near = Math.max(0, 1 - Math.hypot(x - ex, z - ez) / 18);
+        const kk = (rockStyle ? 0.58 + hv(x * 5, y * 3, z * 5) * 0.5 : 0.8 + hv(Math.floor(x / 1.1), Math.floor(y / 0.8), Math.floor(z / 1.1)) * 0.25) * strata * (0.5 + 0.5 * Math.min(1, y / 1.6)) * (0.78 + 0.55 * near) * (1 - Math.max(0, 1 - y / 0.9) * 0.35);
+        const w = Math.max(1 - y / 2.0, Math.min(1, Math.max(0, (y - (H - 1.4)) / 1.4))), moss = Math.min(0.55, Math.max(0, hv(x * 0.55 + 3, y * 0.35, z * 0.55 + 7) - 0.5) * 2.2 * (0.35 + 0.65 * w) * (0.5 + 0.8 * near) * (rockStyle ? 1 : 0.6));
+        col.setHex(P.wall).multiplyScalar(kk).lerp(mossC, moss); cc = [col.r, col.g, col.b];
+      } else cc = shade(P.wall, k);
+      grid[u].push({ p: [x - nx * d, y, z - nz * d], c: cc });
     } }
     for (let u = 0; u < N; u++) for (let v = 0; v < N; v++) { const a = grid[u][v], b = grid[u + 1][v], c = grid[u + 1][v + 1], d = grid[u][v + 1]; tri(wpos, wcol, a.p, b.p, c.p, a.c, b.c, c.c); tri(wpos, wcol, a.p, c.p, d.p, a.c, c.c, d.c); }
     def.wallEdges.push({ x: (ax + bx) / 2, z: (az + bz) / 2, nx, nz });
@@ -117,8 +130,14 @@ function buildMesh(THREE, def, mapId) {
   for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) {
     if (!isFloor(i, j)) continue;
     const x0 = def.ox + i * CS, z0 = def.oz + j * CS, x1 = x0 + CS, z1 = z0 + CS;
-    const tile = def.style === "stone" ? ((i + j) % 2 ? 1 : 0.86) * (0.9 + hv(i, j, 5) * 0.15) : 0.68 + hv(i * 1.7, j * 2.3, 1) * 0.5 + (hv(i * 0.4, j * 0.4, 9) > 0.72 ? 0.25 : 0); // dirt, with lighter dusty patches
-    quad(fp, fc, [x0, 0, z0], [x0, 0, z1], [x1, 0, z1], [x1, 0, z0], shade(P.floor, tile));
+    let tile = def.style === "stone" ? ((i + j) % 2 ? 1 : 0.86) * (0.9 + hv(i, j, 5) * 0.15) : 0.68 + hv(i * 1.7, j * 2.3, 1) * 0.5 + (hv(i * 0.4, j * 0.4, 9) > 0.72 ? 0.25 : 0);
+    let floorCol = null;
+    if (forest) { // wet dark patches and the odd mossy one on the grey floor
+      if (def.style === "rock") tile = 0.62 + hv(i * 1.7, j * 2.3, 1) * 0.5 + (hv(i * 0.4, j * 0.4, 9) > 0.72 ? 0.2 : 0);
+      if (hv(i * 0.55, j * 0.55, 3) > 0.7) tile *= 0.7;
+      col.setHex(P.floor).multiplyScalar(tile); if (hv(i * 0.45, j * 0.45, 11) > 0.74) col.lerp(mossC, 0.4); floorCol = [col.r, col.g, col.b];
+    } // dirt, with lighter dusty patches
+    quad(fp, fc, [x0, 0, z0], [x0, 0, z1], [x1, 0, z1], [x1, 0, z0], floorCol || shade(P.floor, tile));
     quad(cpos, ccol, [x0, H, z0], [x1, H, z0], [x1, H, z1], [x0, H, z1], shade(P.ceil, 0.8 + hv(i * 3.3, j * 1.1, 2) * 0.35));
     if (!isFloor(i - 1, j)) wall(x0, z1, x0, z0, 1, 0);   // rock to the west: wall at x0, facing +x
     if (!isFloor(i + 1, j)) wall(x1, z0, x1, z1, -1, 0);  // east
@@ -137,7 +156,7 @@ function buildMesh(THREE, def, mapId) {
 // loose rock, dust and growth that make the cave look lived-in: pebbles, boulders along the walls, stalagmites, hanging roots, puddles
 function buildDecor(K, def, mapId, R, root) {
   const { THREE } = K, des = mapId === "ruins", stone = def.style === "stone", g = def.g, CS = CV.cell, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
-  const browns = des ? [0x74583c, 0x86684a, 0x624a34, 0x9a7c5a] : [0x5e4a36, 0x6a5740, 0x4f3f30, 0x7d6c58];
+  const browns = des ? [0x74583c, 0x86684a, 0x624a34, 0x9a7c5a] : mapId === "forest" ? [0x5f6366, 0x6e7275, 0x4a4e50, 0x7b7f80] : [0x5e4a36, 0x6a5740, 0x4f3f30, 0x7d6c58];
   const cells = []; for (let j = 0; j < g.h; j++) for (let i = 0; i < g.w; i++) if (g.c[j * g.w + i]) cells.push([i, j]);
   const inst = (geo, n, place, mat) => { const im = new THREE.InstancedMesh(geo, mat || K.mat(0xffffff, 1), n); im.castShadow = false; let k = 0; for (let t = 0; t < n * 4 && k < n; t++) { const r = place(); if (!r) continue; p.set(r[0], r[1], r[2]); e.set(r[3] || 0, r[4] || 0, r[5] || 0); q.setFromEuler(e); sc.set(r[6], r[7], r[8]); m4.compose(p, q, sc); im.setMatrixAt(k, m4); c.setHex(browns[Math.floor(R() * browns.length)]).multiplyScalar(0.7 + R() * 0.5); im.setColorAt(k, c); k++; } im.count = k; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; root.add(im); return im; };
   const rock = K.geo("dec-rock", () => new THREE.DodecahedronGeometry(1, 0));
@@ -151,8 +170,152 @@ function buildDecor(K, def, mapId, R, root) {
     const root_ = K.geo("dec-root", () => new THREE.CylinderGeometry(0.015, 0.04, 1, 5));
     inst(root_, Math.floor(cells.length / 9), () => { const [x, z] = spot(), h = 0.6 + R() * 1.8; return [x, def.H - h / 2, z, (R() - 0.5) * 0.3, 0, (R() - 0.5) * 0.3, 1, h, 1]; }, K.mat(0x4a331e, 1));  // roots hanging from the ceiling
   }
-  const pud = K.geo("dec-pud", () => new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2)), pm = K.mat(0x1d2024, 0.12, 0.35, { transparent: true, opacity: 0.9 });
+  const pud = K.geo("dec-pud", () => new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2)), pm = K.mat(mapId === "forest" ? 0x1a262c : 0x1d2024, 0.12, 0.35, { transparent: true, opacity: 0.9 });
   for (let k = 0; k < Math.floor(cells.length / 12); k++) { const [x, z] = spot(), s = 0.4 + R() * 0.8, pu = new THREE.Mesh(pud, pm); pu.position.set(x, 0.012, z); pu.scale.set(s, 1, s * (0.7 + R() * 0.5)); pu.rotation.y = R() * 6; root.add(pu); } // shallow puddles
+}
+
+// ── Whispering Forest caves: damp grey rock, hanging vines and grass, daylight shafts, a waterfall ─────────────────────────────
+// Only the LOOK is added here. The plan, the collision grid, the marks / pickups and the entrances are untouched, everything below hangs from
+// the ceiling, lies flat on the floor or stands against a wall, and no light is added (three.js recompiles every shader when the light count
+// changes): the daylight is made of additive shafts, the water of animated transparent strips.
+let streakTex = null, rippleTex = null;
+function streakTexture(THREE) { // vertical white streaks: the falling water (scrolled in updateForestWater)
+  if (streakTex) return streakTex;
+  const c = document.createElement("canvas"); c.width = 64; c.height = 256; const x = c.getContext("2d"), r = mkRand(77);
+  for (let i = 0; i < 46; i++) {
+    const px = r() * 64, w = 0.8 + r() * 2.4, a = 0.25 + r() * 0.55, y0 = r() * 256, len = 40 + r() * 150, gr = x.createLinearGradient(0, y0, 0, y0 + len);
+    gr.addColorStop(0, "rgba(220,238,248,0)"); gr.addColorStop(0.5, "rgba(236,247,252," + a + ")"); gr.addColorStop(1, "rgba(220,238,248,0)");
+    x.fillStyle = gr; x.fillRect(px, y0, w, len); x.fillRect(px, y0 - 256, w, len); // (wraps round)
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return (streakTex = t);
+}
+function rippleTexture(THREE) { // the pool: deep blue-grey, lighter at the edge, faint rings
+  if (rippleTex) return rippleTex;
+  const c = document.createElement("canvas"); c.width = c.height = 128; const x = c.getContext("2d"), gr = x.createRadialGradient(64, 64, 4, 64, 64, 64);
+  gr.addColorStop(0, "#1c2f38"); gr.addColorStop(0.75, "#2a4350"); gr.addColorStop(1, "#4d6a72"); x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+  x.strokeStyle = "rgba(190,215,225,0.22)"; x.lineWidth = 1.2; for (const rr of [14, 26, 38, 50]) { x.beginPath(); x.arc(64, 64, rr, 0, Math.PI * 2); x.stroke(); }
+  return (rippleTex = new THREE.CanvasTexture(c));
+}
+function buildForestWaterfall(K, def, pc, pp, root) {
+  const THREE = K.THREE, g = def.g, W = g.w, CS = CV.cell, FL = CV.forestLife, R = mkRand(4100 + (def.key === "cave2" ? 17 : 0));
+  // a floor cell near the pool with solid rock behind it: the water comes out of that wall
+  let best = null, bd = 1e9;
+  for (let dy = -9; dy <= 9; dy++) for (let dx = -9; dx <= 9; dx++) {
+    const x = pc[0] + dx, y = pc[1] + dy; if (x < 3 || y < 3 || x >= g.w - 3 || y >= g.h - 3 || !g.c[y * W + x]) continue;
+    for (const [wx, wz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      if (g.c[(y + wz) * W + x + wx] || g.c[(y + 2 * wz) * W + x + 2 * wx]) continue;           // two cells of rock behind
+      if (!g.c[(y - wz) * W + x - wx] || !g.c[(y - 2 * wz) * W + x - 2 * wx]) continue;         // and room to stand in front
+      const d = dx * dx + dy * dy; if (d < bd && d >= 4) { bd = d; best = { x, y, wx, wz }; }
+    }
+  }
+  if (!best) return;
+  const cp = cellPos(def, [best.x, best.y]), fx = cp.x + best.wx * (CS / 2 - 0.12), fz = cp.z + best.wz * (CS / 2 - 0.12), rotY = Math.atan2(-best.wx, -best.wz);
+  const grp = new THREE.Group(); grp.position.set(fx, 0, fz); grp.rotation.y = rotY; root.add(grp);
+  const topY = Math.min(def.H - 0.7, 3.4), wet = K.mat(0x1b2225, 0.35, 0.1), rock = K.mat(0x4c5154, 1), dark = K.basic(0x090c0e);
+  const add = (geo, mat, x, y, z, parent = grp) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.raycast = () => { }; parent.add(o); return o; };
+  // dark wet rock behind the water, the opening between two elevated rocks, loose boulders round the source
+  add(K.geo("wf-back", () => new THREE.PlaneGeometry(1.9, 1)), wet, 0, (topY + 0.7) / 2, -0.02).scale.set(1, topY + 0.7, 1);
+  add(K.geo("wf-hole", () => new THREE.BoxGeometry(1, 1, 1)), dark, 0, topY + 0.12, -0.05).scale.set(0.95, 0.5, 0.4);
+  for (const [x, y, z, r] of [[-0.75, topY - 0.05, 0.1, 0.42], [0.8, topY + 0.02, 0.05, 0.38], [-0.3, topY + 0.62, -0.02, 0.45], [0.35, topY + 0.55, 0, 0.34], [-1.1, topY - 0.7, 0.05, 0.3], [1.15, topY - 0.8, 0.02, 0.28]]) {
+    const o = add(K.geo("wf-rock", () => new THREE.DodecahedronGeometry(1, 0)), rock, x, y, z); o.scale.set(r * 1.2, r, r); o.rotation.set(R() * 3, R() * 3, 0);
+  }
+  // the falling water: two scrolling strip layers
+  const baseT = streakTexture(THREE), layers = [];
+  for (const [w, z, alpha, sp] of [[FL.fallWidth, 0.07, 0.8, 1.7], [FL.fallWidth * 0.7, 0.14, 0.65, 2.4]]) {
+    const t = baseT.clone(); t.needsUpdate = true; t.repeat.set(1, 1.5); CAVE.res.geo.push(t);
+    const m = new THREE.MeshBasicMaterial({ map: t, color: 0xcfe3ee, transparent: true, opacity: alpha, depthWrite: false, side: THREE.DoubleSide }); CAVE.res.mat.push(m);
+    add(K.geo("wf-sheet" + w, () => new THREE.PlaneGeometry(w, 1)), m, 0, (topY + 0.15) / 2, z).scale.set(1, topY - 0.1, 1);
+    layers.push({ t, sp });
+  }
+  // the pool it falls into: a basin with rings that spread, foam, wet dark rocks, mist
+  const bm = new THREE.MeshBasicMaterial({ map: rippleTexture(THREE), transparent: true, opacity: 0.93, depthWrite: false }); CAVE.res.mat.push(bm);
+  const basin = add(K.geo("wf-basin", () => new THREE.CircleGeometry(1.6, 28).rotateX(-Math.PI / 2)), bm, 0, 0.03, 1.15); basin.renderOrder = 1;
+  const rings = [];
+  for (let i = 0; i < 3; i++) {
+    const rm = new THREE.MeshBasicMaterial({ color: 0xdff0f6, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }); CAVE.res.mat.push(rm);
+    const rg = add(K.geo("wf-ring", () => new THREE.RingGeometry(0.88, 1, 28).rotateX(-Math.PI / 2)), rm, 0, 0.045, 0.7); rg.renderOrder = 2; rings.push({ m: rg, mat: rm, ph: i / 3 });
+  }
+  const foam = K.basic(0xe9f4f7, { transparent: true, opacity: 0.6, depthWrite: false });
+  for (let i = 0; i < 5; i++) { const o = add(K.geo("wf-foam", () => new THREE.SphereGeometry(1, 6, 4)), foam, (R() - 0.5) * 0.9, 0.06, 0.45 + R() * 0.5); o.scale.set(0.2 + R() * 0.2, 0.07, 0.2 + R() * 0.2); }
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * 6.28 + R() * 0.4, rr = 1.55 + R() * 0.25, o = add(K.geo("wf-rock", () => new THREE.DodecahedronGeometry(1, 0)), i % 2 ? wet : rock, Math.cos(a) * rr, 0.08, 1.15 + Math.sin(a) * rr * 0.85);
+    const s2 = 0.16 + R() * 0.2; o.scale.set(s2 * 1.2, s2 * 0.7, s2); o.rotation.set(0, R() * 6, 0);
+  }
+  const mist = [];
+  for (let i = 0; i < 3; i++) {
+    const mm = new THREE.SpriteMaterial({ map: glowTexture(THREE), color: 0xbfd2dc, transparent: true, opacity: 0.16, depthWrite: false, fog: false }); CAVE.res.mat.push(mm);
+    const sp = new THREE.Sprite(mm); sp.position.set((i - 1) * 0.7, 0.7 + i * 0.35, 0.8 + i * 0.25); sp.scale.set(2.6, 2.2, 1); sp.raycast = () => { }; grp.add(sp); mist.push({ sp, mat: mm, ph: i * 2.1 });
+  }
+  // a thin stream from the basin to the pool you can drink from
+  const dxw = pp.x - grp.position.x, dzw = pp.z - grp.position.z, c = Math.cos(rotY), sn = Math.sin(rotY);
+  const lx = dxw * c - dzw * sn, lz = dxw * sn + dzw * c, bx = 0, bz = 1.15, vx = lx - bx, vz = lz - bz, dist = Math.hypot(vx, vz), len = dist - 1.7 - 1.0;
+  if (len > 0.6) {
+    const sm = new THREE.MeshBasicMaterial({ color: 0x2c4a56, transparent: true, opacity: 0.88, depthWrite: false }); CAVE.res.mat.push(sm);
+    const st = add(K.geo("wf-stream", () => new THREE.PlaneGeometry(0.55, 1).rotateX(-Math.PI / 2)), sm, bx + vx / dist * (1.7 + len / 2), 0.026, bz + vz / dist * (1.7 + len / 2));
+    st.scale.set(1, 1, len); st.rotation.y = Math.atan2(vx, vz); st.renderOrder = 1;
+  }
+  CAVE.water.push({ key: def.key, x: fx, z: fz + 0, layers, rings, mist, next: 0 });
+}
+function buildForestLife(K, def, root) {
+  const THREE = K.THREE, FL = CV.forestLife, CS = CV.cell, H = def.H, R = mkRand(5200 + def.key.charCodeAt(def.key.length - 1) * 13), stone = def.style === "stone";
+  const edges = def.wallEdges, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
+  if (!edges.length) return;
+  const mats = K.mat(0xffffff, 1);
+  const greens = [0x3d5a2e, 0x4a6b36, 0x2f4a26, 0x587a3e, 0x35512b], lights = [0x6f9444, 0x7aa24a, 0x5d8a3a], darks = [0x28402a, 0x24381f, 0x2f4a2c];
+  const pick = (a) => a[Math.floor(R() * a.length)];
+  const inst = (geo, n, place, palette, mat) => { // place() -> [x, y, z, rx, ry, rz, sx, sy, sz] or null
+    const im = new THREE.InstancedMesh(geo, mat || mats, Math.max(1, n)); im.castShadow = false; im.frustumCulled = false; let k = 0;
+    for (let t = 0; t < n * 3 && k < n; t++) { const r = place(); if (!r) continue; p.set(r[0], r[1], r[2]); e.set(r[3] || 0, r[4] || 0, r[5] || 0); q.setFromEuler(e); sc.set(r[6], r[7], r[8]); m4.compose(p, q, sc); im.setMatrixAt(k, m4); c.setHex(pick(palette)).multiplyScalar(0.8 + R() * 0.4); im.setColorAt(k, c); k++; }
+    im.count = k; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; im.raycast = () => { }; root.add(im); return im;
+  };
+  const edge = () => edges[Math.floor(R() * edges.length)];
+  const inward = (w, lo, hi) => { const o = lo + R() * (hi - lo); return [w.x + w.nx * o + (R() - 0.5) * 0.4, w.z + w.nz * o + (R() - 0.5) * 0.4]; };
+  const scale = stone ? 0.35 : 1; // the ancient hall (built stone) only gets a little growth
+  // hanging vines and roots from the ceiling edges (thin, tapered: top thick, tip fine)
+  const vine = K.geo("fvine", () => new THREE.CylinderGeometry(0.028, 0.007, 1, 4).translate(0, -0.5, 0));
+  const nv = Math.min(520, Math.floor(edges.length * FL.vines * 3 * scale)); const tips = [];
+  inst(vine, nv, () => { const w = edge(), [x, z] = inward(w, 0.1, 0.9), len = 0.5 + R() * R() * Math.min(2.4, H - 0.6); tips.push([x, H - len, z]); return [x, H - 0.02, z, (R() - 0.5) * 0.25, 0, (R() - 0.5) * 0.25, 1, len, 1]; }, greens);
+  const leaf = K.geo("fleaf", () => new THREE.SphereGeometry(1, 5, 4));
+  inst(leaf, Math.floor(tips.length / 2), () => { const t = tips[Math.floor(R() * tips.length)]; if (!t) return null; const s2 = 0.07 + R() * 0.09; return [t[0], t[1] + 0.05, t[2], R() * 3, R() * 6, 0, s2 * 1.2, s2 * 0.6, s2]; }, lights);
+  // hanging grass: short blades from the rock above
+  const blade = K.geo("fblade", () => new THREE.ConeGeometry(0.035, 1, 3).rotateX(Math.PI).translate(0, -0.5, 0));
+  inst(blade, Math.min(700, Math.floor(edges.length * FL.hangGrass * 4 * scale)), () => { const w = edge(), [x, z] = inward(w, 0.05, 0.6), len = 0.22 + R() * 0.55; return [x, H - 0.02, z, (R() - 0.5) * 0.5, R() * 6, (R() - 0.5) * 0.5, 1, len, 1]; }, lights.concat(greens));
+  // grass between the rocks along the floor edge, ferns and moss clumps near the water
+  const gb = K.geo("fgrass", () => new THREE.ConeGeometry(0.045, 1, 3).translate(0, 0.5, 0));
+  inst(gb, Math.min(900, Math.floor(edges.length * FL.floorGrass * 5 * scale)), () => { const w = edge(), [x, z] = inward(w, 0.15, 1.0); return [x, 0.02, z, (R() - 0.5) * 0.6, R() * 6, (R() - 0.5) * 0.6, 1, 0.2 + R() * 0.38, 1]; }, greens.concat(lights));
+  const frond = K.geo("ffern", () => new THREE.ConeGeometry(0.1, 1, 4).translate(0, 0.5, 0));
+  const fx = []; for (let i = 0; i < Math.floor(FL.ferns * scale); i++) { const w = edge(), [x, z] = inward(w, 0.25, 1.0); fx.push([x, z]); }
+  let fi = 0; inst(frond, fx.length * 6, () => { const f = fx[Math.floor(fi++ / 6) % fx.length], a = (fi % 6) * 1.05 + R() * 0.3, s2 = 0.45 + R() * 0.4; return [f[0], 0.03, f[1], 1.15, a, 0, 0.9, s2, 0.35]; }, darks.concat(greens));
+  const clump = K.geo("fmoss", () => new THREE.DodecahedronGeometry(1, 0));
+  inst(clump, Math.floor(edges.length * FL.moss * scale), () => { const w = edge(), [x, z] = inward(w, 0.1, 0.8), s2 = 0.12 + R() * 0.25; return [x, s2 * 0.15, z, 0, R() * 6, 0, s2 * 1.3, s2 * 0.35, s2 * 1.1]; }, darks.concat(greens));
+  // shafts of daylight through cracks in the roof (the two rock caves only): additive, no light
+  if (!stone) {
+    const cells = []; for (let j = 0; j < def.g.h; j++) for (let i = 0; i < def.g.w; i++) if (def.g.c[j * def.g.w + i]) cells.push([i, j]);
+    const ent = cellPos(def, def.entrance.c), crack = K.geo("fcrack", () => new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2)), shaft = K.geo("fshaft", () => new THREE.CylinderGeometry(0.5, 1, 1, 14, 1, true));
+    const cm = new THREE.MeshBasicMaterial({ color: 0xeef6f2, fog: false, toneMapped: false }), sm = new THREE.MeshBasicMaterial({ color: 0xbfd9e8, transparent: true, opacity: 0.085, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false });
+    CAVE.res.mat.push(cm, sm);
+    for (let n = 0, tries = 0; n < FL.shafts && tries < 80 && cells.length; tries++) {
+      const [i, j] = cells[Math.floor(R() * cells.length)], x = def.ox + (i + 0.5) * CS, z = def.oz + (j + 0.5) * CS;
+      if (Math.hypot(x - ent.x, z - ent.z) < 9) continue;
+      const cr = new THREE.Mesh(crack, cm); cr.position.set(x, H - 0.03, z); cr.scale.set(1.2 + R() * 0.9, 1, 0.45 + R() * 0.3); cr.rotation.y = R() * 3; cr.raycast = () => { }; root.add(cr);
+      const sh = new THREE.Mesh(shaft, sm); sh.position.set(x, (H - 0.1) / 2, z); sh.scale.set(0.8 + R() * 0.4, H - 0.1, 0.8 + R() * 0.4); sh.renderOrder = 3; sh.raycast = () => { }; root.add(sh);
+      n++;
+    }
+  }
+}
+function updateForestWater(dt) {
+  if (!CAVE.current || !CAVE.water.length) return;
+  const now = performance.now() / 1000, pl = TL.player;
+  for (const w of CAVE.water) {
+    if (w.key !== CAVE.current.key) continue;
+    for (const l of w.layers) l.t.offset.y -= l.sp * dt;                                    // the water runs down
+    for (const r of w.rings) { const f = (now * 0.55 + r.ph) % 1, s2 = 0.25 + f * 1.25; r.m.scale.set(s2, 1, s2 * 0.9); r.mat.opacity = (1 - f) * 0.5; }
+    for (const m of w.mist) { m.mat.opacity = 0.13 + Math.sin(now * 0.7 + m.ph) * 0.04; m.sp.position.y += Math.sin(now * 0.5 + m.ph) * dt * 0.05; }
+    if (pl && now > w.next) { // the rush of the water, louder the closer you are
+      w.next = now + 0.5; const d = Math.hypot(pl.position.x - w.x, pl.position.z - w.z);
+      if (d < 16) TL.playNoiseBurst({ duration: 0.7, filterType: "bandpass", freq: 1300 + Math.random() * 400, q: 0.35, gain: 0.05 * (1 - d / 16) * (1 - d / 16) });
+    }
+  }
 }
 
 // ── props ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -317,7 +480,8 @@ function buildProps(K, def, mapId, R) {
       const [dx, dz] = wallDir(def, c), wx = p.x + dx * (CV.cell / 2 - 0.04), wz = p.z + dz * (CV.cell / 2 - 0.04), gg = new THREE.Group(); gg.position.set(wx, 1.7, wz); gg.rotation.y = Math.atan2(-dx, -dz);
       box(gg, 0.07, 0.8, 0.03, glyphM, 0, 0, 0); box(gg, 0.07, 0.5, 0.03, glyphM, -0.22, 0.12, 0, 0, 0, 0.8); box(gg, 0.07, 0.5, 0.03, glyphM, 0.22, 0.12, 0, 0, 0, -0.8); torus(gg, 0.42, 0.025, glyphM, 0, 0, 0, 0, 0, 0); root.add(gg);
     } else if (mk.t === "pool") {
-      cyl(g, 1.0, 1.0, 0.06, K.basic(0x153a52), 0, 0.03, 0, 0, 0, 0, 16); for (let i = 0; i < 8; i++) { const a = i / 8 * 6.28; rock(g, 0.22 + R() * 0.12, rk, Math.cos(a) * 1.05, 0.1, Math.sin(a) * 1.05, 1, 0.7, 1); } root.add(g);
+      cyl(g, 1.0, 1.0, 0.06, K.basic(mapId === "forest" ? 0x27424c : 0x153a52), 0, 0.03, 0, 0, 0, 0, 16); for (let i = 0; i < 8; i++) { const a = i / 8 * 6.28; rock(g, 0.22 + R() * 0.12, rk, Math.cos(a) * 1.05, 0.1, Math.sin(a) * 1.05, 1, 0.7, 1); } root.add(g);
+      if (mapId === "forest" && def.style === "rock") buildForestWaterfall(K, def, c, p, root);
       const m = invisible(K, p.x, 0.5, p.z); addEntry({ mesh: m, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.pool, onTake: () => {
         if (TL.G.view && TL.G.view.stamina < 12) { TL.pushToast(CV.text.exhausted, true); return false; }
         TL.send({ type: "action", action: { type: "gather", resource: "water" } }); TL.playTone({ freq: 500, duration: 0.18, gain: 0.2, slideTo: 700 }); return false; } });
@@ -363,12 +527,13 @@ function buildProps(K, def, mapId, R) {
     } else if (mk.t === "fuel" || mk.t === "starter") { CAVE.anchors[def.key] = new THREE.Vector3(p.x, 0.05, p.z); }
   }
   buildDecor(K, def, mapId, R, root);
+  if (mapId === "forest") buildForestLife(K, def, root);
   placeClaws(K, def, R, root);
   // the way out: an arch with daylight behind it, at the entrance cell
   const e = def.entrance, ep = cellPos(def, e.c), back = [-e.dir[0], -e.dir[1]];
   if (def.key !== "cave3") {
     const eg = new THREE.Group(); eg.position.set(ep.x + back[0] * (CV.cell / 2 - 0.1), 0, ep.z + back[1] * (CV.cell / 2 - 0.1)); eg.rotation.y = Math.atan2(e.dir[0], e.dir[1]);
-    for (const s2 of [-1.5, 1.5]) box(eg, 0.5, 3.2, 0.6, rk, s2, 1.6, 0); box(eg, 3.6, 0.6, 0.6, rk, 0, 3.3, 0); box(eg, 2.6, 3.0, 0.05, K.basic(0xfff1c8), 0, 1.5, -0.35); root.add(eg);
+    for (const s2 of [-1.5, 1.5]) box(eg, 0.5, 3.2, 0.6, rk, s2, 1.6, 0); box(eg, 3.6, 0.6, 0.6, rk, 0, 3.3, 0); box(eg, 2.6, 3.0, 0.05, K.basic(mapId === "forest" ? 0xe4f1e6 : 0xfff1c8), 0, 1.5, -0.35); root.add(eg);
     const m = invisible(K, ep.x + back[0] * 0.8, 0.8, ep.z + back[1] * 0.8);
     addEntry({ mesh: m, pos: new THREE.Vector3(ep.x + back[0] * 0.6, 0, ep.z + back[1] * 0.6), label: CV.text.exit, onTake: () => { exitCave(); return false; }, caveKey: def.key, isExit: true });
   }
@@ -384,7 +549,7 @@ function buildProps(K, def, mapId, R) {
 // ── building / resetting ────────────────────────────────────────────────────────────────────────────────────
 export function resetCaves() {
   for (const g of CAVE.groups) if (g.removeFromParent) g.removeFromParent();
-  CAVE.door = null; CAVE.debris.length = 0; CAVE.dust = null;
+  CAVE.door = null; CAVE.debris.length = 0; CAVE.dust = null; CAVE.water = [];
   CAVE.groups.length = 0; for (const g of CAVE.res.geo) g.dispose(); for (const m of CAVE.res.mat) m.dispose();
   CAVE.res.geo.length = 0; CAVE.res.mat.length = 0; CAVE.list = {}; CAVE.anchors = {}; CAVE.lamps = {}; CAVE.current = null; CAVE.busy = false; CAVE.ret = null;
   if (spot) spot.intensity = 0;
@@ -504,7 +669,7 @@ export function toggleFlashlight() {
 }
 export function updateCaves(dt) {
   if (!TL || !spot) return;
-  updateDoor(dt); updateDust(dt);
+  updateDoor(dt); updateDust(dt); updateForestWater(dt);
   const G = TL.G, pl = TL.player, on = !!(G.hasFlashlight && G.flashOn && pl && G.view && !G.view.gameOver);
   spot.intensity += ((on ? CV.flash.intensity : 0) - spot.intensity) * Math.min(1, dt * 12);
   if (pl && spot.intensity > 0.5) {

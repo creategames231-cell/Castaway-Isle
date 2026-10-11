@@ -4,6 +4,7 @@
 // client.js calls enhanceTerrain() once per buildWorld(), right after buildScatter().
 
 import { BALANCE } from "/balance.js";
+import { R_LEVELS, R_STAIR0, sstep, stairFactor, ruinsHeightAt } from "/terrain-shared.js";
 
 const extras = []; // meshes from the previous build, removed on the next call
 const atmoLight = { value: 1 }; // 0 at night .. 1 in full day, follows the sun intensity driven by the day/night code
@@ -613,29 +614,10 @@ function applyQK() { for (const r of qReg) r.mesh.count = Math.floor(r.n * (r.fl
 // ── Lost Civilization: real terraces ────────────────────────────────────────
 // Four stepped platforms (centre plaza on top). Three retaining-wall rings between them, with a stone stair on each of
 // four axes. The same function drives the walkable ground, so players, props and walls always agree on the height.
-const R_LEVELS = [4.6, 3.4, 2.2, 1.0], R_BOUND = [0, 0, 0], R_STAIR0 = 0.35; // terrace rings grow with the island (syncMapScale); heights and stair widths stay
+const R_BOUND = [0, 0, 0]; // (R_LEVELS / R_STAIR0 live in terrain-shared.js) // terrace rings grow with the island (syncMapScale); heights and stair widths stay
 export function syncMapScale() { const s = BALANCE.map.scale; R_BOUND[0] = 13 * s; R_BOUND[1] = 27 * s; R_BOUND[2] = 41 * s; } // call whenever BALANCE.map.scale changes (a new world is built)
 syncMapScale();
-const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-function stairFactor(x, z, d) {
-  const ang = Math.atan2(z, x); let best = 0;
-  for (let k = 0; k < 4; k++) {
-    let da = ang - (R_STAIR0 + k * Math.PI / 2); da = Math.atan2(Math.sin(da), Math.cos(da));
-    if (Math.abs(da) < 1.2) best = Math.max(best, 1 - sstep(1.6, 3.4, Math.abs(Math.sin(da)) * d));
-  }
-  return best;
-}
-export function ruinsTerraceHeight(x, z) {
-  const d = Math.hypot(x, z), w = 0.9 + stairFactor(x, z, d) * 1.5; // risers are steep, but stretch into a gentle ramp on the stairs
-  let h = R_LEVELS[3];
-  for (let i = 0; i < 3; i++) h += (R_LEVELS[i] - R_LEVELS[i + 1]) * (1 - sstep(R_BOUND[i] - w, R_BOUND[i] + w, d));
-  h += Math.sin(x * 0.09) * Math.cos(z * 0.08) * 0.22 + Math.sin(x * 0.31 + z * 0.17) * 0.05;
-  const dz = sstep(R_BOUND[2] + 5, R_BOUND[2] + 22, d); // desert dunes: long wind-blown ridges outside the terraces (plus a little drift on the lower terraces)
-  const ridge = Math.sin(x * 0.052 + z * 0.021 + 1.7 * Math.sin(z * 0.038)) * 0.5 + Math.sin(z * 0.047 - x * 0.016 + 2.0) * 0.32 + Math.sin((x + z) * 0.11) * 0.1;
-  h += dz * (0.55 + ridge * 1.15) + sstep(R_BOUND[1], R_BOUND[2], d) * (1 - dz) * Math.max(0, ridge) * 0.22;
-  if (d > 62 * BALANCE.map.scale) h -= (d - 62 * BALANCE.map.scale) * 0.6;
-  return Math.max(h, -1.6);
-}
+export function ruinsTerraceHeight(x, z) { return ruinsHeightAt(x, z, BALANCE.map.scale); } // the maths is shared with the server (terrain-shared.js)
 
 // warm weathered sandstone with moss in the low corners, darker stone on the risers, paved plaza on top
 function gradeRuinsGround(ctx) {
@@ -1723,6 +1705,15 @@ export function makeFootsteps(ctx) {
   }
 
   return {
+    // Rendering a surface's variants takes a few ms each; done on first use it made the first steps / jumps / landings stutter. The loading
+    // screen renders them all up front instead: warmKeys() lists the sound pools, warmOne(key) renders one (call in slices).
+    warmKeys() {
+      const keys = [];
+      for (const k of Object.keys(RECIPE)) keys.push(k + "#L", k + "#R", k);
+      for (const k of Object.keys(EXTRA)) keys.push(k);
+      return keys;
+    },
+    warmOne(key) { const b = buses(); if (b) poolOf(b.a, key); },
     // call when a foot lands. x/z: position, vx/vz: velocity (gives the facing). side: -1 left foot / +1 right foot when the animation knows it
     step(x, z, vx, vz, sprinting, sideOverride) {
       const { surface, h } = surfaceNow(x, z);

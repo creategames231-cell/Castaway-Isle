@@ -10,6 +10,7 @@ import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postpro
 import { initCaves, buildCaves, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/caves.js";
 import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/zones.js";
 import { setOutdoorsVisible, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain-visuals.js";
+import { forestHeight } from "/terrain-shared.js";
 import { initWarden, updateWarden, resetWarden, hitWarden, flareShot, createBaneHeld, debugPlaceWarden, wardenDebug } from "/warden.js";
 import { initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/warden-story.js";
 import { wardenStageFor } from "/balance.js";
@@ -20,7 +21,8 @@ const SAFE_RADIUS = 4.5;
 const MODEL_YAW_OFFSET = 0;
 const MODEL_TARGET_HEIGHT = 0.32;
 const GATHER_STAMINA_COST = 12;
-const isTouch = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+// a phone / tablet (a finger is the main pointer). A laptop with a touch screen has a mouse as its main pointer and keeps mouse + keyboard.
+const isTouch = (("ontouchstart" in window) || navigator.maxTouchPoints > 0) && !(window.matchMedia && window.matchMedia("(pointer: fine)").matches && window.matchMedia("(hover: hover)").matches);
 const joystickVec = { x: 0, y: 0 };
 if (isTouch) document.documentElement.classList.add("touch"); // lets CSS adapt the HUD for touch layouts
 if (isTouch) { // --vh = 1% of the VISIBLE height (browser toolbars shrink it), so the touch HUD scales with the real screen
@@ -80,15 +82,6 @@ const fill = new THREE.DirectionalLight(0x88aaff, 0.3);
 fill.position.set(-25, 18, -18);
 scene.add(fill);
 
-function forestHeight(x, z) {
-  const d = Math.sqrt(x * x + z * z);
-  const base = Math.max(0, 9 - d * 0.09);
-  const regional = Math.sin(x * 0.05) * Math.cos(z * 0.05) * 2.2;
-  const hill = Math.sin(x * 0.22) * Math.cos(z * 0.22) * 1.1 + Math.sin(x * 0.07 + z * 0.1) * 1.4;
-  let h = base + regional + hill * 0.5;
-  if (d > 66) h -= (d - 66) * 0.6;
-  return Math.max(h, -1.6);
-}
 function ruinsHeight(x, z) { return ruinsTerraceHeight(x, z); } // stepped terraces, stairs and walls: see terrain-visuals.js
 function islandHeight(x, z) { if (G.inCave) return 0; return zoneHeightMod(x, z, baseIslandHeight(x, z)); } // the natural terrain plus the levelled pads under the areas and the cliff plateau (zones.js)
 function baseIslandHeight(x, z) { return G.map === "ruins" ? ruinsHeight(x, z) : forestHeight(x / MAP_S, z / MAP_S); } // forest: the same island shape, stretched. ruins: terrace radii are scaled inside terrain-visuals.js
@@ -182,6 +175,15 @@ function softHide(obj) {
   if (obj.userData.softHidden) return;
   obj.userData.softHidden = true;
   obj.traverse((o) => { if (o.isLight) o.intensity = 0; else if (o.isMesh) o.visible = false; });
+}
+// A soft additive halo for pickups. It used to be a PointLight: the whole scene then carried ~38 point lights (every lit pixel pays for
+// every light, so weak GPUs crawled) and showing / hiding a part behind a lock (the research station locker) changed the light count, which
+// makes three.js recompile EVERY shader: a freeze of seconds ("Page unresponsive"). A halo is just a cheap transparent mesh.
+const _haloGeo = new THREE.SphereGeometry(1, 12, 8);
+function glowHalo(color, radius, y, opacity) {
+  const m = new THREE.Mesh(_haloGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  m.scale.setScalar(radius); m.position.y = y; m.raycast = () => { };
+  return m;
 }
 function shadowify(g) { g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); return g; }
 
@@ -1073,8 +1075,7 @@ function createArtifact() {
   shardA.position.set(0.16, 0.42, 0.05); shardA.rotation.set(0.4, 0.6, 0.2);
   const shardB = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), gemMat);
   shardB.position.set(-0.14, 0.68, -0.06); shardB.rotation.set(-0.3, 0.9, 0.4);
-  const glow = new THREE.PointLight(0xffcf6b, 0.5, 2.6, 2);
-  glow.position.y = 0.55;
+  const glow = glowHalo(0xffcf6b, 0.7, 0.55, 0.22);
   g.add(base, core, shardA, shardB, glow);
   g.userData.gem = core;
   return g;
@@ -1126,8 +1127,7 @@ function createVehiclePart(idx) {
     add(new THREE.BoxGeometry(0.2, 0.05, 0.22), M(0x3d4349, 0.6, 0.5), 0, 0.17, 0);
     add(new THREE.CylinderGeometry(0.02, 0.02, 0.18, 6), M(0x1d1d1f, 0.8), 0.22, 0.4, 0, 0, 0, 0.6);
   }
-  const glow = new THREE.PointLight(0xfff0c0, 0.4, 2.2, 2);
-  glow.position.y = 0.4;
+  const glow = glowHalo(0xfff0c0, 0.55, 0.4, 0.22);
   g.add(glow);
   g.userData.gem = gem;
   g.scale.setScalar(1.35); // a little bigger so a part is easy to spot on the ground
@@ -1246,8 +1246,7 @@ function createAmmoBox() {
     bullet.position.set(-0.08 + i * 0.08, 0.27, 0);
     g.add(bullet);
   }
-  const glow = new THREE.PointLight(0xffcf6b, 0.35, 1.8, 2);
-  glow.position.y = 0.2;
+  const glow = glowHalo(0xffcf6b, 0.45, 0.2, 0.2);
   g.add(crate, band, glow);
   g.userData.gem = crate;
   return shadowify(g);
@@ -1432,8 +1431,33 @@ function phaseColor(out, time, night, dusk, day) {
   return out.copy(night);
 }
 
-function buildWorld(mapId) {
-  G.map = mapId; seed = 1337;
+// The server decides a game's world seed and the layout of its areas (select_level). ?seed=N is only a request that a server started in
+// debug mode honours (tests).
+function testSeed() {
+  const q = parseInt(new URLSearchParams(location.search).get("seed"), 10);
+  return q > 0 ? q : undefined;
+}
+// wait until the server has started a fresh run (reset + select_level answered); null if it did not answer in time
+function waitForNewRun(map, ms = 10000) {
+  return new Promise((resolve) => {
+    const t0 = performance.now();
+    const iv = setInterval(() => {
+      const v = G.view;
+      if (v && v.levelLocked && v.seed > 0 && v.clock === 0 && v.map === map && !v.gameOver) { clearInterval(iv); resolve(v); }
+      else if (performance.now() - t0 > ms) { clearInterval(iv); resolve(null); }
+    }, 40);
+  });
+}
+// Building the island is a lot of work. It is done in stages and the browser gets a breath between them (stage()), so the page never
+// freezes long enough for "Page unresponsive" and the loading spinner keeps turning. The game loop does nothing while G.menuMode is on.
+async function buildWorld(mapId, worldSeed, zoneLayout) { // zoneLayout: where the server put the areas of this game
+  const bwT0 = performance.now();
+  const stage = (label) => { if (DEBUG) console.log("[build] " + label + " +" + Math.round(performance.now() - bwT0) + "ms"); return new Promise((r) => setTimeout(r, 0)); };
+  resetIndoor();
+  G.escaping = false; G.driving = false; escapeState = null; escapeWatchers.length = 0; // (a run that ended in the car must not leave the next one driving)
+  { const eb = document.getElementById("escapeBanner"); if (eb) eb.classList.remove("show"); document.body.classList.remove("ending"); camera.fov = 62; camera.updateProjectionMatrix(); }
+  G.worldSeed = worldSeed > 0 ? Math.floor(worldSeed) : 0;
+  G.map = mapId; seed = G.worldSeed || 1337;
   MAP_S = B.map.scale = B.map.scales[mapId] || B.map.scales.forest; syncMapScale(); // the desert island is bigger than the forest one
   for (const n of nodes) scene.remove(n.mesh); nodes.length = 0;
   for (const a of artifacts) scene.remove(a.mesh); artifacts.length = 0;
@@ -1459,18 +1483,23 @@ function buildWorld(mapId) {
   if (boatSpot) { if (boatSpot.bridge) scene.remove(boatSpot.bridge.group); scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); if (boatSpot.beacon) scene.remove(boatSpot.beacon); if (boatSpot.pillar) scene.remove(boatSpot.pillar); }
   boatSpot = null;
 
-  layoutZones(mapId, baseIslandHeight); // fixed areas + levelled pads + the cliff plateau: before the terrain mesh is built (islandHeight includes them from here on)
+  layoutZones(mapId, baseIslandHeight, G.worldSeed, zoneLayout); // fixed areas + levelled pads + the cliff plateau: before the terrain mesh is built (islandHeight includes them from here on)
   const size = 150 * MAP_S, seg = Math.round(190 * MAP_S * 0.9); // ~1 m vertex spacing (was 0.83 m; finer mesh = smoother slopes)
   const geo = new THREE.PlaneGeometry(size, size, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const posAttr = geo.attributes.position;
-  const colArr = [];
-  for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i), z = posAttr.getZ(i);
-    const h = islandHeight(x, z);
-    posAttr.setY(i, h);
-    const col = terrainColor(mapId, h, x, z);
-    colArr.push(col.r, col.g, col.b);
+  await stage("layout");
+  const colArr = new Float32Array(posAttr.count * 3), CHUNK = 6000; // the ground: ~300 000 points, each needs its height and colour
+  for (let i0 = 0; i0 < posAttr.count; i0 += CHUNK) {
+    const i1 = Math.min(posAttr.count, i0 + CHUNK);
+    for (let i = i0; i < i1; i++) {
+      const x = posAttr.getX(i), z = posAttr.getZ(i);
+      const h = islandHeight(x, z);
+      posAttr.setY(i, h);
+      const col = terrainColor(mapId, h, x, z);
+      colArr[i * 3] = col.r; colArr[i * 3 + 1] = col.g; colArr[i * 3 + 2] = col.b;
+    }
+    await stage("ground " + i1);
   }
   geo.setAttribute("color", new THREE.Float32BufferAttribute(colArr, 3));
   geo.computeVertexNormals();
@@ -1499,8 +1528,11 @@ function buildWorld(mapId) {
     campSpots.push({ id: i, pos, flag: flagMesh, tent: tentMesh, fire: fireLight });
   }
 
+  await stage("camps");
   buildCaves(mapId); // the three caves, far from the island
+  await stage("caves");
   buildZones(mapId); // landmarks: wreck, camp, wreckage, settlement, stone circle, sealed cave entrances
+  await stage("areas");
   player = createPlayer();
   const startH = islandHeight(10, 18);
   player.position.set(10, startH, 18);
@@ -1523,6 +1555,7 @@ function buildWorld(mapId) {
     const mesh = waterFactory(); mesh.position.set(x, h + 0.05, z);
     scene.add(mesh); nodes.push({ mesh, type: "water", pos: new THREE.Vector3(x, h, z) });
   }
+  await stage("resources");
   spawnGuards();
   if (isRuins) {
     const decor0 = decor.length;
@@ -1534,6 +1567,7 @@ function buildWorld(mapId) {
   } else {
     for (let i = 0; i < CNT(36); i++) placeDecor(5 * MAP_S, 70 * MAP_S, createTreeReal);
   }
+  await stage("scenery");
   const sectorOffset = rnd() * Math.PI * 2; // the five parts sit in five different directions, from near the start (battery) to far away (starter)
   for (let i = 0; i < B.parts.length; i++) {
     const pd = B.parts[i], ring = isRuins && pd.ringRuins ? pd.ringRuins : pd.ring, a0 = sectorOffset + (i / B.parts.length) * Math.PI * 2;
@@ -1578,6 +1612,7 @@ function buildWorld(mapId) {
     }
   }
 
+  await stage("pickups");
   buildStoryWorld(mapId); // days 4-6 clues (footprints, branches, fences, carcasses): shown day by day
   let bx = 0, bz = 60 * MAP_S, bFound = false;
   if (ZN.vehicle) { bx = ZN.vehicle.x; bz = ZN.vehicle.z; bFound = true; }
@@ -1599,8 +1634,11 @@ function buildWorld(mapId) {
   const bPillar = createExitPillar(); bPillar.position.copy(bPos); scene.add(bPillar);
   boatSpot = { pos: bPos, frame: bFrame, boat: bBoat, beacon: bBeacon, pillar: bPillar };
   boatSpot.bridge = buildCauseway(bPos); // the road out of the island
+  await stage("vehicle");
   buildScatter(mapId);
-  const hutClear = placeHuts(); // after the rocks exist (so huts avoid them), before the grass pass (so it keeps off the footprints)
+  await stage("rocks and grass");
+  const hutClear = placeHuts();
+  await stage("huts"); // after the rocks exist (so huts avoid them), before the grass pass (so it keeps off the footprints)
   enhanceTerrain({
     THREE, scene, island, islandHeight, pathFactor, fbm, smooth01, mapId, scatter, sun, hemi, camera, ocean, nodes, pillarSpots, woodCharges: B.wood.chargesPerTree, artifacts, campSpots,
     extraClear: [gunPickup && gunPickup.pos, ...ammoBoxes.map((a) => a.pos), boatSpot && boatSpot.pos, ...hutClear, ...zoneClearPoints()].filter(Boolean)
@@ -1858,6 +1896,61 @@ function triggerHitFeedback(amount) {
 }
 
 const AIM_SHOULDER = 0.75, AIM_RISE = 0.45, AIM_LOOK_UP = 0.5; // metres
+// ── Interior view ─────────────────────────────────────────────────────────────────────────────────────────
+// Inside a hut, the research station, the hunter's cabin or the buried library the third-person camera used to hang outside the walls
+// (all you saw was the outside of a wall). Now the camera is kept inside the room and raised so the whole room can be seen, the roof is
+// hidden, and an EXIT arrow marks the doorway.
+function indoorAt(px, pz, py) {
+  for (const b of ZN.indoor) {
+    const dx = px - b.x, dz = pz - b.z, c = Math.cos(b.yaw), sn = Math.sin(b.yaw), lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+    if (Math.abs(lx) < b.hw - 0.05 && lz > -b.hd + 0.05 && lz < b.hd - 0.25 && Math.abs(py - islandHeight(b.x, b.z)) < 3) return b;
+  }
+  const HZ = B.huts.size;
+  for (const h of hutsInfo()) {
+    const dx = px - h.x, dz = pz - h.z, c = Math.cos(h.yaw), sn = Math.sin(h.yaw), lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+    if (Math.abs(lx) < HZ.w / 2 - 0.15 && lz > -HZ.d / 2 + 0.05 && lz < HZ.d / 2 - 0.3 && Math.abs(py - h.h) < 2.2) {
+      const door = { x: h.x + Math.sin(h.yaw) * (HZ.d / 2 + 0.2), z: h.z + Math.cos(h.yaw) * (HZ.d / 2 + 0.2) };
+      return { x: h.x, z: h.z, yaw: h.yaw, hw: HZ.w / 2 - 0.2, hd: HZ.d / 2 - 0.2, door, out: { x: Math.sin(h.yaw), z: Math.cos(h.yaw) }, roofs: [], hides: [] };
+    }
+  }
+  return null;
+}
+const INDOOR = { cur: null, blend: 0, shown: null };
+function updateIndoor(dt) { // called once a frame before the camera: who we are inside of, the blend factor, roofs
+  const p = player.position, now = (!G.inCave && !G.escaping) ? indoorAt(p.x, p.z, p.y) : null;
+  if (now) INDOOR.cur = now;
+  INDOOR.blend += ((now ? 1 : 0) - INDOOR.blend) * (1 - Math.exp(-9 * Math.min(dt, 0.1)));
+  if (INDOOR.blend < 0.01 && !now) INDOOR.blend = 0;
+  const shown = now || (INDOOR.blend > 0.3 ? INDOOR.cur : null); // roofs come back only once the camera has left the room
+  if (INDOOR.shown !== shown) {
+    if (INDOOR.shown) { for (const o of INDOOR.shown.roofs) o.visible = true; for (const o of INDOOR.shown.hides) o.visible = true; }
+    if (shown) { for (const o of shown.roofs) o.visible = false; for (const o of shown.hides) o.visible = false; }
+    INDOOR.shown = shown;
+  }
+  return now;
+}
+function resetIndoor() {
+  if (INDOOR.shown) { for (const o of INDOOR.shown.roofs) o.visible = true; for (const o of INDOOR.shown.hides) o.visible = true; }
+  INDOOR.cur = null; INDOOR.blend = 0; INDOOR.shown = null;
+  const e = document.getElementById("exitHint"); if (e) e.style.display = "none";
+}
+const _exitV = new THREE.Vector3();
+function updateExitHint(now) {
+  const el = document.getElementById("exitHint"); if (!el) return;
+  if (!now || INDOOR.blend < 0.5 || !player) { if (el.style.display !== "none") el.style.display = "none"; return; }
+  const d = now.door, w = innerWidth, h = innerHeight;
+  _exitV.set(d.x, player.position.y + 1.6, d.z).project(camera);
+  let sx = (_exitV.x * 0.5 + 0.5) * w, sy = (-_exitV.y * 0.5 + 0.5) * h, arrow = "\u25BC ", tail = "";
+  const behind = _exitV.z > 1 || _exitV.z < -1;
+  if (behind) { sx = w - sx; sy = h * 0.5; }
+  const padX = 70, padY = 90;
+  if (behind || sx < padX || sx > w - padX || sy < padY || sy > h - padY) { // off screen: stick to the edge it lies beyond
+    const left = sx < w * 0.5;
+    sx = Math.min(w - padX, Math.max(padX, sx)); sy = Math.min(h - padY, Math.max(padY, sy));
+    arrow = ""; tail = ""; el.textContent = (left ? "\u25C0 " : "") + "EXIT" + (left ? "" : " \u25B6"); el.style.left = sx + "px"; el.style.top = sy + "px"; el.style.transform = "translate(-50%, -50%)"; el.style.display = "block"; return;
+  }
+  el.textContent = arrow + "EXIT" + tail; el.style.left = sx + "px"; el.style.top = (sy - 18) + "px"; el.style.transform = "translate(-50%, -50%)"; el.style.display = "block";
+}
 function updateCamera() {
   const targetFov = G.sprintingNow ? 70 : 62;
   const nowF = performance.now(), dtF = Math.min(0.1, (nowF - (G.fovT || nowF)) / 1000); G.fovT = nowF;
@@ -1866,6 +1959,16 @@ function updateCamera() {
   let camX = player.position.x - Math.sin(G.yaw) * Math.cos(G.pitch) * distance;
   let camZ = player.position.z - Math.cos(G.yaw) * Math.cos(G.pitch) * distance;
   let camY = player.position.y - (G.jumpY || 0) * 0.6 + height + Math.sin(G.pitch) * distance * 0.6 + 1.2;
+  { // indoors: keep the camera inside the walls, a little higher, looking down into the room
+    const inNow = updateIndoor(dtF), b = INDOOR.cur;
+    if (b && INDOOR.blend > 0.001) {
+      const c = Math.cos(b.yaw), sn = Math.sin(b.yaw), dx = camX - b.x, dz = camZ - b.z, lx = dx * c - dz * sn, lz = dx * sn + dz * c, m = 0.45;
+      const cx = Math.max(-b.hw + m, Math.min(b.hw - m, lx)), cz = Math.max(-b.hd + m, Math.min(b.hd - m, lz));
+      const wx = b.x + cx * c + cz * sn, wz = b.z - cx * sn + cz * c, wy = Math.max(camY, player.position.y + 2.7);
+      camX += (wx - camX) * INDOOR.blend; camZ += (wz - camZ) * INDOOR.blend; camY += (wy - camY) * INDOOR.blend;
+    }
+    updateExitHint(inNow);
+  }
   if (G.inCave) { const pc = caveCameraPull(player.position.x, player.position.z, camX, camZ); camX = pc[0]; camZ = pc[1]; camY = Math.min(camY, caveHeight() - 0.3); } // tunnels are tight: pull the camera in, keep it under the ceiling
   const now = performance.now();
   if (G.shakeUntil && now < G.shakeUntil) {
@@ -2083,8 +2186,8 @@ function updateInteraction() {
   G.nearBoat = null; G.nearBoatSpot = null;
   if (boatSpot) {
     const bd = player.position.distanceTo(boatSpot.pos);
-    if (G.view && G.view.boatBuilt) { if (bd < 2.6) G.nearBoat = boatSpot; }
-    else if (bd < 3) G.nearBoatSpot = boatSpot;
+    if (G.view && G.view.boatBuilt) { if (bd < 5) G.nearBoat = boatSpot; }
+    else if (bd < 5.5) G.nearBoatSpot = boatSpot;
   }
 
   const promptEl = document.getElementById("prompt");
@@ -2100,7 +2203,7 @@ function updateInteraction() {
     promptEl.textContent = G.nearAmmo.label ? (typeof G.nearAmmo.label === "function" ? G.nearAmmo.label() : G.nearAmmo.label) : G.nearAmmo.isWardenCache ? "[E] Open Warden's Cache (+" + G.nearAmmo.amount + ")" : "[E] Pick Up Ammo (+5)";
     promptEl.style.display = "block";
   } else if (G.nearBoat) {
-    promptEl.textContent = "[E] Get in and drive away";
+    promptEl.textContent = isTouch ? "Tap E to get in and drive out" : "[E] Get in and drive out";
     promptEl.style.display = "block";
   } else if (G.nearNode) {
     const label = { wood: "Gather Wood", food: "Gather Food", water: "Collect Water" }[G.nearNode.type];
@@ -2113,7 +2216,8 @@ function updateInteraction() {
   } else if (G.nearBoatSpot && G.view) {
     const found = G.view.artifactsFound, total = G.view.artifactsTotal;
     const ready = found >= total && G.view.hasFuel;
-    promptEl.textContent = ready ? "[B] Build the car \u2014 ready!" : "[B] Build the car (parts " + found + "/" + total + ", fuel " + (G.view.hasFuel ? 1 : 0) + "/1)";
+    const key = isTouch ? "Tap E" : "[E]";
+    promptEl.textContent = ready ? key + " Build the car \u2014 everything is here!" : "The car needs: parts " + found + "/" + total + ", fuel " + (G.view.hasFuel ? 1 : 0) + "/1";
     promptEl.style.display = "block";
   } else {
     promptEl.style.display = "none";
@@ -3125,12 +3229,13 @@ function meleeAttack() {
 }
 
 const DESERT_HAZE = new THREE.Color(0xe8cfa2), DAY_COL = new THREE.Color(0x9fd1ff), DUSK_COL = new THREE.Color(0xf0955c), NIGHT_COL = new THREE.Color(0x050914), STORM_COL = new THREE.Color(0x2b3038);
-const CAVE_BG = new THREE.Color(B.caves.sky.fogColor);
+const CAVE_BG = new THREE.Color(B.caves.sky.fogColor), CAVE_BG_FOREST = new THREE.Color(B.caves.skyForest.fogColor);
 const WARDEN_TINT = new THREE.Color(...B.warden.fxHunt.atmos.tint);
 function caveSky() { // inside a cave: no sky, no sun, a little ambient so the walls are barely there; the flashlight and torch do the rest
-  scene.background = CAVE_BG; scene.fog.color.copy(CAVE_BG); scene.fog.density = B.caves.sky.fogDensity;
+  const SKY = G.map === "forest" ? B.caves.skyForest : B.caves.sky, BG = G.map === "forest" ? CAVE_BG_FOREST : CAVE_BG;
+  scene.background = BG; scene.fog.color.copy(BG); scene.fog.density = SKY.fogDensity;
   skyDome.visible = false; rain.visible = false; setOutdoorsVisible(false);
-  sun.intensity = 0; fill.intensity = 0; hemi.intensity = B.caves.sky.hemi; sun.position.set(0, -50, 12); sun.target.position.copy(player.position);
+  sun.intensity = 0; fill.intensity = 0; hemi.intensity = SKY.hemi; sun.position.set(0, -50, 12); sun.target.position.copy(player.position);
 }
 function updateSky(dt) {
   if (G.inCave && player) { caveSky(); return; }
@@ -3274,8 +3379,10 @@ function updatePartsPanel() {
   if (isTouch) { // phones: the list is a centred card opened with the 📋 button (it used to sit over the joystick); tap it to close
     Object.assign(partsPanel.style, { left: "50%", right: "auto", top: "8%", transform: "translateX(-50%)", width: "min(340px, 90vw)", maxHeight: "80vh", overflow: "auto", pointerEvents: "auto", zIndex: "40", background: "rgba(10,14,12,.92)" });
   } else { // on the left, right under the health / stamina / hunger / thirst box (or under the tutorial objectives while they are showing)
+    const nowMs = performance.now(); if (nowMs - (partsPanel._posAt || 0) < 300) { /* position refreshed 3x a second is plenty */ } else { partsPanel._posAt = nowMs;
     const obj = document.getElementById("objective"), anchor = obj && obj.style.display !== "none" && obj.getBoundingClientRect().height > 0 ? obj : document.getElementById("stats");
     if (anchor) { const r = anchor.getBoundingClientRect(); partsPanel.style.left = Math.round(r.left) + "px"; partsPanel.style.right = "auto"; partsPanel.style.width = Math.round(r.width) + "px"; partsPanel.style.top = Math.round(r.bottom + 10) + "px"; partsPanel.style.maxHeight = Math.max(120, innerHeight - r.bottom - 90) + "px"; partsPanel.style.overflow = "hidden"; }
+    }
   }
   const items = v.items || [], found = v.foundArtifactIds || [], notes = (B.zones.text.notes[G.map] || {});
   const key = found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {});
@@ -3300,8 +3407,8 @@ function trySolve(key, code) { // the SERVER checks the code: wait (up to 1.4 s)
     const t0 = performance.now(); G.lastError = null; send({ type: "action", action: { type: "solve_code", key, code } });
     const iv = setInterval(() => {
       const ok = G.view && (G.view.items || []).includes("solved-" + key);
-      if (ok || (G.lastError && G.lastError.at > t0) || performance.now() - t0 > 1400) { clearInterval(iv); res(!!ok); }
-    }, 80);
+      if (ok || (G.lastError && G.lastError.at > t0) || performance.now() - t0 > 6000) { clearInterval(iv); res(!!ok); }
+    }, 40);
   });
 }
 function openCode(title, check, onOk, onBad) {
@@ -3316,13 +3423,15 @@ function openCode(title, check, onOk, onBad) {
   const btn = (txt, fn) => { const b = document.createElement("button"); b.textContent = txt; b.style.cssText = "background:#222a2c;color:#eee;border:1px solid #556;border-radius:8px;padding:6px 14px;font-size:16px;cursor:pointer"; b.addEventListener("click", fn); return b; };
   for (let i = 0; i < 3; i++) { const col = document.createElement("div"); const num = document.createElement("div"); num.style.cssText = "font:700 34px ui-monospace,monospace;margin:4px 0"; num.textContent = "0"; els.push(num); col.append(btn("\u25B2", () => { digits[i] = (digits[i] + 1) % 10; num.textContent = digits[i]; }), num, btn("\u25BC", () => { digits[i] = (digits[i] + 9) % 10; num.textContent = digits[i]; })); row.appendChild(col); }
   const close = () => { G.codeOpen = false; ov.remove(); window.removeEventListener("keydown", onKey, true); if (!isTouch && !G.paused) renderer.domElement.requestPointerLock(); };
-  let busy = false;
+  let busy = false, enterBtn = null;
   const submit = async () => {
     if (busy) return; busy = true;
+    if (enterBtn) { enterBtn.textContent = "Checking…"; enterBtn.disabled = true; } // the server is asked: show that something is happening
     const ok = await check(digits.join("")); busy = false;
+    if (enterBtn) { enterBtn.textContent = "Enter"; enterBtn.disabled = false; }
     if (ok) { close(); onOk(); } else { onBad(); box.animate([{ transform: "translateX(-8px)" }, { transform: "translateX(8px)" }, { transform: "translateX(0)" }], { duration: 220 }); }
   };
-  const act = document.createElement("div"); act.style.cssText = "display:flex;gap:10px;justify-content:center"; act.append(btn("Enter", submit), btn("Close", close)); box.appendChild(act); ov.appendChild(box); document.body.appendChild(ov);
+  const act = document.createElement("div"); act.style.cssText = "display:flex;gap:10px;justify-content:center"; enterBtn = btn("Enter", submit); act.append(enterBtn, btn("Close", close)); box.appendChild(act); ov.appendChild(box); document.body.appendChild(ov);
   let cur = 0;
   const onKey = (e) => { // number keys type digits in order; arrows change the selected digit
     e.stopPropagation(); e.preventDefault(); const k = e.key;
@@ -3436,7 +3545,7 @@ function updateHud() {
     showScreen("screen-gameover");
     const titleEl = document.getElementById("overlayTitle");
     const byWarden = G.deathByWarden; // latched on the first game-over frame
-    titleEl.textContent = v.win ? "You Survived!" : byWarden ? "Killed by the Hollow Warden" : "Game Over";
+    titleEl.textContent = v.win ? "You Escaped the Island!" : byWarden ? "Killed by the Hollow Warden" : "Game Over";
     titleEl.style.color = v.win ? "var(--accent)" : "var(--danger)";
     document.getElementById("overlayText").textContent = v.win
       ? (v.message || "You made it off Castaway Isle.")
@@ -3750,6 +3859,8 @@ function triggerInteract() {
     sfxPickup();
   } else if (G.nearBoat) {
     startDrive();
+  } else if (G.nearBoatSpot) {
+    triggerBuild();
   } else if (G.nearNode) {
     const node = G.nearNode;
     const stamina = G.view ? G.view.stamina : 100;
@@ -3859,17 +3970,55 @@ function buildCauseway(pos) {
   for (let z = 6; z < L; z += 14) for (const s of [-1, 1]) add(box(1.3, 4.2, 1.3), pier, s * (W / 2 - 0.7), -1.9, z); // piers standing in the water
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2a0 }));
   for (let z = 14; z < L; z += 28) for (const s of [-1, 1]) { add(box(0.12, 3.0, 0.12), post, s * (W / 2 - 0.1), 2.0, z); const b = bulb.clone(); b.position.set(s * (W / 2 - 0.1), 3.6, z); g.add(b); }
-  const gate = new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.55, side: THREE.DoubleSide });       // the far gate: you are out
-  for (const s of [-1, 1]) add(box(0.9, 8, 0.9), post, s * (W / 2 + 0.6), 4, L); add(box(W + 3, 0.9, 0.9), post, 0, 8.2, L);
-  const portal = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.4, 8), gate); portal.position.set(0, 4, L); g.add(portal);
+  const wallS = L - B.vehicle.wallBefore, wall = buildBarrier(g, W, wallS), R = B.vehicle.landRadius;
+  buildSafeLand(g, L + R - 6, R);
   scene.add(g);
-  return { group: g, dir, length: L, width: W, start: pos.clone() };
+  return { group: g, dir, length: L, width: W, start: pos.clone(), wallS, wall, endS: L + 30, landS: L - 4 };
+}
+// the barrier across the road: stone blocks with glowing cracks. The car has to hit it fast enough; then every block flies apart.
+function buildBarrier(g, W, z) {
+  const stoneA = new THREE.MeshStandardMaterial({ color: 0x7a746a, roughness: 1 }), stoneB = new THREE.MeshStandardMaterial({ color: 0x5c5850, roughness: 1 });
+  const glow = new THREE.MeshBasicMaterial({ color: 0xff8a2a }), red = new THREE.MeshBasicMaterial({ color: 0xd8342a }), white = new THREE.MeshBasicMaterial({ color: 0xf1ede2 });
+  const cols = 8, rows = 6, bw = (W + 2.2) / cols, bh = 1.15, bd = 1.4, bricks = [];
+  const geo = new THREE.BoxGeometry(bw * 0.96, bh * 0.95, bd);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const m = new THREE.Mesh(geo, (r + c) % 2 ? stoneA : stoneB);
+    m.position.set((c - (cols - 1) / 2) * bw, 0.45 + bh / 2 + r * bh, z); m.castShadow = true; m.receiveShadow = true; g.add(m);
+    bricks.push({ mesh: m, vx: 0, vy: 0, vz: 0, sx: 0, sy: 0, sz: 0, gone: false });
+  }
+  const crack = new THREE.BoxGeometry(0.1, 1.7, 0.06); // glowing cracks on the face the car sees (local -Z side)
+  const cracks = [];
+  for (let i = 0; i < 9; i++) { const m = new THREE.Mesh(crack, glow); m.position.set(-(W / 2) + 0.4 + i * ((W - 0.8) / 8), 1.2 + (i % 3) * 1.8, z - bd / 2 - 0.04); m.rotation.z = (i % 2 ? 0.35 : -0.3); g.add(m); cracks.push(m); }
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(W * 0.7, 0.9, 0.1), red); sign.position.set(0, rows * bh + 1.1, z - bd / 2 - 0.1); g.add(sign); // a red band on top
+  for (const s of [-1, 1]) for (let k = 0; k < 6; k++) { const cone = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.0, 8), k % 2 ? red : white); cone.position.set(s * (W / 2 - 0.5), 0.95, z - 6 - k * 5); g.add(cone); } // warning cones along the last stretch
+  return { z, bricks, cracks, broken: false, hintAt: 0, bd };
+}
+// the safe island at the end of the road: sand, grass, palms, rocks, a campfire and a beacon
+function buildSafeLand(g, zc, R) {
+  const M = (c, r = 1) => new THREE.MeshStandardMaterial({ color: c, roughness: r, flatShading: true });
+  const sand = M(0xe6d699), grass = M(0x5aa845), trunk = M(0x7a5a36), leaf = M(0x3f9a3a), rock = M(0x8c8f8a);
+  const add = (geo, mat, x, y, z, parent = g) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  add(new THREE.CylinderGeometry(R, R + 3, 2.4, 32), sand, 0, -0.7, zc);          // top at y = 0.5, a little above the road
+  add(new THREE.CylinderGeometry(R * 0.7, R * 0.78, 0.12, 28), grass, 0, 0.5, zc);
+  for (let i = 0; i < 10; i++) { // palms around the edge (the road side stays open)
+    const a = Math.PI * 0.18 + (i / 9) * Math.PI * 1.64, rr = R * (0.55 + (i % 3) * 0.1), x = Math.sin(a) * rr, z = zc + Math.cos(a) * rr * 0.9 + 6;
+    const t = add(new THREE.CylinderGeometry(0.16, 0.26, 4.6, 7), trunk, x, 2.8, z); t.rotation.z = (i % 2 ? 0.18 : -0.18);
+    for (let k = 0; k < 6; k++) { const l = add(new THREE.ConeGeometry(0.5, 3.0, 5), leaf, x + Math.cos(k) * 1.1, 5.1, z + Math.sin(k) * 1.1); l.rotation.set(Math.sin(k) * 1.2, 0, Math.cos(k) * 1.2); }
+  }
+  for (let i = 0; i < 7; i++) { const a = i * 2.3, o = add(new THREE.DodecahedronGeometry(0.7 + (i % 3) * 0.35, 0), rock, Math.sin(a) * R * 0.62, 0.8, zc + Math.cos(a) * R * 0.62 + 4); o.rotation.set(i, i * 2, 0); }
+  const fire = new THREE.Group(); fire.position.set(R * 0.28, 0.55, zc + 6); g.add(fire); // a campfire: logs and flames (no light, so nothing recompiles)
+  for (let i = 0; i < 4; i++) add(new THREE.CylinderGeometry(0.1, 0.12, 1.3, 6), trunk, Math.cos(i * 1.6) * 0.35, 0.15, Math.sin(i * 1.6) * 0.35, fire).rotation.set(1.2, i * 1.6, 0);
+  for (const [r, h, c] of [[0.45, 1.3, 0xff5a1a], [0.3, 1.0, 0xff9a2a], [0.17, 0.7, 0xffe08a]]) add(new THREE.ConeGeometry(r, h, 8), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.85 }), 0, 0.35 + h / 2, 0, fire);
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 60, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false }));
+  beacon.position.set(0, 30, zc); g.add(beacon); // a light you can see from the road
+  add(new THREE.BoxGeometry(2.4, 1.3, 0.05), new THREE.MeshBasicMaterial({ color: 0x4bd0ff }), -R * 0.25 + 1.2, 6.4, zc + 5);
+  add(new THREE.CylinderGeometry(0.06, 0.06, 7, 6), trunk, -R * 0.25, 3.5, zc + 5);
 }
 // driving out: W / S accelerate and brake, A / D steer, along the causeway to the gate
-const DRV = { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: 62 };
+const DRV = { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: 62, shake: 0 };
 function startDrive() {
   if (!boatSpot || !boatSpot.bridge || G.escaping) return;
-  G.escaping = true; G.driving = true; Object.assign(DRV, { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: camera.fov });
+  G.escaping = true; G.driving = true; Object.assign(DRV, { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: camera.fov, shake: 0 });
   if (player) player.visible = false; if (boatSpot.pillar) boatSpot.pillar.visible = false; // the exit light would blind the camera
   showHint(B.vehicle.text.drive); sfxBuild();
 }
@@ -3878,30 +4027,73 @@ function updateDrive(dt) {
   const V = B.vehicle, k = G.keys, car = boatSpot.boat, d = br.dir;
   let fwd = k["w"] || k["arrowup"], back = k["s"] || k["arrowdown"], steer = (k["d"] || k["arrowright"] ? 1 : 0) - (k["a"] || k["arrowleft"] ? 1 : 0);
   if (isTouch) { if (-joystickVec.y > 0.3) fwd = true; if (-joystickVec.y < -0.3) back = true; if (Math.abs(joystickVec.x) > 0.2) steer = Math.sign(joystickVec.x); }
-  if (DRV.done) { fwd = true; steer = 0; } // the car keeps rolling once you reach the gate
+  const arriving = DRV.s >= br.landS; // on the safe island: the car brakes by itself and the game ends when it has stopped
+  if (arriving) { fwd = false; back = false; steer = 0; DRV.v = Math.max(0, DRV.v - 10 * dt); }
   if (fwd) DRV.v += V.accel * dt; else if (back) DRV.v -= V.brake * dt; else DRV.v -= Math.sign(DRV.v) * Math.min(Math.abs(DRV.v), 3 * dt);
   DRV.v = THREE.MathUtils.clamp(DRV.v, -4, V.maxSpeed);
   const lim = br.width / 2 - 1.25; DRV.lat = THREE.MathUtils.clamp(DRV.lat + steer * THREE.MathUtils.clamp(DRV.v / 6, 0, 1) * V.steer * dt, -lim, lim);
   DRV.yawOff += (steer * 0.2 * THREE.MathUtils.clamp(DRV.v / 8, 0, 1) - DRV.yawOff) * Math.min(1, dt * 5);
   DRV.s = Math.max(0, DRV.s + DRV.v * dt);
+  const wall = br.wall, front = 2.4; // the car's nose is about 2.4 m ahead of its centre
+  if (!wall.broken && DRV.s + front >= wall.z - wall.bd / 2) {
+    if (DRV.v >= V.breakSpeed) breakBarrier(br);
+    else { // too slow: it stops against the wall
+      DRV.s = wall.z - wall.bd / 2 - front; if (DRV.v > 0) DRV.v = -1.5;
+      const nowH = performance.now(); if (nowH > wall.hintAt) { wall.hintAt = nowH + 2500; showHint(V.text.wall); sfxDenied(); }
+    }
+  }
+  updateBarrierDebris(wall, dt);
   const rx = -d.z, rz = d.x, x = br.start.x + d.x * DRV.s + rx * DRV.lat, z = br.start.z + d.z * DRV.s + rz * DRV.lat;
-  const bump = Math.sin(performance.now() / 1000 * 22) * 0.015 * THREE.MathUtils.clamp(DRV.v / 10, 0, 1), y = Math.max(0.45, islandHeight(x, z)) + bump; // the road is flat; on the beach follow the ground
+  const bump = Math.sin(performance.now() / 1000 * 22) * 0.015 * THREE.MathUtils.clamp(DRV.v / 10, 0, 1), y = (DRV.s > br.length - 8 ? 0.6 : Math.max(0.45, islandHeight(x, z))) + bump; // the road is flat; on the beach follow the ground; the safe island is a little higher
   car.visible = true; boatSpot.frame.visible = false; car.position.set(x, y, z); car.rotation.y = Math.atan2(d.x, d.z) + DRV.yawOff;
   for (const w of car.userData.car.wheelSpin) w.rotation.x += DRV.v * dt / 0.43;
   camera.position.set(x - d.x * 9 + rx * DRV.lat * 0.4, y + 3.5, z - d.z * 9 + rz * DRV.lat * 0.4); camera.lookAt(x + d.x * 6, y + 1.2, z + d.z * 6);
+  if (DRV.shake > 0) { DRV.shake = Math.max(0, DRV.shake - dt); const a = DRV.shake * 1.1; camera.position.x += (Math.random() - 0.5) * a; camera.position.y += (Math.random() - 0.5) * a; } // the crash shakes the view
   const fov = 62 + Math.abs(DRV.v) * 0.45; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
   const now = performance.now(); if (now > DRV.nextSnd) { DRV.nextSnd = now + 110; playTone({ freq: 58 + Math.abs(DRV.v) * 4.2, type: "sawtooth", duration: 0.13, gain: 0.05 }); }
-  if (!DRV.done && DRV.s >= br.length - 4) { // through the gate: you are out
-    DRV.done = true; pulseHitFlash(0.5, 900);
-    setTimeout(() => {
-      send({ type: "action", action: { type: "board_boat" } });
-      setTimeout(() => { // the server did not end the game: try once more, then bring you back to the car (so the game can never hang on the road)
-        if (G.view && G.view.gameOver) return;
-        send({ type: "action", action: { type: "board_boat" } });
-        setTimeout(() => { if (G.view && G.view.gameOver) return; endDrive(); showHint(G.spectator ? "Another tab holds this game: use Play in this tab instead." : "The road is blocked. Try again."); }, 1500);
-      }, 1500);
-    }, 700);
+  if (!DRV.done && arriving && DRV.v <= 0.15) finishEscape(); // stopped on safe land: you made it
+}
+function breakBarrier(br) { // the car hits the barrier fast enough: every block flies apart
+  const wall = br.wall; wall.broken = true;
+  for (const b of wall.bricks) {
+    const p = b.mesh.position, sp = Math.max(DRV.v, 12);
+    b.vz = sp * (0.7 + Math.random() * 0.6); b.vx = p.x * 1.4 + (Math.random() - 0.5) * 6; b.vy = 3 + Math.random() * 7 + Math.max(0, p.y - 0.45) * 0.8;
+    b.sx = (Math.random() - 0.5) * 12; b.sy = (Math.random() - 0.5) * 12; b.sz = (Math.random() - 0.5) * 12;
   }
+  for (const c of wall.cracks) c.visible = false;
+  DRV.v *= 0.8; DRV.shake = 0.7; pulseHitFlash(0.55, 450);
+  playNoiseBurst({ duration: 0.7, filterType: "lowpass", freq: 900, q: 0.6, gain: 0.55 }); playTone({ freq: 140, type: "sawtooth", duration: 0.6, gain: 0.35, slideTo: 40 });
+  showHint(B.vehicle.text.crash);
+}
+function updateBarrierDebris(wall, dt) {
+  if (!wall.broken) return;
+  for (const b of wall.bricks) {
+    if (b.gone) continue;
+    const m = b.mesh; b.vy -= 22 * dt;
+    m.position.x += b.vx * dt; m.position.y += b.vy * dt; m.position.z += b.vz * dt;
+    m.rotation.x += b.sx * dt; m.rotation.y += b.sy * dt; m.rotation.z += b.sz * dt;
+    if (m.position.y < 0.9 && b.vy < 0 && Math.abs(m.position.x) < B.vehicle.bridgeWidth / 2 + 0.3) { m.position.y = 0.9; b.vy *= -0.3; b.vx *= 0.7; b.vz *= 0.7; b.sx *= 0.5; b.sy *= 0.5; b.sz *= 0.5; } // bounce on the road
+    if (m.position.y < -8) { m.visible = false; b.gone = true; }
+  }
+}
+// the ending: the car has stopped on safe land
+function finishEscape() {
+  DRV.done = true; pulseHitFlash(0.35, 900); sfxVictory();
+  document.body.classList.add("ending"); // the HUD panels fade away behind the message
+  const el = document.getElementById("escapeBanner"); if (el) el.classList.add("show");
+  setTimeout(() => {
+    send({ type: "action", action: { type: "board_boat" } });
+    setTimeout(() => { // the server did not end the game: try once more, then bring you back to the car (so the game can never hang on the road)
+      if (G.view && G.view.gameOver) return;
+      send({ type: "action", action: { type: "board_boat" } });
+      setTimeout(() => {
+        if (G.view && G.view.gameOver) return;
+        if (el) el.classList.remove("show");
+        document.body.classList.remove("ending");
+        endDrive(); showHint(G.spectator ? "Another tab holds this game: use Play in this tab instead." : "Could not finish the escape. Try again.");
+      }, 1500);
+    }, 1500);
+  }, 2600);
 }
 function endDrive() {
   G.escaping = false; G.driving = false; camera.fov = DRV.fov; camera.updateProjectionMatrix();
@@ -4198,14 +4390,16 @@ document.getElementById("menuNewGame").addEventListener("click", () => showScree
 // Continue: the server keeps the run (day, parts, items, Warden stage), so a refresh / a new tab / a dropped connection can pick it up again.
 // The world is rebuilt the same way for the same map; things that only live in the browser (flashlight, torch, spade) have to be found again.
 function continueRun() {
-  const v = G.view; if (!v || !v.levelLocked || v.gameOver || G.spectator) return;
-  deathSoundPlayed = false; G.level = v.level;
-  buildWorld(v.map); setMenuMode(false); resetExploration();
-  G.inv = null; G.sprintingNow = false; G.vel = null; G.relYaw = 0; resetRunStats();
-  document.getElementById("overlay").classList.add("hidden"); document.getElementById("app").classList.add("playing");
+  const v = G.view; if (!v || !v.levelLocked || v.gameOver || G.spectator || loadingBusy) return;
   if (!isTouch) renderer.domElement.requestPointerLock();
-  if (!started) { started = true; animate(); }
-  lastDay = v.day;
+  runWithLoader(async () => {
+    deathSoundPlayed = false; G.level = v.level;
+    await buildWorld(v.map, v.seed, v.layout); setMenuMode(false); resetExploration();
+    G.inv = null; G.sprintingNow = false; G.vel = null; G.relYaw = 0; resetRunStats();
+    document.getElementById("overlay").classList.add("hidden"); document.getElementById("app").classList.add("playing");
+    if (!started) { started = true; animate(); }
+    lastDay = v.day;
+  });
 }
 function takeSeat() { send({ type: "join", playerId: playerId() }); } // the newest join takes the single player seat, so this tab becomes the player
 const continueBtn = document.getElementById("menuContinue");
@@ -4279,6 +4473,15 @@ document.getElementById("breathOff").addEventListener("click", () => { audioPref
 syncBreathToggle();
 document.getElementById("sensSlider").addEventListener("input", (e) => { G.sensitivity = e.target.value / 100; });
 const polish = installPolish({ THREE, camera, renderer, composer, bloomPass, scene, sun, scatter, ShaderPass, applyScatterDetail });
+try { // is the browser drawing with the CPU? (hardware acceleration switched off, or no usable GPU driver)
+  const gl = renderer.getContext(), ext = gl.getExtension("WEBGL_debug_renderer_info");
+  G.gpuName = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
+  if (/swiftshader|software|llvmpipe|basic render|microsoft basic/i.test(G.gpuName)) {
+    G.softwareGL = true;
+    if (polish.level !== "low") polish.setQuality("low");
+    console.warn("[castaway] software rendering detected (" + G.gpuName + "): graphics set to Low. Turn on hardware acceleration in the browser for a smooth game.");
+  }
+} catch { /* no renderer info: the frame-time watcher still lowers the graphics when needed */ }
 for (const lv of ["Low", "Medium", "High"]) document.getElementById("qual" + lv).addEventListener("click", () => polish.setQuality(lv.toLowerCase()));
 
 let selectedMap = null, selectedLevel = null, started = false, deathSoundPlayed = false;
@@ -4303,25 +4506,86 @@ document.querySelectorAll("#levels .pick-btn").forEach((btn) => {
     refreshBeginState();
   });
 });
+// Building the island blocks the browser for a moment, so a spinner is painted FIRST (over the menu picture, dimmed), then the world is
+// built, the shaders are compiled while the spinner is still up, and the spinner fades out once the first frames are on screen.
+// Things that would otherwise be prepared the first time they are needed (a hitch in the middle of play): every footstep / jump sound,
+// the shaders and textures of objects that are hidden until something happens (the opened locker, pickups, night creatures, the
+// Warden...), and the first frame of the post-processing chain. It all happens here, behind the loading spinner.
+async function warmUp() {
+  const yieldUi = () => new Promise((r) => setTimeout(r, 0));
+  if (DEBUG && new URLSearchParams(location.search).get("nowarm") === "1") return; // tests: compare with / without the warm-up
+  try { for (const k of footsteps.warmKeys()) { footsteps.warmOne(k); await yieldUi(); } } catch { /* no audio yet: they render on first use */ }
+  try { if (!bigTerrain) buildBigTerrain(); } catch { /* drawn on first use instead */ } // the big map's ground (half a second of work) is drawn now, not when M is first pressed
+  await yieldUi();
+  const hidden = [];
+  scene.traverse((o) => { if (!o.visible && !o.isLight) hidden.push(o); });
+  for (const o of hidden) o.visible = true; // three only prepares what is visible
+  try {
+    if (renderer.compileAsync) await renderer.compileAsync(scene, camera); else renderer.compile(scene, camera);
+    await yieldUi();
+    composer.render(); // one throw-away frame: uploads geometry / textures and builds the post-processing shaders
+  } catch { /* the first real frame does it instead */ }
+  finally { for (const o of hidden) o.visible = false; }
+}
+let loadingBusy = false;
+function runWithLoader(work) {
+  if (loadingBusy) return;
+  loadingBusy = true;
+  const el = document.getElementById("loading");
+  document.querySelectorAll("#overlay > .screen").forEach((sc) => sc.classList.add("hidden")); // only the background picture stays
+  el.classList.add("show");
+  requestAnimationFrame(() => setTimeout(async () => { // let the spinner paint before the heavy work starts
+    try {
+      await work();
+      await warmUp();
+    } catch (err) {
+      console.error("starting the game failed:", err);
+      try { // never leave the player on a blank dimmed picture: say so, then back to the new-game screen
+        const msg = el.querySelector(".msg"), keep = msg.textContent;
+        msg.textContent = "Could not start the game. Check the connection and try again.";
+        await new Promise((r) => setTimeout(r, 2200));
+        msg.textContent = keep;
+        document.getElementById("app").classList.remove("playing");
+        document.getElementById("overlay").classList.remove("hidden");
+        showScreen("screen-newgame");
+      } catch { /* nothing more to do */ }
+    } finally {
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { el.classList.remove("show"); loadingBusy = false; }, 250)));
+    }
+  }, 60));
+}
 document.getElementById("begin").addEventListener("click", () => {
-  if (!selectedMap || !selectedLevel) return;
-  deathSoundPlayed = false;
-  G.level = selectedLevel;
-  buildWorld(selectedMap);
-  setMenuMode(false);
-  startTutorial();
-  resetExploration();
-  G.inv = null; G.sprintingNow = false; G.vel = null; G.relYaw = 0;
-  resetRunStats();
-  send({ type: "reset" });
-  send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap } });
-  document.getElementById("overlay").classList.add("hidden");
-  document.getElementById("app").classList.add("playing");
-  if (!isTouch) renderer.domElement.requestPointerLock();
-  if (!started) { started = true; animate(); }
+  if (!selectedMap || !selectedLevel || loadingBusy) return;
+  if (!isTouch) renderer.domElement.requestPointerLock(); // asked now, while the click still counts as a user gesture
+  runWithLoader(async () => {
+    deathSoundPlayed = false;
+    G.level = selectedLevel;
+    send({ type: "reset" });
+    send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap, seed: testSeed() } });
+    const run = await waitForNewRun(selectedMap); // the server chooses the seed and where everything is
+    if (!run) throw new Error("the game server did not start a new run");
+    await buildWorld(selectedMap, run.seed, run.layout);
+    setMenuMode(false);
+    startTutorial();
+    resetExploration();
+    G.inv = null; G.sprintingNow = false; G.vel = null; G.relYaw = 0;
+    resetRunStats();
+    document.getElementById("overlay").classList.add("hidden");
+    document.getElementById("app").classList.add("playing");
+    if (!started) { started = true; animate(); }
+    if (G.softwareGL && !G.softwareGLTold) { G.softwareGLTold = true; setTimeout(() => showHint("Your browser is drawing with the CPU (hardware acceleration is off). Turn it on in the browser settings > System for a smooth game."), 1500); }
+  });
 });
 
-const room = new URLSearchParams(location.search).get("room") || "main";
+// every browser plays in its own room (kept in localStorage so Continue / refresh finds the same game), so several people can use one
+// server at the same time without taking each other's seat. ?room=name still picks a shared room on purpose.
+const room = new URLSearchParams(location.search).get("room") || (() => {
+  try {
+    let r = localStorage.getItem("hf:game:room");
+    if (!r) { r = "g-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); localStorage.setItem("hf:game:room", r); }
+    return r;
+  } catch { return "main"; }
+})();
 function playerId() {
   const key = "hf:game:playerId";
   let id = localStorage.getItem(key);
@@ -4604,11 +4868,25 @@ function menuLoop() { // runs until the first game starts; animate() takes over 
   menuLast = now;
   if (G.menuMode) menuFrame(dt);
 }
+// A machine that cannot keep up (frames of 100+ ms for several seconds, or hangs of seconds: Chrome then shows "Page unresponsive")
+// gets cheaper graphics automatically: High -> Medium -> Low (pixel ratio, shadows, bloom). The Settings screen can raise it again.
+const PERF = { slow: 0, ignoreUntil: 0 };
+document.addEventListener("visibilitychange", () => { PERF.ignoreUntil = performance.now() + 2000; PERF.slow = 0; }); // the first frames after a hidden tab are always long
+function watchFrameTime(rawMs, now) {
+  if (document.hidden || loadingBusy || G.paused || now < PERF.ignoreUntil || !polish) return;
+  if (rawMs > 70) PERF.slow += Math.min(rawMs, 1500); else PERF.slow = Math.max(0, PERF.slow - 40);
+  if (PERF.slow < 5000) return;
+  PERF.slow = 0; PERF.ignoreUntil = now + 3000; // let the new level settle before judging again
+  const order = ["high", "medium", "low"], at = order.indexOf(polish.level);
+  if (at >= 0 && at < order.length - 1) { polish.setQuality(order[at + 1]); showHint("Graphics lowered to keep the game smooth (Settings > Graphics)."); }
+}
 function animate() {
   requestAnimationFrame(animate);
   const now = performance.now();
-  const dt = Math.min((now - G.lastFrame) / 1000, 0.1);
+  const rawMs = now - G.lastFrame;
+  const dt = Math.min(rawMs / 1000, 0.1);
   G.lastFrame = now;
+  if (!G.menuMode) watchFrameTime(rawMs, now);
   if (G.menuMode) { menuFrame(dt); return; } // menu screens show the beach scene instead of the game world
   if (pendingCharacterKey && player && characterTemplates[pendingCharacterKey]) {
     attachCharacterModel(player, pendingCharacterKey);
@@ -4618,6 +4896,13 @@ function animate() {
   if (G.escaping) {
     if (G.driving) updateDrive(dt); else updateEscapeSequence();
     updateSky(dt);
+    updateWardenStory(dt); // its banner / flash timers must keep running (and are cleared when the game is over)
+    { const pe = document.getElementById("prompt"); if (pe && pe.style.display !== "none") pe.style.display = "none"; } // no stale "[E] get in" while driving
+    if (G.view) updateToasts(G.view); // hints and toasts keep fading while you drive
+    if (G.view && G.view.gameOver) { // the server ended the game (you escaped): show the end screen over the last view
+      const eb = document.getElementById("escapeBanner"); if (eb) eb.classList.remove("show");
+      updateHud();
+    }
     composer.render();
     return;
   }
@@ -4664,13 +4949,14 @@ function animate() {
   if (player) player.visible = !hideChar;
   const stormyNow = !!(G.view && G.view.weather === "storm");
   updateStormFeedback(stormyNow && !inShelterNow);
+  if (G.codeOpen) { G.codeSkip = (G.codeSkip || 0) + 1; }
   G.accumDt = (G.accumDt || 0) + dt;
   if (now - G.lastSync > 1000) {
     G.lastSync = now;
     if (!G.spectator) send({ type: "action", action: { type: "tick", dt: G.accumDt, sprinting: flags.sprinting, resting: flags.resting, sitting: flags.sitting, inShelter: inShelterNow, inSwamp: !!G.inMud } });
     G.accumDt = 0;
   }
-  composer.render();
+  if (!G.codeOpen || G.codeSkip % 4 === 0) composer.render(); // (keypad open: a quarter of the frames, so the panel and the keys never wait for the GPU)
 }
 
 connect();
@@ -4696,6 +4982,11 @@ if (DEBUG) {
     CAVE, vehicle: () => ({ driving: !!G.driving, s: DRV.s, v: DRV.v, done: DRV.done, pos: boatSpot && boatSpot.pos.toArray(), bridge: boatSpot && boatSpot.bridge && { dir: boatSpot.bridge.dir.toArray(), len: boatSpot.bridge.length } }),
     caves: () => ({ cave: G.inCave, flash: !!G.flashOn, has: !!G.hasFlashlight }),
     enterCave, exitCave, giveFlashlight() { G.hasFlashlight = true; G.flashOn = true; },
+    async rebuild(map, wseed) { await buildWorld(map, wseed); return G.worldSeed; },
+    indoor: () => ({ inside: !!(player && indoorAt(player.position.x, player.position.z, player.position.y)), blend: INDOOR.blend, cam: camera.position.toArray(), door: INDOOR.cur && INDOOR.cur.door, roofsHidden: INDOOR.shown ? INDOOR.shown.roofs.length : 0, exitHint: document.getElementById("exitHint").style.display, count: ZN.indoor.length }),
+    setState(o) { send({ type: "action", action: Object.assign({ type: "debug" }, o) }); },
+    setDrive(sv, vv) { Object.assign(DRV, { s: sv, v: vv || 0 }); const br = boatSpot && boatSpot.bridge; if (br && sv > br.wallS) { br.wall.broken = true; for (const b of br.wall.bricks) b.mesh.visible = false; for (const c of br.wall.cracks) c.visible = false; } },
+    drv: () => ({ s: DRV.s, v: DRV.v, done: DRV.done, wallBroken: !!(boatSpot && boatSpot.bridge && boatSpot.bridge.wall.broken), escaping: !!G.escaping, gameOver: !!(G.view && G.view.gameOver), win: !!(G.view && G.view.win), len: boatSpot && boatSpot.bridge && boatSpot.bridge.length, wallS: boatSpot && boatSpot.bridge && boatSpot.bridge.wallS, bx: boatSpot && boatSpot.pos.x, bz: boatSpot && boatSpot.pos.z }),
     zones: () => JSON.stringify({ spots: ZN.spots, entrances: ZN.entrances, anchors: Object.fromEntries(Object.entries(ZN.anchors).map(([k, v]) => [k, v.toArray()])), vehicle: ZN.vehicle }),
     parts: () => artifacts.map((a) => ({ id: a.id, name: partName(a.id), pos: a.pos.toArray(), d: Math.round(Math.hypot(a.pos.x, a.pos.z)) })),
     height: islandHeight, exit: () => boatSpot && boatSpot.pos.toArray(), nodes: () => nodes.map((n) => ({ t: n.type, x: n.pos.x, z: n.pos.z })), camps: () => campSpots.map((c) => c.pos.toArray()), pos: () => player.position.toArray(), huts: hutsInfo, pickups: () => ammoBoxes.map((a) => ({ label: typeof a.label === "function" ? a.label() : a.label, pos: a.pos.toArray(), taken: a.taken })), warden: () => radarExtra[0], wardenState: wardenDebug, send, creatures: () => creatures, camera: () => camera, setCam(fn) { G.dbgCam = fn; }, key(k) { window.dispatchEvent(new KeyboardEvent("keydown", { key: k })); window.dispatchEvent(new KeyboardEvent("keyup", { key: k })); },

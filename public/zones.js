@@ -10,10 +10,11 @@
 //   cliffClamp(pos, prevX, prevZ)   stops the player from walking up a cliff face (only the long ramp is walkable).
 // Pickups reuse the game's ammoBoxes list ({ mesh, pos, taken, hidden, label, onTake }); onTake returning false = "looked, nothing taken".
 import { BALANCE } from "/balance.js";
+import { shuffleZoneSlots, applyZoneLayout } from "/terrain-shared.js";
 
 const Z = BALANCE.zones;
 const D2R = Math.PI / 180;
-export const ZN = { active: false, map: "", spots: {}, pads: [], cliffs: [], groups: [], res: { geo: [], mat: [] }, found: new Set(), anchors: {}, vehicle: null, entrances: [], gates: {}, anims: [], solids: [], river: null, lookoutTop: null, lookoutSeen: false };
+export const ZN = { indoor: [], active: false, map: "", spots: {}, pads: [], cliffs: [], groups: [], res: { geo: [], mat: [] }, found: new Set(), anchors: {}, vehicle: null, entrances: [], gates: {}, anims: [], solids: [], river: null, lookoutTop: null, lookoutSeen: false };
 let TL = null; // ctx from client.js
 export function initZones(ctx) { TL = ctx; }
 
@@ -22,9 +23,10 @@ const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI)
 const mkRand = (seed) => () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
 
 // ── layout: where everything is (deterministic: same places every game) ─────────────────────────────────────
-export function layoutZones(mapId, baseH) {
-  ZN.active = false; ZN.map = mapId; ZN.spots = {}; ZN.pads = []; ZN.cliffs = []; ZN.anchors = {}; ZN.found = new Set(); ZN.vehicle = null; ZN.entrances = []; ZN.gates = {}; ZN.anims = []; ZN.solids = []; ZN.river = null; ZN.lookoutTop = null; ZN.lookoutSeen = false;
-  const S = BALANCE.map.scale, defs = Z.maps[mapId] || Z.maps.forest;
+export function layoutZones(mapId, baseH, worldSeed, layout) { // layout: { area: { a, r } } chosen by the server (zoneLayoutFor); without it the same shuffle is worked out here from the seed
+  ZN.indoor = []; ZN.active = false; ZN.map = mapId; ZN.spots = {}; ZN.pads = []; ZN.cliffs = []; ZN.anchors = {}; ZN.found = new Set(); ZN.vehicle = null; ZN.entrances = []; ZN.gates = {}; ZN.anims = []; ZN.solids = []; ZN.river = null; ZN.lookoutTop = null; ZN.lookoutSeen = false;
+  const S = BALANCE.map.scale, base0 = Z.maps[mapId] || Z.maps.forest;
+  const defs = layout ? applyZoneLayout(base0, layout) : worldSeed ? shuffleZoneSlots(base0, worldSeed, baseH, S) : base0; // no seed = the original fixed layout
   for (const [name, d] of Object.entries(defs)) {
     const a = d.a * D2R;
     let x = Math.cos(a) * d.r * S, z = Math.sin(a) * d.r * S;
@@ -102,7 +104,7 @@ export function zoneTintAt(x, z, out) { // returns the blend weight (0 = none) a
   let best = 0;
   for (const k in ZN.spots) {
     const t = (ZN.map === "ruins" ? TINT_DESERT : TINT)[k]; if (!t) continue;
-    const s = ZN.spots[k], d = Math.hypot(x - s.x, z - s.z); if (d > t[1] * 1.3) continue;
+    const s = ZN.spots[k], dx = x - s.x, dz = z - s.z, d2 = dx * dx + dz * dz, lim = t[1] * 1.3; if (d2 > lim * lim) continue; const d = Math.sqrt(d2);
     const w = (1 - sm(t[1] * 0.55, t[1] * 1.3, d)) * 0.8; if (w > best) { best = w; out.setHex(t[0]); }
   }
   return best;
@@ -347,6 +349,12 @@ export function revealAllPlaces() { for (const k in ZN.spots) ZN.found.add(k); }
 const PART_Y = 0.35;
 function anchor(key, s, lx, lz, y = PART_Y) { const p = worldAt(s, lx, lz); ZN.anchors[key] = new TL.THREE.Vector3(p.x, TL.islandHeight(p.x, p.z) + y, p.z); }
 
+// A building the player can walk into: W x D (inner size, metres), doorway in the +Z wall at x = 0. client.js uses it for the interior view:
+// roofs (and dunes in front of it) are hidden while you are inside, the camera stays inside the walls and an EXIT arrow points at the door.
+function indoor(s, W, D, roofs, hides) {
+  const door = worldAt(s, 0, D / 2 + 0.2);
+  ZN.indoor.push({ x: s.x, z: s.z, yaw: s.yaw, hw: W / 2, hd: D / 2, door: { x: door.x, z: door.z }, out: { x: Math.sin(s.yaw), z: Math.cos(s.yaw) }, roofs: roofs || [], hides: hides || [], name: s.name });
+}
 // code lock: a small keypad entry that opens the number prompt (client.js). Solving it saves "solved-<key>" on the server.
 function keypad(s, key, lx, lz, ly) {
   entryAt(s, lx, lz, ly, () => (hasItem("solved-" + key) ? LT.codeSolvedLabel : LT.codeLabel), () => {
@@ -387,6 +395,7 @@ function buildStation(K, P, s) { // overgrown research station: a code-locked lo
   box(g, 0.34, 0.5, 0.1, dark, W / 2 + 0.2, 1.2, 1.2); box(g, 0.2, 0.1, 0.04, led, W / 2 + 0.28, 1.35, 1.2);                                              // keypad on the wall outside
   box(g, 0.35, 0.5, 0.08, K.mat(0x3a3f44, 0.5, 0.4), -2.3, 1.2, -1.9); // radio set
   placeGroup(g, s);
+  indoor(s, W - t, D - t, g.children.filter((o) => o.position.y > H + 0.05));
   for (const [x, z, w, d] of [[0, -D / 2, W, t], [-W / 2, 0, t, D], [W / 2, 0, t, D], [-(W + 1.3) / 4, D / 2, (W - 1.3) / 2, t], [(W + 1.3) / 4, D / 2, (W - 1.3) / 2, t]]) solidAt(s, x, z, w, d);
   anchor("station", s, 1.8, -1.0, 1.0);
   keypad(s, "station", W / 2 + 0.7, 1.2, 1.1);
@@ -402,6 +411,7 @@ function buildCabin(K, P, s) { // hunter's cabin: a locked door (the key is in t
   box(g, 0.8, 0.6, 0.6, wood, 1.6, 0.3, -1.4);                                                                                              // crate
   cyl(g, 0.1, 0.1, 1.2, dk, -2.2, 1.9, -1.9, 0, 0, Math.PI / 2, 6);
   placeGroup(g, s);
+  indoor(s, W - t, D - t, g.children.filter((o) => o.position.y > H + 0.2));
   for (const [x, z, w, d] of [[0, -D / 2, W, t], [-W / 2, 0, t, D], [W / 2, 0, t, D], [-(W + 1.2) / 4, D / 2, (W - 1.2) / 2, t], [(W + 1.2) / 4, D / 2, (W - 1.2) / 2, t]]) solidAt(s, x, z, w, d);
   const open = () => hasItem("opened-cabin");
   solidAt(s, 0, D / 2, 1.2, t, () => !open());
@@ -476,10 +486,13 @@ function buildLibrary(K, P, s) { // buried library: a sandstone facade half in t
   box(g, (W - 1.6) / 2, H, t, st, -(W + 1.6) / 4, H / 2, D / 2); box(g, (W - 1.6) / 2, H, t, st, (W + 1.6) / 4, H / 2, D / 2); box(g, 1.6, 0.7, t, sd, 0, H - 0.35, D / 2);
   box(g, W + 0.6, 0.35, D + 0.6, sd, 0, H + 0.17, 0);
   for (const x of [-2, 0, 2]) { box(g, 0.5, 2.4, 1.6, wood, x, 1.2, -1.4); for (const y of [0.6, 1.2, 1.8]) box(g, 0.45, 0.06, 1.4, K.mat(0x8a6a40, 1), x, y, -1.4); } // shelves
+  const dune0 = g.children.length;
   for (let i = 0; i < 6; i++) rock(g, 1.2 + R() * 1.4, sand, (R() - 0.5) * 11, 0.2, (R() - 0.5) * 10, 1.8, 0.6, 1.5, R() * 6);                                     // the dunes burying it
+  const dunes = g.children.slice(dune0, dune0 + 6);
   const slab = new THREE.Group(); g.add(slab); box(slab, 1.6, H - 0.7, 0.3, sd, 0, (H - 0.7) / 2, D / 2); for (let i = 0; i < 3; i++) box(slab, 0.28, 0.28, 0.04, rune, -0.5 + i * 0.5, 1.4, D / 2 + 0.17);
   box(g, 0.6, 1.0, 0.5, sd, -1.4, 0.5, 1.8); box(g, 0.5, 0.05, 0.4, wood, -1.4, 1.02, 1.8, 0.3, 0, 0);                                                          // lectern with a page
   placeGroup(g, s);
+  indoor(s, W - t, D - t, g.children.filter((o) => o.position.y > H + 0.05), dunes);
   for (const [x, z, w, d] of [[0, -D / 2, W, t], [-W / 2, 0, t, D], [W / 2, 0, t, D], [-(W + 1.6) / 4, D / 2, (W - 1.6) / 2, t], [(W + 1.6) / 4, D / 2, (W - 1.6) / 2, t]]) solidAt(s, x, z, w, d);
   solidAt(s, 0, D / 2, 1.6, t, () => !hasItem("solved-library"));
   ZN.anims.push(() => { slab.visible = !hasItem("solved-library"); });

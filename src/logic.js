@@ -1,4 +1,5 @@
 import { BALANCE as B, wardenStageFor } from "../public/balance.js";
+import { zoneLayoutFor } from "../public/terrain-shared.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
 
@@ -71,7 +72,7 @@ export function setup(players) {
     health: 100, stamina: 100, hunger: 100, thirst: 100,
     wood: 0, food: 0, water: 0, shelters: [], hasGun: false, hasSpear: false, boatBuilt: false, hasFuel: false, ammo: 0,
     clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], medkits: 0,
-    level: 1, map: "forest", levelLocked: false,
+    level: 1, map: "forest", levelLocked: false, seed: 0, layout: null,
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
     items: [], code: newCode(), wardenStage: "trapped", wardenEscapeReason: null, wardenEscapedAt: null, wardenHp: B.warden.health, wardenDead: false, debugEnabled: false,
@@ -88,6 +89,7 @@ export function validateAction(state, playerId, action) {
       if (state.levelLocked) return { ok: false, error: "already locked" };
       if (!LEVELS[action.level]) return { ok: false, error: "unknown level" };
       if (!MAPS[action.map]) return { ok: false, error: "unknown map" };
+      if (action.seed !== undefined && !(Number.isInteger(action.seed) && action.seed >= 1 && action.seed <= 2147483646)) return { ok: false, error: "bad world seed" };
       return { ok: true };
     case "tick":
       if (typeof action.dt !== "number" || !(action.dt > 0) || action.dt > 3) return { ok: false, error: "dt out of range" };
@@ -126,7 +128,8 @@ export function validateAction(state, playerId, action) {
       if (!state.hasGun) return { ok: false, error: "no gun" };
       if (state.ammo <= 0) return { ok: false, error: "no ammo" };
       return { ok: true };
-    case "pickup_ammo":
+    case "pickup_ammo": // a box of rounds: the amount is small and fixed by the box, never a number the client makes up
+      if (action.amount !== undefined && !(Number.isInteger(action.amount) && action.amount >= 1 && action.amount <= 50)) return { ok: false, error: "bad amount" };
       return { ok: true };
     case "dodge":
       if (state.stamina < DODGE_STAMINA_COST) return { ok: false, error: "too exhausted" };
@@ -136,7 +139,7 @@ export function validateAction(state, playerId, action) {
       if (state.wood < SPEAR_WOOD_COST) return { ok: false, error: "not enough wood" };
       return { ok: true };
     case "hut_supplies":
-      if (typeof action.id !== "string" || !/^[a-z0-9-]{1,40}$/.test(action.id)) return { ok: false, error: "id required" };
+      if (typeof action.id !== "string" || !/^hut-[0-9]{1,2}$/.test(action.id)) return { ok: false, error: "id required" }; // the huts are hut-0 .. hut-N
       if ((state.hutsLooted || []).includes(action.id)) return { ok: false, error: "already looted" };
       return { ok: true };
     case "find_fuel": // the can of fuel the escape car needs (found in a cave)
@@ -147,8 +150,9 @@ export function validateAction(state, playerId, action) {
       if (state.health >= 100) return { ok: false, error: "already healthy" };
       return { ok: true };
     case "cave_loot": // one-off finds in the caves: medkit, old timbers, ammo, a backpack of supplies
-      if (typeof action.id !== "string" || !action.id) return { ok: false, error: "id required" };
+      if (typeof action.id !== "string" || !/^[a-z0-9-]{1,24}$/.test(action.id)) return { ok: false, error: "id required" };
       if (!["medkit", "wood", "ammo", "supplies"].includes(action.kind)) return { ok: false, error: "unknown loot" };
+      if ((state.caveLooted || []).length >= 40) return { ok: false, error: "nothing left to loot" };
       if ((state.caveLooted || []).includes(action.id)) return { ok: false, error: "already looted" };
       return { ok: true };
     case "build_boat":
@@ -204,6 +208,10 @@ export function applyAction(state, playerId, action) {
     s.level = action.level;
     s.map = action.map;
     s.levelLocked = true;
+    // The SERVER decides the world of this game: the seed (where the pickups / resources are) and the layout of the areas (where the parts,
+    // notes and keys are). The client only builds what it is sent. A seed from the client is honoured only in debug mode (tests).
+    s.seed = state.debugEnabled && Number.isInteger(action.seed) ? action.seed : 1 + Math.floor(Math.random() * 2147483646);
+    s.layout = zoneLayoutFor(action.map, s.seed);
     s.code = newCode();
     s.artifactsTotal = nmap.artifactsTotal;
     s.artifactsFound = 0;

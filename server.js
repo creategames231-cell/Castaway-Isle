@@ -36,8 +36,13 @@ const MIME = {
  * for local single-player use — there is no persistence across restarts). */
 const rooms = new Map(); // roomName -> { status, seats, state, result, conns: Map<ws, playerId> }
 
+// Every browser plays in its own room, so a public server collects many of them: rooms nobody is connected to are dropped after a while
+// (a run that was left for ROOM_IDLE_MS cannot be continued), and the number of rooms is capped.
+const ROOM_IDLE_MS = 6 * 60 * 60 * 1000;
+const MAX_ROOMS = Number(process.env.MAX_ROOMS) || 2000;
+
 function freshGame() {
-  return { status: "waiting", seats: [], state: null, result: null, conns: new Map() };
+  return { status: "waiting", seats: [], state: null, result: null, conns: new Map(), lastActive: Date.now() };
 }
 
 function getRoom(name) {
@@ -45,7 +50,59 @@ function getRoom(name) {
   return rooms.get(name);
 }
 
+// ── persistence: a run survives a server restart ──────────────────────────────────────────────────────────
+// Every room that holds a game is written to DATA_DIR/rooms.json (a few seconds after a change, and on shutdown). On start it is read
+// back, so a browser that reconnects with the same playerId finds its run (day, parts, items, seed, layout) exactly where it was.
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+const DATA_FILE = path.join(DATA_DIR, "rooms.json");
+let saveTimer = null, saveDirty = false;
+function snapshotRooms() {
+  const out = {};
+  for (const [name, r] of rooms) {
+    if (!r.state) continue;
+    out[name] = { status: r.status, seats: r.seats, state: r.state, result: r.result, lastActive: r.lastActive };
+  }
+  return JSON.stringify({ version: 1, savedAt: Date.now(), rooms: out });
+}
+function saveRoomsNow() {
+  saveDirty = false;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = DATA_FILE + ".tmp";
+    fs.writeFileSync(tmp, snapshotRooms());
+    fs.renameSync(tmp, DATA_FILE); // never leave a half-written file behind
+  } catch (err) {
+    console.error("could not save the rooms:", err.message);
+  }
+}
+function scheduleSave() {
+  saveDirty = true;
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = null; if (saveDirty) saveRoomsNow(); }, 3000);
+  saveTimer.unref();
+}
+function loadRooms() {
+  let n = 0;
+  try {
+    const data = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+    const now = Date.now();
+    for (const [name, r] of Object.entries(data.rooms || {})) {
+      if (!r || !r.state || typeof name !== "string" || now - (r.lastActive || 0) > ROOM_IDLE_MS) continue;
+      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...r.state, debugEnabled: DEBUG_ACTIONS }, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
+      n++;
+    }
+  } catch (err) {
+    if (err.code !== "ENOENT") console.error("could not read the saved rooms:", err.message);
+  }
+  return n;
+}
+function shutdown() { saveRoomsNow(); process.exit(0); }
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
+
 function broadcast(room) {
+  room.lastActive = Date.now();
+  scheduleSave();
   const connected = room.conns.size;
   for (const [ws, playerId] of room.conns) {
     if (ws.readyState !== ws.OPEN) continue;
@@ -141,6 +198,7 @@ function handleMessage(room, ws, raw) {
 const server = http.createServer((req, res) => {
   let reqPath = decodeURIComponent(req.url.split("?")[0]);
   if (reqPath === "/") reqPath = "/index.html";
+  if (reqPath === "/favicon.ico") { res.writeHead(204); return res.end(); } // no icon file: answer quietly instead of a 404 in the console
   const filePath = path.join(PUBLIC_DIR, reqPath);
   if (!filePath.startsWith(PUBLIC_DIR)) {
     res.writeHead(403);
@@ -167,6 +225,11 @@ server.on("upgrade", (req, socket, head) => {
     return;
   }
   const roomName = decodeURIComponent(match[1]);
+  if (roomName.length > 80 || (!rooms.has(roomName) && rooms.size >= MAX_ROOMS)) { // too long a name, or the server is full
+    socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
+    socket.destroy();
+    return;
+  }
   wss.handleUpgrade(req, socket, head, (ws) => {
     const room = getRoom(roomName);
     ws.on("message", (raw) => {
@@ -181,9 +244,16 @@ server.on("upgrade", (req, socket, head) => {
   });
 });
 
+setInterval(() => { // forget rooms nobody is connected to any more
+  const now = Date.now();
+  for (const [name, r] of rooms) if (r.conns.size === 0 && now - r.lastActive > ROOM_IDLE_MS) { rooms.delete(name); scheduleSave(); }
+}, 10 * 60 * 1000).unref();
+
+const restored = loadRooms();
 server.listen(PORT, () => {
   console.log("");
   console.log("  Castaway Isle — running locally");
+  if (restored) console.log("  Restored " + restored + " saved game" + (restored === 1 ? "" : "s") + " from " + DATA_FILE);
   console.log("  Open: http://localhost:" + PORT);
   console.log("");
   if (!fs.existsSync(path.join(PUBLIC_DIR, "models", "castaway.glb"))) {

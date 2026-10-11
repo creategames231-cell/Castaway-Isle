@@ -240,8 +240,8 @@ export const BALANCE = {
           "n-station": { part: [3, 4], text: "Research notes: \"The fuel component is in the Deep cave, the big entrance in the cliffs. The starter is in the Ancient cave, down the stairs at its far end. The Keeper warned us about the stone door.\"", hints: { 3: "The fuel component is in the Deep cave (the big entrance in the cliffs).", 4: "The starter is in the Ancient cave, down the stairs at the far end of the Deep cave." } },
         },
         ruins: {
-          "n-quarry": { part: 5, text: "Quarry foreman: \"The spark plugs went with the wagon train. Find the caravan wreck, far out in the dunes.\"", hints: { 5: "The spark plugs are in the wrecked caravan, far out." } },
-          "n-riverbed": { part: 7, text: "Carved in a dry river stone: \"First number: {d}. The library lies buried to the east. Its door wants three numbers.\"", hints: { 7: "The toolkit is in the buried library. Its door wants three numbers: riverbed, watchtower, hidden cave." } },
+          "n-quarry": { part: 5, text: "Quarry foreman: \"The spark plugs went with the wagon train. Find the caravan wreck, out in the dunes.\"", hints: { 5: "The spark plugs are in the wrecked caravan, out in the dunes." } },
+          "n-riverbed": { part: 7, text: "Carved in a dry river stone: \"First number: {d}. The library lies buried in the sand. Its door wants three numbers.\"", hints: { 7: "The toolkit is in the buried library. Its door wants three numbers: riverbed, watchtower, hidden cave." } },
           "n-watchtower": { part: 6, text: "Lookout's note: \"Second number: {d}. The steering wheel lies in the collapsed temple near the mesa. Something paces there at night.\"", hints: { 6: "The steering wheel is in the collapsed temple, near the mesa." } },
           "n-cave": { part: [], text: "Scratched on the wall: \"Third number: {d}. The can of fuel is in this cave. The deeper cave is under the mesa.\"", hints: {} },
           "n-library": { part: [3, 4], text: "Dusty page: \"The fuel component is in the Deep cave, under the mesa. The starter is in the Ancient cave, down the stairs at its far end. Those who guard the heart of the island were not always monsters.\"", hints: { 3: "The fuel component is in the Deep cave (the big entrance under the mesa).", 4: "The starter is in the Ancient cave, down the stairs at the far end of the Deep cave." } },
@@ -281,6 +281,8 @@ export const BALANCE = {
     parts: { cave2: "Fuel component", cave3: "Starter / alternator" }, // which cave holds which vehicle part (Cave 1 holds the can of fuel)
     flash: { color: 0xfff1d2, intensity: 170, range: 50, angle: 0.55, penumbra: 0.55, key: "l" }, // the flashlight (key L): one SpotLight created once
     sky: { hemi: 0.3, fogDensity: 0.02, fogColor: 0x1c130b }, // dim warm brown ambient: shapes are readable, the flashlight and lanterns do the rest
+    skyForest: { hemi: 0.36, fogDensity: 0.016, fogColor: 0x111a1f }, // Whispering Forest caves: cool blue-grey, damp air (a little brighter and clearer than the desert caves)
+    forestLife: { vines: 0.4, hangGrass: 0.5, floorGrass: 0.35, ferns: 36, moss: 0.25, shafts: 3, fallWidth: 1.15 }, // Whispering Forest caves only (caves.js buildForestLife): amounts of growth, daylight shafts, waterfall
     lamps: { count: 3, color: 0xffa24d, intensity: 15, range: 11, near: 20 }, // lantern light pool: the nearest lanterns glow (lights are created once)
     loot: { medkit: 35, wood: 8, ammo: 6, supplies: { food: 3, water: 3 } }, // one-off finds in the caves (server action cave_loot). A medkit goes into the backpack (key G heals), the rest is used at once
     fadeMs: 380,             // black fade when going in or out
@@ -310,7 +312,10 @@ export const BALANCE = {
     bridgeLength: 300,       // metres of causeway leading off the island from the car
     bridgeWidth: 7,
     maxSpeed: 24, accel: 9, brake: 14, steer: 5.5, // m/s, m/s^2, m/s^2, m/s of sideways movement at speed
-    text: { drive: "Hold W to drive, A / D to steer. Follow the causeway out of the island!", back: "The storm wrecks the car on the causeway and drags you back to shore…", needFuel: "The car needs fuel \u2014 find a can of fuel first.", needParts: "Need all parts before you can build the car" },
+    wallBefore: 80,          // metres before the end of the causeway: a stone barrier stands across the road
+    breakSpeed: 9,           // m/s: the car breaks through the barrier at this speed or more; slower and it stops against it
+    landRadius: 42,          // the safe island at the end of the causeway where the car comes to rest and the game ends
+    text: { drive: "Hold W to drive, A / D to steer. Follow the causeway \u2014 and smash through the wall!", wall: "Too slow! Back up and drive faster to break through the wall.", crash: "CRASH! The wall breaks \u2014 keep going!", escaped: "You escaped the island!", escapedSub: "Safe at last.", back: "The storm wrecks the car on the causeway and drags you back to shore…", needFuel: "The car needs fuel \u2014 find a can of fuel first.", needParts: "Need all parts before you can build the car" },
   },
   huts: {                    // 3 small huts: storm shelter, supply hut (food + water), cache hut (ammo + a note that marks the spade). public/terrain-visuals.js
     count: 5, tries: 1400, ringMin: 16, ringMax: 62, spawn: { x: 10, z: 18 },

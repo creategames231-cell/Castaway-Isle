@@ -189,6 +189,19 @@ Each cave is its own level built far away from the island (BALANCE.caves.origin)
 
 Need a light to go in (flashlight, key L, or a lit torch). Medkits are carried (G heals), timbers add wood at once. Inside: black sky, dim ambient, flashlight / torch only, dripping sounds. No creatures, no Warden, storms cannot reach you; hunger and thirst still run. The compass shows only the cave name and the minimap shows the cave plan with an "Exit" marker.
 
+#### Whispering Forest cave look (`caves.js`, forest only)
+Only the **look** of the three caves on Whispering Forest changed. The grid plans, entrances, collision (`caveClamp`), marks, pickups, lanterns, the Warden's door and the Lost Civilization caves are untouched; nothing added below blocks the player and **no light is added** (three.js recompiles every shader when the light count changes).
+
+| What | How | Where |
+|---|---|---|
+| Grey rock | grey wall / floor / ceiling palette (`palette()`, `mapId === "forest"`); walls use 7 subdivisions with two octaves of lumps and ledges, darker and wetter towards the floor and deeper in, lighter near the way out | `buildMesh` |
+| Moss | vertex-colour moss on the lower and upper part of walls (more near the daylight), mossy patches and wet dark patches on the floor, grey boulders with moss clumps, bluish puddles | `buildMesh`, `buildDecor` |
+| Hanging growth | instanced tapered vines + leaf tufts and hanging grass blades from the ceiling edges, grass tufts and ferns along the floor edges, moss clumps (amounts: `BALANCE.caves.forestLife`; the ancient hall only gets ~35 %) | `buildForestLife` |
+| Daylight | 3 cracks in the roof with an additive blue-white shaft under each (small and deep cave only), cooler arch at the entrance, cool blue-grey fog and ambient (`BALANCE.caves.skyForest`, used by `caveSky()` in client.js) | `buildForestLife`, `client.js` |
+| Waterfall | next to each cave's pool (small + deep cave): water comes from an opening between elevated rocks above dark wet rock, two scrolling streak layers, a basin with spreading ripple rings, foam, wet rocks, mist sprites and a thin stream into the pool you drink from; the rush of water gets louder as you come close | `buildForestWaterfall`, `updateForestWater` |
+
+Assets: all procedural (canvas textures for the streaks and the pool, instanced primitives); materials are `K.mat` / `K.basic` from the kit, geometry from `K.geo`. Everything is created in `buildCaves`, so the shaders are compiled behind the loading spinner (`warmUp`). Cost: ~1000 extra instances per cave, no extra draw calls beyond a handful of instanced meshes.
+
 ### Huts (3 per world)
 Placed on flat dry ground away from spawn, pickups, trees and water, each at least 26 m apart:
 - **Storm hut:** no storm damage while inside.
