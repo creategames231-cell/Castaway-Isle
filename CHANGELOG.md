@@ -1,5 +1,20 @@
 # Changelog
 
+## Escape fix and random lock code (uncommitted)
+- **Escape on Storm's Fury:** the game used to wreck the car at the end of the causeway on the hardest difficulty, which left no way out (and since surviving no longer wins, no way to win). Every difficulty can now be escaped. If the server does not answer at the gate the client retries once and then brings you back to the car with a clear message.
+- **Lock code is random every run** (server, `select_level` / reset). The three digits are on the waterfall note, the radio tower log and the hidden-cave note (ruins: dry riverbed, watchtower, hidden cave). The code never leaves the server: the client only receives the digit of a note it has picked up (`noteDigits`), and the keypad asks the server (`solve_code`). The parts list shows LOCK CODE with the digits found so far.
+- **Clearer part hints:** Battery / Engine / Wheel say where they are; the fuel component, starter, spark plugs, rudder / steering wheel and toolkit each get their own hint once the matching note is read.
+- **Interaction picks the nearest pickup** (it used to pick the first in a list, so a note next to a toolbox could not be chosen).
+
+## Bug-fix pass (uncommitted)
+- **Win rules:** surviving no longer wins; only driving the repaired vehicle off does. Day 1 = 4 min, later days = 5 min (`balance.js time`). Hunger / thirst slowed for the longer game.
+- **Server:** parts behind a lock are refused until the lock is open; notes / keys are an allow-list; the keypad code is checked by the server (`solve_code`); ids are validated.
+- **Warden:** walls and locked doors of the new places block it and its claw; it steers round obstacles and gives up a target when wedged.
+- **Continue** button on the main menu (the server keeps the run); "Play in this tab instead" when another tab holds the seat; spectator tabs no longer spam the server.
+- **Minimap / big map:** names never overlap (they move, or are skipped); the Warden's cell is off the cave map until its door breaks.
+- **Vehicle shell** shows spark plugs, steering wheel and toolkit. Props at the new places block the player. Watchtower: hit while on top = you are brought down.
+- **Audio defaults version:** saved volume sliders are reset once when the defaults change.
+
 ## Phase 3A: bigger islands, new places, 8 parts (uncommitted, awaiting review)
 - **Islands**: Whispering Forest 2.2 -> 3.2, Lost Civilization 2.8 -> 3.8 (`map.scales`). Object counts grow with scale * sqrt(scale / baseScale). Shelter spots 4 -> 6, huts 3 -> 5.
 - **Bug fixed on the way**: the desert island's pillar meshes had a fixed capacity of 24 (the stone walls 520, rubble 260); on the bigger island they overflowed and blanked the whole frame. Capacities now follow the number of items.

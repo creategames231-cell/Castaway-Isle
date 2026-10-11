@@ -29,7 +29,7 @@
     <link rel="preload" href="/models/menu-castaway2.glb" as="fetch" crossorigin />
     <link rel="preload" href="/models/menu-castaway.glb" as="fetch" crossorigin />
     <meta property="og:title" content="Castaway Isle" />
-    <meta property="og:description" content="Survive 7 days across two very different islands, recover the relics you need to escape, and ride out the storms and the nights." />
+    <meta property="og:description" content="Survive across two very different islands, find the 8 vehicle parts you need to escape, and ride out the storms and the nights." />
     <style>
       :root { color-scheme: dark; --accent:#c8fa4b; --danger:#ff5c5c; --thirst:#4bc3fa; --food:#e2b23c; --warn:#ffb648; }
       * { box-sizing: border-box; }
@@ -321,8 +321,103 @@
       .menu-bg #screen-newgame #backFromNewGame:hover, .menu-bg #screen-newgame #begin:not(:disabled):hover { filter:brightness(1.15); transform:translateY(-1px); }
       .menu-bg #screen-newgame #begin:disabled { opacity:1; filter:grayscale(.85) brightness(.55); cursor:not-allowed; }
       @media (max-aspect-ratio: 1/1) { .menu-bg #screen-newgame { padding:18px 16px 16px; } .menu-bg #screen-newgame #mapPick, .menu-bg #screen-newgame #levels { grid-template-columns:1fr; } .menu-bg #screen-newgame .pick-btn strong { font-size:18px; } .menu-bg #screen-newgame .pick-btn span { font-size:14px; } }
+      /* ── touch only: the extra action buttons (jump, dodge, flashlight, torch, medkit, weapon switch, holster) wrap into rows ── */
+      .touch-only { display:none !important; }
+      .touch .touch-only { display:flex !important; }
+      .touch #touchSecondary { flex-wrap:wrap; width:332px; justify-content:flex-end; gap:6px; }
+      .touch #gunIndicator { bottom:calc(260px + env(safe-area-inset-bottom)); }
+      .touch #joystickBase { background:rgba(255,255,255,.16); border-color:rgba(255,255,255,.45); }
+      .touch #joystickKnob { background:rgba(200,250,120,.55); }
+      @media (max-width: 700px) {
+        .touch #touchSecondary { width:194px; }
+        .touch #gunIndicator { bottom:calc(316px + env(safe-area-inset-bottom)); max-width:min(320px, calc(100vw - 20px)); }
+      }
+      /* phones in landscape: left column = stats, items, objective; right column = minimap, menu; weapon line sits bottom-centre */
+      /* Everything here scales with the real visible height (--vh = 1% of window.innerHeight, set from JS), so the same layout fits a
+         small 640x300 phone and a big 932x430 one:
+         left = stats + items + joystick, centre = compass / day / parts / hints / objective, right = minimap + menu + action buttons */
+      @media (max-height: 500px) {
+        html.touch { --joy:clamp(86px, calc(var(--vh, 3.6px) * 33), 144px); --bl:clamp(44px, calc(var(--vh, 3.6px) * 16), 66px); --bs:clamp(32px, calc(var(--vh, 3.6px) * 11.5), 46px); --mini:clamp(76px, calc(var(--vh, 3.6px) * 28), 124px); --side:12px; --sw:clamp(168px, calc(var(--vh, 3.6px) * 46), 200px); }
+        .touch .bar-label { width:50px; }
+        .touch .bar-icon { width:16px; }
+        .touch .bar-num { width:28px; }
+        .touch #stats { top:calc(8px + env(safe-area-inset-top)); left:calc(var(--side) + env(safe-area-inset-left)); width:var(--sw); padding:5px 8px; gap:3px; }
+        .touch .bar { height:10px; }
+        .touch .bar-label, .touch .bar-num { font-size:12px; }
+        .touch #inventory { top:calc(102px + env(safe-area-inset-top)); left:calc(var(--side) + env(safe-area-inset-left)); right:auto; width:var(--sw); justify-content:space-between; padding:4px 8px; gap:4px; }
+        .touch #inventory div { font-size:13px; gap:3px; }
+        .touch #compass { top:calc(6px + env(safe-area-inset-top)); height:22px; width:min(380px, calc(100vw - 2 * (var(--sw) + 24px))); }
+        .touch #daynight { top:calc(32px + env(safe-area-inset-top)); font-size:12px; padding:2px 12px; }
+        .touch #relics { top:calc(56px + env(safe-area-inset-top)); font-size:11px; padding:2px 10px; white-space:nowrap; }
+        .touch #exploreHint { top:calc(79px + env(safe-area-inset-top)); font-size:11px; }
+        .touch #objective { top:calc(102px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%); width:auto; max-width:min(64vw, 440px); padding:3px 12px; border-radius:14px; text-align:center; white-space:nowrap; font-size:12px; }
+        .touch #objTitle { display:none; }
+        .touch #objList { display:inline-block; vertical-align:middle; }
+        .touch #objList li { display:inline; }
+        .touch #objList li:not(.current) { display:none; }
+        .touch #tutSkip { margin:0 0 0 8px; vertical-align:middle; }
+        .touch #weatherBanner { top:calc(132px + env(safe-area-inset-top)); }
+        .touch #minimap { top:calc(8px + env(safe-area-inset-top)); right:calc(var(--side) + env(safe-area-inset-right)); width:var(--mini); height:var(--mini); }
+        .touch #btnPauseMenu { left:auto !important; bottom:auto !important; top:calc(14px + var(--mini) + env(safe-area-inset-top)) !important; right:calc(var(--side) + env(safe-area-inset-right)) !important; padding:5px 10px !important; font-size:12px !important; }
+        .touch #touchJoystick { width:var(--joy); height:var(--joy); left:calc(var(--side) + env(safe-area-inset-left)); bottom:calc(10px + env(safe-area-inset-bottom)); }
+        .touch #joystickBase { width:100%; height:100%; }
+        .touch #joystickKnob { width:42%; height:42%; margin:0; top:29%; left:29%; }
+        .touch #touchButtons { right:calc(var(--side) + env(safe-area-inset-right)); bottom:calc(10px + env(safe-area-inset-bottom)); gap:calc(var(--bl) * .2); }
+        .touch .touch-btn { width:var(--bl); height:var(--bl); font-size:calc(var(--bl) * .42); }
+        .touch .touch-btn.small { width:var(--bs); height:var(--bs); font-size:calc(var(--bs) * .42); }
+        .touch #touchSecondary { right:calc(var(--side) + env(safe-area-inset-right)); bottom:calc(18px + var(--bl) + env(safe-area-inset-bottom)); width:calc(7 * var(--bs) + 6 * 5px); gap:5px; }
+        .touch #gunIndicator { left:50%; right:auto; transform:translateX(-50%); bottom:calc(10px + env(safe-area-inset-bottom)); max-width:none; white-space:nowrap; text-align:center; font-size:11px; padding:3px 10px; }
+        .touch #message { top:auto; bottom:calc(42px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); width:max-content; max-width:min(56vw, 440px); text-align:center; }
+      }
+      /* the little direction marks on the joystick ring */
+      #joystickBase i { position:absolute; font-style:normal; font-size:11px; line-height:1; color:rgba(255,255,255,.55); pointer-events:none; }
+      #joystickBase .ju { top:7%; left:50%; transform:translateX(-50%); } #joystickBase .jd { bottom:7%; left:50%; transform:translateX(-50%); }
+      #joystickBase .jl { left:7%; top:50%; transform:translateY(-50%); } #joystickBase .jr { right:7%; top:50%; transform:translateY(-50%); }
+      /* phones in portrait: the info stack sits at the top (compass, day, parts), stats + minimap under it, then the objective and items;
+         the middle of the screen stays free for the player, prompts sit just above the thumb controls, the weapon line is bottom-left */
+      @media (max-width: 700px) and (min-height: 501px) {
+        .touch #relics { top:calc(66px + env(safe-area-inset-top)); font-size:11px; padding:3px 10px; white-space:nowrap; }
+        .touch #weatherBanner { top:calc(84px + env(safe-area-inset-top)); }
+        .touch #exploreHint { top:calc(106px + env(safe-area-inset-top)); }
+        .touch #stats { top:calc(132px + env(safe-area-inset-top)); width:184px; }
+        .touch #minimap { top:calc(132px + env(safe-area-inset-top)); width:100px; height:100px; }
+        .touch #inventory { top:calc(238px + env(safe-area-inset-top)); right:calc(10px + env(safe-area-inset-right)); padding:5px 8px; gap:8px; }
+        .touch #inventory div { font-size:14px; }
+        .touch #objective { top:calc(250px + env(safe-area-inset-top)); width:min(184px, calc(100vw - 200px)); }
+        .touch #objList li:not(.current) { display:none; }
+        .touch #objTitle { display:none; }
+        .touch #prompt { top:auto; bottom:42%; }
+        .touch #message { top:auto; bottom:36%; }
+        .touch #gunIndicator { left:calc(14px + env(safe-area-inset-left)); right:auto; bottom:calc(200px + env(safe-area-inset-bottom)); max-width:calc(100vw - 232px); text-align:left; font-size:11px; padding:4px 8px; }
+        .touch #wpnHint { left:0; right:auto; white-space:normal; width:max-content; max-width:60vw; }
+      }
+      /* touch menus: the Begin / Back row stays pinned at the bottom while the choices scroll */
+      .touch .menu-bg #screen-newgame .row { position:sticky; bottom:-10px; z-index:3; margin-top:6px; padding:8px 0 4px; background:linear-gradient(180deg, rgba(12,11,10,0), rgba(12,11,10,.98) 18%); }
+      .touch .menu-bg #screen-newgame #begin { white-space:nowrap; padding:0 22px; font-size:20px; }
+      .touch .menu-bg #screen-newgame #backFromNewGame { padding:0 22px; }
+      @media (max-height: 500px) {
+        .touch .menu-bg #screen-menu { margin-top:0; padding:12px 28px 10px; max-height:96dvh; overflow-y:auto; width:min(640px, 94vw); gap:6px; }
+        .touch .mm-emblem, .touch .mm-divider { display:none; }
+        .touch .mm-sign { margin:0 0 2px; padding:4px 24px 6px; }
+        .touch .mm-sign::before, .touch .mm-sign::after { top:-8px; font-size:24px; }
+        .touch .menu-bg #screen-menu h1 { font-size:34px; }
+        .touch .menu-bg #screen-menu .mm-desc { font-size:14px; margin:0; }
+        .touch .menu-bg #screen-menu .menu-best { margin:0; font-size:14px; }
+        .touch .menu-bg #screen-menu .menu-buttons { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; width:100%; }
+        .touch .menu-bg #screen-menu .menu-btn { width:100%; height:40px; font-size:17px; padding:0 8px; gap:6px; }
+        .touch .menu-bg #screen-menu .menu-btn.primary { grid-column:1 / -1; height:46px; font-size:21px; width:min(380px, 100%); justify-self:center; }
+        .touch .menu-bg #screen-newgame { padding:8px 18px 8px; gap:3px; max-height:98dvh; }
+        .touch .ng-sign { padding:2px 14px 4px; margin:0; }
+        .touch .menu-bg #screen-newgame .ng-sign h1 { font-size:24px; }
+        .touch .menu-bg #screen-newgame h2 { margin:2px 0 0; font-size:12px; }
+        .touch .menu-bg #screen-newgame .pick-btn { padding:5px 10px 6px; gap:1px; }
+        .touch .menu-bg #screen-newgame .pick-btn strong { font-size:15px; }
+        .touch .menu-bg #screen-newgame .pick-btn span { font-size:12px; line-height:1.2; }
+        .touch .menu-bg #screen-newgame #levels .pick-btn strong::before { display:inline-block; margin:0 6px 0 0; }
+        .touch .menu-bg #screen-newgame #backFromNewGame, .touch .menu-bg #screen-newgame #begin { height:40px; font-size:18px; }
+      }
       .hidden { display:none !important; }
-    
+
       /* ── UI polish ── */
       .screen:not(.hidden) { animation: screenIn .38s cubic-bezier(.2,.8,.2,1) both; }
       @keyframes screenIn { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
@@ -355,6 +450,7 @@
           <div class="mm-divider">✦</div>
           <p id="menuBest" class="menu-best"></p>
           <div class="menu-buttons">
+            <button class="menu-btn primary" id="menuContinue" style="display:none">Continue</button>
             <button class="menu-btn primary" id="menuNewGame"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 L20 12 L7 20 Z"/></svg>New Game</button>
             <button class="menu-btn" id="menuHowTo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 C6 4 9 4.5 12 6.5 C15 4.5 18 4 21 5.5 V19 C18 17.5 15 18 12 20 C9 18 6 17.5 3 19 Z"/><path d="M12 6.5 V20"/></svg>How to Play</button>
             <button class="menu-btn" id="menuStory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5 H15 A3 3 0 0 1 18 7.5 V20 H7 A3 3 0 0 1 4 17 Z"/><path d="M8 9 H14 M8 12.5 H14"/></svg>Story</button>
@@ -377,7 +473,7 @@
           <div id="levels">
             <button class="pick-btn" data-level="1"><strong>Calm Shores</strong><span>Gentle creatures. Storms take their time to build.</span></button>
             <button class="pick-btn" data-level="2"><strong>Restless Isle</strong><span>Tougher nights, storms roll in sooner and hit harder.</span></button>
-            <button class="pick-btn" data-level="3"><strong>Storm's Fury</strong><span>Not meant to be survived. Punishing storms, relentless creatures, no way to win — see how long you last.</span></button>
+            <button class="pick-btn" data-level="3"><strong>Storm's Fury</strong><span>Punishing storms and relentless creatures. Escape is still possible, but only the toughest make it.</span></button>
           </div>
           <div class="row">
             <button class="menu-btn" id="backFromNewGame">Back</button>
@@ -393,7 +489,7 @@
                 <li><strong>Repair the vehicle and drive off the island</strong> &mdash; a boat on Whispering Forest, a car on Lost Civilization. You need <strong>all 8 parts + a can of fuel</strong>. Go to the broken vehicle on the beach (marked from the start), press <kbd>B</kbd> to build it, then <kbd>E</kbd> to drive out.</li>
                 <li>Survive the nights while you search: gather wood, food and water, build shelters before dark and storms.</li>
                 <li>Something sealed in the <strong>Ancient cave</strong> will get out. See <em>The Hollow Warden</em> below.</li>
-                <li><strong>Storm's Fury</strong> (hardest) can't be won &mdash; see how long you last.</li>
+                <li><strong>Storm's Fury</strong> (hardest) has constant storms and relentless creatures. Escape works the same way.</li>
               </ul>
             </section>
             <section>
@@ -431,6 +527,12 @@
                 <div><span><kbd>🍎</kbd><kbd>💧</kbd></span><em>Eat / Drink</em></div>
                 <div><span><kbd>🏕</kbd><kbd>🔨</kbd></span><em>Build / Craft spear</em></div>
                 <div><span><kbd>🪑</kbd></span><em>Sit and rest</em></div>
+                <div class="touch-only"><span><kbd>⤴</kbd></span><em>Jump</em></div>
+                <div class="touch-only"><span><kbd>💨</kbd></span><em>Dodge dash (towards the joystick direction)</em></div>
+                <div class="touch-only"><span><kbd>🔦</kbd><kbd>🔥</kbd></span><em>Flashlight / torch (appear once found)</em></div>
+                <div class="touch-only"><span><kbd>🩹</kbd></span><em>Medkit (appears when you carry one)</em></div>
+                <div class="touch-only"><span><kbd>🔁</kbd><kbd>✋</kbd></span><em>Switch weapon / put away or draw it</em></div>
+                <div class="touch-only"><span><kbd>Minimap</kbd></span><em>Tap the round map in the corner for the big map</em></div>
               </div>
             </section>
             <section>
@@ -441,7 +543,7 @@
                 <li><strong>Spark plugs</strong> &mdash; the swamp (forest) or the caravan wreck (ruins).</li>
                 <li><strong>Steering wheel / rudder</strong> &mdash; the hunter&rsquo;s cabin, locked: find the key in the lumber camp (forest); the collapsed temple next to the Warden&rsquo;s cave (ruins).</li>
                 <li><strong>Toolkit</strong> &mdash; the research station (forest) or buried library (ruins), behind a <strong>3-digit code</strong>. Press <kbd>E</kbd> at the keypad, set the digits (<kbd>0</kbd>&ndash;<kbd>9</kbd> or the arrows), <kbd>Enter</kbd>.</li>
-                <li><strong>Read every note</strong> (<kbd>E</kbd>): each one is saved in the <strong>VEHICLE PARTS</strong> list (left, under your stats), explains where a part is, and holds one digit of the code. Notes: lumber camp, waterfall, radio tower (forest) / quarry, riverbed, watchtower (ruins).</li>
+                <li><strong>Read every note</strong> (<kbd>E</kbd>): each one is saved in the <strong>VEHICLE PARTS</strong> list (left, under your stats) and tells you where a part is. <strong>The code is new every game.</strong> Its 3 digits are on the notes at the <strong>waterfall</strong>, the <strong>radio tower</strong> and the <strong>hidden cave</strong> (forest), or the <strong>dry riverbed</strong>, the <strong>watchtower</strong> and the <strong>hidden cave</strong> (ruins). Digits you have found show under <em>LOCK CODE</em> in the list, in order: first, second, third.</li>
                 <li>The <strong>radio tower</strong> and the <strong>watchtower</strong> (climb with <kbd>E</kbd>) show every place on your map.</li>
               </ul>
             </section>
@@ -479,6 +581,7 @@
               <ul>
                 <li>The 3rd part wakes the Warden, so take parts in an order you can survive.</li>
                 <li>Settings (main menu): master, music, effects and footsteps volume, breathing, look sensitivity, graphics.</li>
+                <li><strong>Continue</strong> (main menu) picks your run up again after a refresh or a closed tab. Day 1 lasts 4 minutes, every later day 5 minutes. Only the vehicle wins the game.</li>
               </ul>
             </section>
           </div>
@@ -543,7 +646,7 @@
       <canvas class="hud" id="minimap" width="160" height="160" title="Click to open the map (M)"></canvas>
       <div id="bigmap"><div class="bm-box"><canvas id="bigmapCanvas" width="720" height="720"></canvas><div class="bm-side"><h3>🗺 Map</h3><div>▲ you<br>⚑ the vehicle (your way out)<br>◎ named places<br>💧 water &nbsp; ⌂ huts<br>🔥 the buried torch (after you find the spade)<br>◆ parts you have found</div><p>Press <kbd>M</kbd>, <kbd>Esc</kbd> or click anywhere to close. Click the little map in the corner to open it.</p></div></div></div>
       <canvas class="hud" id="compass" width="840" height="60"></canvas>
-      <div class="hud" id="daynight">Day 1 / 7 — Morning</div>
+      <div class="hud" id="daynight">Day 1 — Morning</div>
       <div class="hud" id="relics">Relics 0/4</div>
       <div class="hud" id="exploreHint"><span id="exArrow">▲</span><span id="exText"></span></div>
       <div class="hud" id="weatherBanner"></div>
@@ -556,7 +659,7 @@
       </div>
       <div class="hud" id="floaters" style="inset:0"></div>
       <div class="hud" id="daySummary"></div>
-      <div class="hud" id="spectatorBanner" style="display:none"><strong>You are only watching this game.</strong><br>Another tab or browser already holds this room's single player seat, so your actions are ignored. Close the other tab and reload, or open this page with <b>?room=anything-new</b> at the end of the address.</div>
+      <div class="hud" id="spectatorBanner" style="display:none"><strong>You are only watching this game.</strong><br>Another tab or browser already holds this room's single player seat, so your actions are ignored. Close the other tab and reload, or open this page with <b>?room=anything-new</b> at the end of the address.<br><button id="takeSeatBtn" type="button" style="margin-top:10px;pointer-events:auto;cursor:pointer;padding:8px 16px;border-radius:8px;border:0;font-weight:700;background:#ffd24a;color:#2a1604">Play in this tab instead</button></div>
       <div class="hud" id="threat" style="inset:0; display:none"><div id="threatWedge"></div></div>
       <div class="hud" id="fearVignette" style="inset:0; opacity:0"></div>
       <div class="hud" id="prompt"></div>
@@ -571,13 +674,21 @@
         </svg>
         <div class="dist"></div>
       </div>
-      <div class="hud" id="touchJoystick"><div id="joystickBase"><div id="joystickKnob"></div></div></div>
+      <div class="hud" id="touchJoystick"><div id="joystickBase"><i class="ju">▲</i><i class="jd">▼</i><i class="jl">◀</i><i class="jr">▶</i><div id="joystickKnob"></div></div></div>
       <div class="hud" id="touchSecondary">
         <button class="touch-btn small" id="btnEat">🍎</button>
         <button class="touch-btn small" id="btnDrink">💧</button>
         <button class="touch-btn small" id="btnBuild">🏕</button>
         <button class="touch-btn small" id="btnSit">🪑</button>
         <button class="touch-btn small" id="btnCraft">🔨</button>
+        <button class="touch-btn small" id="btnParts">📋</button>
+        <button class="touch-btn small" id="btnJump">⤴</button>
+        <button class="touch-btn small" id="btnDodge">💨</button>
+        <button class="touch-btn small hidden" id="btnFlash">🔦</button>
+        <button class="touch-btn small hidden" id="btnTorch">🔥</button>
+        <button class="touch-btn small hidden" id="btnMed">🩹</button>
+        <button class="touch-btn small hidden" id="btnSwitch">🔁</button>
+        <button class="touch-btn small hidden" id="btnHolster">✋</button>
       </div>
       <div class="hud" id="touchButtons">
         <button class="touch-btn" id="btnSprint">🏃</button>

@@ -8,7 +8,7 @@ import { BALANCE as B } from "/balance.js";
 let MAP_S = B.map.scale; // island size multiplier: set per map in buildWorld (balance.js map.scales)
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
 import { initCaves, buildCaves, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/caves.js";
-import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, zoneTintAt, zoneCollide, inSwamp, partGate, ZN } from "/zones.js";
+import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/zones.js";
 import { setOutdoorsVisible, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain-visuals.js";
 import { initWarden, updateWarden, resetWarden, hitWarden, flareShot, createBaneHeld, debugPlaceWarden, wardenDebug } from "/warden.js";
 import { initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/warden-story.js";
@@ -23,6 +23,10 @@ const GATHER_STAMINA_COST = 12;
 const isTouch = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
 const joystickVec = { x: 0, y: 0 };
 if (isTouch) document.documentElement.classList.add("touch"); // lets CSS adapt the HUD for touch layouts
+if (isTouch) { // --vh = 1% of the VISIBLE height (browser toolbars shrink it), so the touch HUD scales with the real screen
+  const setVh = () => document.documentElement.style.setProperty("--vh", window.innerHeight / 100 + "px");
+  setVh(); window.addEventListener("resize", setVh); window.addEventListener("orientationchange", () => setTimeout(setVh, 250));
+}
 
 const G = {
   view: null, status: "connecting", level: 1, map: "forest",
@@ -186,7 +190,7 @@ let actx = null, masterGain = null, ambientGain = null, tensionGain = null, stor
 //   masterGain = SFX bus (every playTone / playNoiseBurst), footBus, creatureBus (creatures + the Warden), ambBus (wind, crickets, storm), musicBus (score drone, tension, stings)
 let outGain = null, worldLP = null, footBus = null, creatureBus = null, ambBus = null, musicBus = null, revIn = null, revLP = null, windGain = null, windFilter = null, cricketGain = null;
 const AUDIO_KEY = "hf:audio";
-const audioPrefs = (() => { const d = Object.assign({}, B.audio.defaults); try { Object.assign(d, JSON.parse(localStorage.getItem(AUDIO_KEY) || "{}")); } catch { /* no storage */ } return d; })();
+const audioPrefs = (() => { const d = Object.assign({}, B.audio.defaults); try { const sv = JSON.parse(localStorage.getItem(AUDIO_KEY) || "{}"); if (sv.version === d.version) Object.assign(d, sv); } catch { /* no storage */ } return d; })(); // saved sliders are kept only for the same defaults version, so a retune of the defaults reaches everyone
 G.masterVolume = audioPrefs.master;
 function saveAudioPrefs() { try { localStorage.setItem(AUDIO_KEY, JSON.stringify(audioPrefs)); } catch { /* no storage */ } }
 function applyAudioPrefs() {
@@ -334,10 +338,6 @@ function sfxGrowl(intensity) {
   playNoiseBurst({ duration: 0.5, filterType: "lowpass", freq: 220 + Math.random() * 80, q: 0.5, gain: 0.18 * intensity, destination: creatureBus });
   playTone({ freq: 90 + Math.random() * 20, type: "sawtooth", duration: 0.5, gain: 0.12 * intensity, slideTo: 60, destination: creatureBus });
 }
-function sfxDusk() { // low warning horn
-  playTone({ freq: 196, type: "sawtooth", duration: 0.9, gain: 0.16, slideTo: 130 });
-  setTimeout(() => playTone({ freq: 147, type: "sawtooth", duration: 1.1, gain: 0.16, slideTo: 98 }), 650);
-}
 function sfxGrowlAt(c, intensity) { // growl panned to where the creature actually is
   if (!actx || !player) return sfxGrowl(intensity);
   const dx = c.position.x - player.position.x, dz = c.position.z - player.position.z, d = Math.hypot(dx, dz) || 1;
@@ -350,7 +350,7 @@ function sfxGrowlAt(c, intensity) { // growl panned to where the creature actual
 function sfxDeath() { playTone({ freq: 220, type: "sawtooth", duration: 2.2, gain: 0.35, slideTo: 40 }); playNoiseBurst({ duration: 2.2, filterType: "lowpass", freq: 300, q: 0.4, gain: 0.25 }); }
 function sfxVictory() { playTone({ freq: 523, type: "triangle", duration: 0.5, gain: 0.3, slideTo: 784 }); setTimeout(() => playTone({ freq: 784, type: "triangle", duration: 0.7, gain: 0.28, slideTo: 1046 }), 200); }
 { // the browser only allows audio after a gesture: the first click, key press or touch starts it (and a tab that was backgrounded resumes)
-  const evs = ["pointerdown", "keydown", "touchstart", "click"];
+  const evs = ["pointerdown", "keydown", "touchstart", "touchend", "click"]; // iOS only unlocks audio on touchend
   const unlock = () => { initAudioGraph(); if (actx && actx.state === "suspended") actx.resume(); if (actx && actx.state === "running") for (const e of evs) window.removeEventListener(e, unlock, true); };
   for (const e of evs) window.addEventListener(e, unlock, true);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && actx && actx.state === "suspended") actx.resume(); });
@@ -1779,12 +1779,12 @@ initTorch({ // buried torch + hidden spade (terrain-visuals.js)
   pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n),
 });
 initZones({ // fixed areas (zones.js)
-  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, openCode: (...a) => openCode(...a), lookout: () => toggleLookout(),
+  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
   get player() { return player; },
 });
 initCaves({ // the three caves (caves.js)
   THREE, scene, G, ammoBoxes, pushToast, playTone, playNoiseBurst, send, islandHeight,
-  doorLabel, doorInteract, wardenFree: () => !!(G.view && G.view.wardenStage === "escaped"), // the Warden's stone door (warden-story.js)
+  readNote, doorLabel, doorInteract, wardenFree: () => !!(G.view && G.view.wardenStage === "escaped"), // the Warden's stone door (warden-story.js)
   entrance: (k) => ZN.entrances.find((e) => e.key === k),
   get player() { return player; },
 });
@@ -2059,10 +2059,13 @@ function updateInteraction() {
   }
 
   G.nearAmmo = null;
-  for (const ab of ammoBoxes) {
-    if (ab.taken) continue;
-    const adx = ab.pos.x - player.position.x, adz = ab.pos.z - player.position.z;
-    if (adx * adx + adz * adz < 2.0 * 2.0) { G.nearAmmo = ab; break; }
+  {
+    let bestD = 2.0 * 2.0; // the NEAREST pickup within reach (it used to be the first one in the list, which made two close pickups, like a note beside a toolbox, hard to choose)
+    for (const ab of ammoBoxes) {
+      if (ab.taken) continue;
+      const adx = ab.pos.x - player.position.x, adz = ab.pos.z - player.position.z, d2 = adx * adx + adz * adz;
+      if (d2 < bestD) { bestD = d2; G.nearAmmo = ab; }
+    }
   }
 
   const foundIds = (G.view && G.view.foundArtifactIds) || [];
@@ -2120,6 +2123,7 @@ function updateInteraction() {
 let lastDamageSent = 0;
 function sendDamage(kind, from, fixedAmount) {
   const now = performance.now();
+  if (G.lookout) toggleLookout(); // hit while standing on the watchtower: you are brought back down
   if (now < (G.dodgeSafeUntil || 0)) { floatText("Dodged!", "#9be7ff"); return; }
   if (now - lastDamageSent < 2000) return;
   lastDamageSent = now;
@@ -2275,16 +2279,24 @@ function buildBigTerrain() { // the whole island painted once (height shading + 
   }
   G.inCave = sv; c.putImageData(img, 0, 0); bigTerrain = cv;
 }
-function mapLabel(ctx, text, x, y, color) { ctx.font = "bold 15px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = color || "#fff3d2"; ctx.strokeText(text, x, y); ctx.fillText(text, x, y); }
+let _lblRects = []; // labels already placed on the big map this frame (cleared at the start of drawBigMap)
+const labelFree = (rects, r) => !rects.some((o) => r.x0 < o.x1 && r.x1 > o.x0 && r.y0 < o.y1 && r.y1 > o.y0);
+function mapLabel(ctx, text, x, y, color) { // a name under its icon; if it would cover another name it moves above / further away, and is skipped when there is no room
+  ctx.font = "bold 15px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+  const w = ctx.measureText(text).width + 4, h = 17; let ty = null;
+  for (const t of [y, y - 30, y + 18, y - 48]) { const r = { x0: x - w / 2, x1: x + w / 2, y0: t, y1: t + h }; if (labelFree(_lblRects, r)) { ty = t; _lblRects.push(r); break; } }
+  if (ty === null) return;
+  ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = color || "#fff3d2"; ctx.strokeText(text, x, ty); ctx.fillText(text, x, ty);
+}
 function drawBigMap() {
   if (!bigCtx || !player) return;
   const ctx = bigCtx, W = bigCv.width, px = player.position.x, pz = player.position.z;
   const arrow = (x, y) => { ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI - G.yaw); ctx.fillStyle = "#c8fa4b"; ctx.strokeStyle = "rgba(0,0,0,0.8)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(9, 10); ctx.lineTo(-9, 10); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); };
-  ctx.clearRect(0, 0, W, W);
+  ctx.clearRect(0, 0, W, W); _lblRects = [];
   if (G.inCave) { // underground: the plan of the cave you are in
     const def = CAVE.current; ctx.fillStyle = "#120d09"; ctx.fillRect(0, 0, W, W); if (!def) return;
     const cs = W / Math.max(def.g.w, def.g.h), sc = cs / B.caves.cell; ctx.fillStyle = "rgba(214,190,150,0.55)";
-    for (let j = 0; j < def.g.h; j++) for (let i = 0; i < def.g.w; i++) if (def.g.c[j * def.g.w + i]) ctx.fillRect(i * cs, j * cs, cs + 0.6, cs + 0.6);
+    for (let j = 0; j < def.g.h; j++) for (let i = 0; i < def.g.w; i++) if (def.g.c[j * def.g.w + i] && !(def.prison && def.door && !def.door.broken && i >= def.prison.x0)) ctx.fillRect(i * cs, j * cs, cs + 0.6, cs + 0.6); // (the Warden's cell stays off the map until its door breaks)
     for (const e of ammoBoxes) if (e.caveKey === def.key && e.isExit) { const ex = (e.pos.x - def.ox) * sc, ez = (e.pos.z - def.oz) * sc; drawIcon(ctx, "zone", ex, ez, 9); mapLabel(ctx, "Exit", ex, ez + 11); }
     arrow((px - def.ox) * sc, (pz - def.oz) * sc); mapLabel(ctx, caveName(), W / 2, 8); return;
   }
@@ -2292,12 +2304,12 @@ function drawBigMap() {
   ctx.drawImage(bigTerrain, 0, 0, W, W);
   const half = 75 * MAP_S, tx = (x) => (x / half * 0.5 + 0.5) * W, tz = (z) => (z / half * 0.5 + 0.5) * W;
   for (const n of nodes) if (n.type === "water") drawIcon(ctx, "water", tx(n.pos.x), tz(n.pos.z), 7);
-  for (const h of hutsInfo()) { drawIcon(ctx, "hut", tx(h.x), tz(h.z), 8); mapLabel(ctx, "Hut", tx(h.x), tz(h.z) + 9); }
   for (const k in ZN.spots) { // named places
     if (k === "shipwreck" || false) continue;
     const s = ZN.spots[k]; drawIcon(ctx, "zone", tx(s.x), tz(s.z), 9); mapLabel(ctx, zoneName(k), tx(s.x), tz(s.z) + 11);
   }
   if (boatSpot) { drawIcon(ctx, "exit", tx(boatSpot.pos.x), tz(boatSpot.pos.z), 12); mapLabel(ctx, B.zones.exitName, tx(boatSpot.pos.x), tz(boatSpot.pos.z) + 13, "#ffd9a0"); }
+  for (const h of hutsInfo()) { drawIcon(ctx, "hut", tx(h.x), tz(h.z), 8); mapLabel(ctx, "Hut", tx(h.x), tz(h.z) + 9); } // after the places, so a hut never hides a place name
   for (const p of EX.foundParts) drawIcon(ctx, "part", tx(p.x), tz(p.z), 8);
   const built = (G.view && G.view.shelters) || [];
   for (const sp of campSpots) if (built.includes(sp.id)) drawIcon(ctx, "shelter", tx(sp.pos.x), tz(sp.pos.z), 8);
@@ -2734,7 +2746,7 @@ function showDaySummary(done) {
 function trackDay() {
   const v = G.view;
   if (!v || v.gameOver) return;
-  if (lastDay !== null && v.day > lastDay && v.day <= TOTAL_DAYS + 1) showDaySummary(lastDay);
+  if (lastDay !== null && v.day > lastDay && performance.now() > (G.dbgSkipUntil || 0)) showDaySummary(lastDay);
   lastDay = v.day;
 }
 function refreshMenuBest() {
@@ -2749,11 +2761,11 @@ function refreshMenuBest() {
 function finishRun(v) {
   if (runSaved) return;
   runSaved = true;
-  const daysSurvived = v.win ? Math.min(TOTAL_DAYS, v.day) : Math.max(0, v.day - 1);
+  const daysSurvived = v.win ? v.day : Math.max(0, v.day - 1);
   const prev = loadBest();
   const newDays = daysSurvived > prev.days, newParts = v.artifactsFound > prev.parts;
   saveBest({ days: Math.max(prev.days, daysSurvived), parts: Math.max(prev.parts, v.artifactsFound), runs: prev.runs + 1, wins: prev.wins + (v.win ? 1 : 0) });
-  const result = v.win ? (v.boatBuilt ? "Escaped the island" : "Survived all " + TOTAL_DAYS + " days") : "Did not survive";
+  const result = v.win ? "Escaped the island" : "Did not survive";
   const tile = (label, value, isNew) => '<div class="stat-tile' + (isNew ? " new" : "") + '"><b>' + value + "</b><span>" + label + (isNew ? " · NEW BEST" : "") + "</span></div>";
   document.getElementById("finalStats").innerHTML =
     tile("Result", result) +
@@ -2931,7 +2943,7 @@ function updateTutorial(dt, now) {
   const allDone = done.every(Boolean);
   if (allDone && !T.doneAt) {
     T.doneAt = now;
-    showHint("Tutorial complete — survive to day 7, or find all " + v.artifactsTotal + " parts and escape!");
+    showHint("Tutorial complete — find all " + v.artifactsTotal + " parts and a can of fuel, repair the vehicle and escape!");
   }
   if (allDone && now - T.doneAt > 4500) { endTutorial(false); return; }
 
@@ -3258,26 +3270,41 @@ partsPanel.style.cssText = "position:fixed;right:12px;top:172px;width:208px;padd
 document.body.appendChild(partsPanel);
 let partsPanelKey = "";
 function updatePartsPanel() {
-  const v = G.view; if (!v || G.menuMode || v.gameOver || !document.getElementById("app").classList.contains("playing")) { if (partsPanel.style.display !== "none") partsPanel.style.display = "none"; return; }
-  { // on the left, right under the health / stamina / hunger / thirst box (or under the tutorial objectives while they are showing)
+  const v = G.view; if (!v || G.menuMode || v.gameOver || !document.getElementById("app").classList.contains("playing") || (isTouch && !G.partsOpen)) { if (partsPanel.style.display !== "none") partsPanel.style.display = "none"; return; }
+  if (isTouch) { // phones: the list is a centred card opened with the 📋 button (it used to sit over the joystick); tap it to close
+    Object.assign(partsPanel.style, { left: "50%", right: "auto", top: "8%", transform: "translateX(-50%)", width: "min(340px, 90vw)", maxHeight: "80vh", overflow: "auto", pointerEvents: "auto", zIndex: "40", background: "rgba(10,14,12,.92)" });
+  } else { // on the left, right under the health / stamina / hunger / thirst box (or under the tutorial objectives while they are showing)
     const obj = document.getElementById("objective"), anchor = obj && obj.style.display !== "none" && obj.getBoundingClientRect().height > 0 ? obj : document.getElementById("stats");
     if (anchor) { const r = anchor.getBoundingClientRect(); partsPanel.style.left = Math.round(r.left) + "px"; partsPanel.style.right = "auto"; partsPanel.style.width = Math.round(r.width) + "px"; partsPanel.style.top = Math.round(r.bottom + 10) + "px"; partsPanel.style.maxHeight = Math.max(120, innerHeight - r.bottom - 90) + "px"; partsPanel.style.overflow = "hidden"; }
   }
   const items = v.items || [], found = v.foundArtifactIds || [], notes = (B.zones.text.notes[G.map] || {});
-  const key = found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal;
+  const key = found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {});
   if (key === partsPanelKey) { partsPanel.style.display = "block"; return; } // (position above is refreshed every call)
   partsPanelKey = key;
   let html = '<div style="font-weight:700;letter-spacing:.04em;margin-bottom:4px;color:#c8fa4b">VEHICLE PARTS ' + found.length + "/" + B.parts.length + "</div>";
   B.parts.forEach((p, i) => {
     const got = found.includes("part-" + i);
     let hint = "";
-    if (!got) { if (i < 3) hint = p.hint; for (const id in notes) { const n = notes[id], ps = Array.isArray(n.part) ? n.part : [n.part]; if (ps.includes(i) && items.includes(id)) hint = n.hint; } }
+    if (!got) { if (i < 3 || i === 3 || i === 4) hint = i < 3 ? p.hint : ""; for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i]; } }
     html += '<div style="opacity:' + (got ? 1 : 0.85) + '">' + (got ? '<span style="color:#7dff6b">\u2713</span> ' + p.name : '<span style="opacity:.6">\u25A1</span> ' + (hint ? p.name : "???")) + (hint ? '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">' + hint + "</div>" : "") + "</div>";
   });
+  { // the lock code: the digits you have found so far (a new random code every run)
+    const slots = B.zones.text.codeSlots[G.map] || [], nd = v.noteDigits || {};
+    html += '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15)">LOCK CODE <b style="letter-spacing:.15em;color:#ffd24a">' + slots.map((id) => (nd[id] ? nd[id].digit : "?")).join(" ") + "</b></div>";
+  }
   partsPanel.innerHTML = html; partsPanel.style.display = "block";
 }
 // a 3-digit code lock (the research station / buried library keypad): up / down on each digit, Enter to try, Esc to leave
-function openCode(title, code, onOk, onBad) {
+function trySolve(key, code) { // the SERVER checks the code: wait (up to 1.4 s) for "solved-<key>" to appear, or for its "wrong code" answer
+  return new Promise((res) => {
+    const t0 = performance.now(); G.lastError = null; send({ type: "action", action: { type: "solve_code", key, code } });
+    const iv = setInterval(() => {
+      const ok = G.view && (G.view.items || []).includes("solved-" + key);
+      if (ok || (G.lastError && G.lastError.at > t0) || performance.now() - t0 > 1400) { clearInterval(iv); res(!!ok); }
+    }, 80);
+  });
+}
+function openCode(title, check, onOk, onBad) {
   if (G.codeOpen) return;
   G.codeOpen = true; for (const k in G.keys) G.keys[k] = false; if (document.pointerLockElement) document.exitPointerLock();
   const ov = document.createElement("div");
@@ -3289,7 +3316,12 @@ function openCode(title, code, onOk, onBad) {
   const btn = (txt, fn) => { const b = document.createElement("button"); b.textContent = txt; b.style.cssText = "background:#222a2c;color:#eee;border:1px solid #556;border-radius:8px;padding:6px 14px;font-size:16px;cursor:pointer"; b.addEventListener("click", fn); return b; };
   for (let i = 0; i < 3; i++) { const col = document.createElement("div"); const num = document.createElement("div"); num.style.cssText = "font:700 34px ui-monospace,monospace;margin:4px 0"; num.textContent = "0"; els.push(num); col.append(btn("\u25B2", () => { digits[i] = (digits[i] + 1) % 10; num.textContent = digits[i]; }), num, btn("\u25BC", () => { digits[i] = (digits[i] + 9) % 10; num.textContent = digits[i]; })); row.appendChild(col); }
   const close = () => { G.codeOpen = false; ov.remove(); window.removeEventListener("keydown", onKey, true); if (!isTouch && !G.paused) renderer.domElement.requestPointerLock(); };
-  const submit = () => { if (digits.join("") === code) { close(); onOk(); } else { onBad(); box.animate([{ transform: "translateX(-8px)" }, { transform: "translateX(8px)" }, { transform: "translateX(0)" }], { duration: 220 }); } };
+  let busy = false;
+  const submit = async () => {
+    if (busy) return; busy = true;
+    const ok = await check(digits.join("")); busy = false;
+    if (ok) { close(); onOk(); } else { onBad(); box.animate([{ transform: "translateX(-8px)" }, { transform: "translateX(8px)" }, { transform: "translateX(0)" }], { duration: 220 }); }
+  };
   const act = document.createElement("div"); act.style.cssText = "display:flex;gap:10px;justify-content:center"; act.append(btn("Enter", submit), btn("Close", close)); box.appendChild(act); ov.appendChild(box); document.body.appendChild(ov);
   let cur = 0;
   const onKey = (e) => { // number keys type digits in order; arrows change the selected digit
@@ -3371,13 +3403,18 @@ function updateHud() {
   updateHeldWeapon(v);
   updateWeaponPanel(v);
   updatePartsPanel();
-  if (isTouch) document.getElementById("btnFire").classList.toggle("hidden", !(v.hasGun || v.hasSpear || G.hasBane));
+  if (isTouch) {
+    const show = (id, on) => document.getElementById(id).classList.toggle("hidden", !on), nw = ownedWeapons(v).length;
+    show("btnFire", v.hasGun || v.hasSpear || G.hasBane);
+    show("btnFlash", !!G.hasFlashlight); show("btnTorch", !!G.hasTorch); show("btnMed", (v.medkits || 0) > 0);
+    show("btnSwitch", nw > 1); show("btnHolster", nw > 0);
+  }
   if (boatSpot) {
     boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt; refreshCarParts(v);
     if (boatSpot.pillar) { const ready = v.artifactsFound >= v.artifactsTotal; boatSpot.pillar.userData.shaft.material.opacity = (ready ? B.exit.pillarOpacityReady : B.exit.pillarOpacityIdle) * (0.85 + 0.15 * Math.sin(performance.now() * 0.003)); }
   }
   const phase = v.isNight ? "Night" : v.time < 0.3 ? "Morning" : v.time < 0.6 ? "Midday" : "Evening";
-  document.getElementById("daynight").textContent = "Day " + v.day + " / 7 — " + phase;
+  document.getElementById("daynight").textContent = "Day " + v.day + " — " + phase;
   updateToasts(v);
 
   const banner = document.getElementById("weatherBanner");
@@ -3386,7 +3423,7 @@ function updateHud() {
   else if (!v.isNight && v.nightIn > 0 && v.nightIn <= B.time.duskWarnSecs) {
     banner.textContent = "\u{1F305} Night falls in " + Math.ceil(v.nightIn) + "s \u2014 " + (v.shelters.length ? "get to your shelter!" : "build a shelter!");
     banner.className = "hud warn"; banner.style.display = "block";
-    if (G.duskWarnDay !== v.day) { G.duskWarnDay = v.day; sfxDusk(); showHint("Dusk is coming \u2014 night falls in " + Math.ceil(v.nightIn) + "s"); }
+    if (G.duskWarnDay !== v.day) { G.duskWarnDay = v.day; showHint("Dusk is coming \u2014 night falls in " + Math.ceil(v.nightIn) + "s"); }
   }
   else { banner.style.display = "none"; }
 
@@ -3621,7 +3658,7 @@ function updateMinimap() {
   ctx.fillRect(0, 0, 160, 160);
   ctx.strokeStyle = "rgba(255,255,255,0.08)"; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(80, 80, MM_R / 2, 0, Math.PI * 2); ctx.moveTo(4, 80); ctx.lineTo(156, 80); ctx.moveTo(80, 4); ctx.lineTo(80, 156); ctx.stroke();
-  const scale = MM_R / MM_RANGE, px = player.position.x, pz = player.position.z;
+  const scale = MM_R / MM_RANGE, px = player.position.x, pz = player.position.z, placed = []; // placed: label boxes already drawn (no two names on top of each other)
   // out-of-range markers are pinned to the rim so they still point the way
   function plot(kind, wx, wz, s, pin, label) {
     let dx = (wx - px) * scale, dz = (wz - pz) * scale;
@@ -3630,30 +3667,34 @@ function updateMinimap() {
     drawIcon(ctx, kind, 80 + dx, 80 + dz, s);
     if (label) { // names are only for places (areas, the vehicle), never for food / water / weapons
       ctx.font = "bold 9px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineWidth = 2.5; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#f6edcf";
-      const ty = Math.max(12, Math.min(146, 80 + dz + s + 1)), hw = ctx.measureText(label).width / 2, half = Math.sqrt(Math.max(0, 74 * 74 - (ty + 5 - 80) * (ty + 5 - 80))); // keep the whole word inside the round map
-      const tx = Math.max(80 - half + hw + 1, Math.min(80 + half - hw - 1, 80 + dx));
-      ctx.strokeText(label, tx, ty); ctx.fillText(label, tx, ty);
+      const hw = ctx.measureText(label).width / 2;
+      for (const off of [s + 1, -s - 11, s + 11, -s - 21]) { // under the icon, above it, then further away; skipped when there is no room
+        const ty = Math.max(12, Math.min(146, 80 + dz + off)), half = Math.sqrt(Math.max(0, 74 * 74 - (ty + 5 - 80) * (ty + 5 - 80))); // keep the whole word inside the round map
+        const tx = Math.max(80 - half + hw + 1, Math.min(80 + half - hw - 1, 80 + dx)), r = { x0: tx - hw - 1, x1: tx + hw + 1, y0: ty, y1: ty + 10 };
+        if (!labelFree(placed, r)) continue;
+        placed.push(r); ctx.strokeText(label, tx, ty); ctx.fillText(label, tx, ty); break;
+      }
     }
   }
   if (G.inCave) drawCaveMap(ctx, px, pz, scale, 80, 80, plot); else {
-  for (const n of nodes) if (n.type === "water") plot("water", n.pos.x, n.pos.z, 5, true); // all ponds always shown (was: only discovered ones, EX.knownWater)
-  const builtIds = (G.view && G.view.shelters) || [];
-  for (const spot of campSpots) {
-    if (builtIds.includes(spot.id)) plot("shelter", spot.pos.x, spot.pos.z, 5, true);
-    else {
-      const dx = (spot.pos.x - px) * scale, dz = (spot.pos.z - pz) * scale;
-      if (dx * dx + dz * dz <= MM_R * MM_R) { ctx.strokeStyle = "#7a8a99"; ctx.lineWidth = 1.5; ctx.strokeRect(80 + dx - 3, 80 + dz - 3, 6, 6); }
+    for (const n of nodes) if (n.type === "water") plot("water", n.pos.x, n.pos.z, 5, true); // all ponds always shown (was: only discovered ones, EX.knownWater)
+    const builtIds = (G.view && G.view.shelters) || [];
+    for (const spot of campSpots) {
+      if (builtIds.includes(spot.id)) plot("shelter", spot.pos.x, spot.pos.z, 5, true);
+      else {
+        const dx = (spot.pos.x - px) * scale, dz = (spot.pos.z - pz) * scale;
+        if (dx * dx + dz * dz <= MM_R * MM_R) { ctx.strokeStyle = "#7a8a99"; ctx.lineWidth = 1.5; ctx.strokeRect(80 + dx - 3, 80 + dz - 3, 6, 6); }
+      }
     }
-  }
-  for (const p of EX.foundParts) plot("part", p.x, p.z, 5, false);
-  for (const k in ZN.spots) { // named areas stay on the map (the hidden cave only once you have found it; the beach wreck is the vehicle marker)
-    if (k === "shipwreck" || false) continue;
-    plot("zone", ZN.spots[k].x, ZN.spots[k].z, 4.5, true, zoneName(k));
-  }
-  for (const h of hutsInfo()) if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); // huts show up on the map only when you are close
-  if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
-  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : undefined);
-  if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true, B.zones.exitName);
+    for (const p of EX.foundParts) plot("part", p.x, p.z, 5, false);
+    for (const k of Object.keys(ZN.spots).sort((a, b) => Math.hypot(ZN.spots[a].x - px, ZN.spots[a].z - pz) - Math.hypot(ZN.spots[b].x - px, ZN.spots[b].z - pz))) { // named areas, nearest first so the close ones win the label room
+      if (k === "shipwreck" || false) continue;
+      plot("zone", ZN.spots[k].x, ZN.spots[k].z, 4.5, true, zoneName(k));
+    }
+    for (const h of hutsInfo()) if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); // huts show up on the map only when you are close
+    if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
+    for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : undefined);
+    if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true, B.zones.exitName);
   }
   { // danger radar: any creature inside B.radar.range is a pulsing red dot; nothing beyond it
     const pulse = 0.5 + 0.5 * Math.sin((performance.now() / 1000) * Math.PI * 2 * B.radar.dotPulseHz);
@@ -3787,7 +3828,10 @@ function buildCar(built) {
   const starter = new THREE.Group(); g.add(starter); U.groups.starter = starter; const sm = add(cyl(0.1, 0.32, 10), M(0x8a8f96, 0.4, 0.7), 0.55, 0.85, 1.05, starter); sm.rotation.z = Math.PI / 2; add(cyl(0.012, 0.5, 5), dark, 0.3, 0.9, 1.2, starter);
   const tank = new THREE.Group(); g.add(tank); U.groups.fuel = tank; add(box(1.1, 0.3, 0.75), M(0x7a7f85, 0.45, 0.6), 0, 0.33, -1.15, tank); add(cyl(0.05, 0.25, 8), dark, 0.6, 0.55, -1.15, tank);
   const can = new THREE.Group(); can.position.set(0.3, 2.35, -0.3); g.add(can); U.groups.can = can; add(box(0.34, 0.44, 0.15), M(0xb33a2a, 0.55), 0, 0, 0, can); add(cyl(0.035, 0.07, 8), M(0xe3c13a, 0.5, 0.3), -0.08, 0.27, 0, can);
-  if (built) for (const k in U.groups) U.groups[k].visible = true; else for (const k of ["wheels", "spare", "engine", "battery", "starter", "fuel", "can"]) U.groups[k].visible = false;
+  const plugs = new THREE.Group(); g.add(plugs); U.groups.plugs = plugs; for (const x of [-0.3, -0.1, 0.1, 0.3]) { add(cyl(0.035, 0.2, 8), M(0xe9e6dc, 0.4), x, 1.33, 1.2, plugs); add(cyl(0.02, 0.08, 6), M(0xb8bcc2, 0.3, 0.8), x, 1.46, 1.2, plugs); } // spark plugs standing in the engine
+  const steer = new THREE.Group(); g.add(steer); U.groups.steering = steer; { const ring = add(new THREE.TorusGeometry(0.22, 0.03, 8, 20), M(0x1f1f21, 0.8), -0.45, 1.62, 0.5, steer); ring.rotation.x = 1.0; add(cyl(0.05, 0.08, 8), M(0x9aa0a6, 0.4, 0.6), -0.45, 1.62, 0.5, steer); } // the steering wheel in the cabin
+  const toolkit = new THREE.Group(); g.add(toolkit); U.groups.toolkit = toolkit; add(box(0.5, 0.26, 0.24), M(0xb33a2a, 0.5, 0.3), 0.55, 1.15, -1.95, toolkit); add(box(0.52, 0.04, 0.26), M(0x8f2b1f, 0.5, 0.3), 0.55, 1.3, -1.95, toolkit); // the toolbox in the back
+  if (built) for (const k in U.groups) U.groups[k].visible = true; else for (const k of ["wheels", "spare", "engine", "battery", "starter", "fuel", "can", "plugs", "steering", "toolkit"]) U.groups[k].visible = false;
   g.userData.car = U;
   return g;
 }
@@ -3798,6 +3842,7 @@ function refreshCarParts(v) { // the shell on the beach gets each part as you fi
   const has = (id) => (v.foundArtifactIds || []).includes(id);
   U.groups.battery.visible = has("part-0"); U.groups.engine.visible = has("part-1"); U.groups.wheels.visible = U.groups.spare.visible = has("part-2");
   U.groups.fuel.visible = has("part-3"); U.groups.starter.visible = has("part-4"); U.groups.can.visible = !!v.hasFuel;
+  U.groups.plugs.visible = has("part-5"); U.groups.steering.visible = has("part-6"); U.groups.toolkit.visible = has("part-7");
 }
 // a long road out over the water, starting at the car and pointing away from the island: the way out
 function buildCauseway(pos) {
@@ -3850,7 +3895,11 @@ function updateDrive(dt) {
     DRV.done = true; pulseHitFlash(0.5, 900);
     setTimeout(() => {
       send({ type: "action", action: { type: "board_boat" } });
-      setTimeout(() => { if (G.view && G.view.gameOver) return; endDrive(); showHint(B.vehicle.text.back); }, 1500); // Storm's Fury refuses to let you leave
+      setTimeout(() => { // the server did not end the game: try once more, then bring you back to the car (so the game can never hang on the road)
+        if (G.view && G.view.gameOver) return;
+        send({ type: "action", action: { type: "board_boat" } });
+        setTimeout(() => { if (G.view && G.view.gameOver) return; endDrive(); showHint(G.spectator ? "Another tab holds this game: use Play in this tab instead." : "The road is blocked. Try again."); }, 1500);
+      }, 1500);
     }, 700);
   }
 }
@@ -4112,6 +4161,15 @@ if (isTouch) {
   document.getElementById("btnBuild").addEventListener("touchstart", (e) => { e.preventDefault(); triggerBuild(); });
   document.getElementById("btnCraft").addEventListener("touchstart", (e) => { e.preventDefault(); triggerCraftSpear(); });
   document.getElementById("btnSit").addEventListener("touchstart", (e) => { e.preventDefault(); G.sitting = !G.sitting; });
+  document.getElementById("btnParts").addEventListener("touchstart", (e) => { e.preventDefault(); G.partsOpen = !G.partsOpen; });
+  partsPanel.addEventListener("touchstart", (e) => { e.preventDefault(); G.partsOpen = false; });
+  document.getElementById("btnJump").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) G.jumpReq = true; });
+  document.getElementById("btnDodge").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) triggerDodge(); });
+  document.getElementById("btnFlash").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) toggleFlashlight(); });
+  document.getElementById("btnTorch").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) toggleTorchStow(); });
+  document.getElementById("btnMed").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) useMedkit(); });
+  document.getElementById("btnSwitch").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) switchWeapon(); });
+  document.getElementById("btnHolster").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) toggleHolster(); });
 }
 document.addEventListener("pointerlockchange", () => { G.pointerLocked = document.pointerLockElement === renderer.domElement; });
 document.addEventListener("mousemove", (e) => {
@@ -4137,6 +4195,29 @@ function showScreen(id) {
   if (el) el.classList.remove("hidden");
 }
 document.getElementById("menuNewGame").addEventListener("click", () => showScreen("screen-newgame"));
+// Continue: the server keeps the run (day, parts, items, Warden stage), so a refresh / a new tab / a dropped connection can pick it up again.
+// The world is rebuilt the same way for the same map; things that only live in the browser (flashlight, torch, spade) have to be found again.
+function continueRun() {
+  const v = G.view; if (!v || !v.levelLocked || v.gameOver || G.spectator) return;
+  deathSoundPlayed = false; G.level = v.level;
+  buildWorld(v.map); setMenuMode(false); resetExploration();
+  G.inv = null; G.sprintingNow = false; G.vel = null; G.relYaw = 0; resetRunStats();
+  document.getElementById("overlay").classList.add("hidden"); document.getElementById("app").classList.add("playing");
+  if (!isTouch) renderer.domElement.requestPointerLock();
+  if (!started) { started = true; animate(); }
+  lastDay = v.day;
+}
+function takeSeat() { send({ type: "join", playerId: playerId() }); } // the newest join takes the single player seat, so this tab becomes the player
+const continueBtn = document.getElementById("menuContinue");
+continueBtn.addEventListener("click", () => {
+  if (G.spectator) { takeSeat(); setTimeout(continueRun, 500); } else continueRun();
+});
+document.getElementById("takeSeatBtn").addEventListener("click", takeSeat);
+setInterval(() => { // show Continue only when the server holds a running game
+  const v = G.view, can = !!(v && v.levelLocked && !v.gameOver && G.status === "playing");
+  continueBtn.style.display = can ? "" : "none";
+  continueBtn.textContent = G.spectator ? "Take over the running game" : "Continue (day " + (v ? v.day : 1) + ")";
+}, 700);
 document.getElementById("menuHowTo").addEventListener("click", () => showScreen("screen-instructions"));
 document.getElementById("menuStory").addEventListener("click", () => showScreen("screen-story"));
 document.getElementById("backFromNewGame").addEventListener("click", () => showScreen("screen-menu"));
@@ -4260,7 +4341,7 @@ function connect() {
       G.view = dbgView(msg.view); G.status = msg.status;
       G.spectator = !!(msg.you && Array.isArray(msg.seats) && !msg.seats.includes(msg.you));
     }
-    else if (msg.type === "error") console.warn("game error:", msg.error);
+    else if (msg.type === "error") { G.lastError = { error: msg.error, at: performance.now() }; console.warn("game error:", msg.error); }
   });
   socket.addEventListener("close", () => { retry = Math.min(retry + 1, 6); setTimeout(connect, 500 * 2 ** (retry - 1)); });
 }
@@ -4586,7 +4667,7 @@ function animate() {
   G.accumDt = (G.accumDt || 0) + dt;
   if (now - G.lastSync > 1000) {
     G.lastSync = now;
-    send({ type: "action", action: { type: "tick", dt: G.accumDt, sprinting: flags.sprinting, resting: flags.resting, sitting: flags.sitting, inShelter: inShelterNow, inSwamp: !!G.inMud } });
+    if (!G.spectator) send({ type: "action", action: { type: "tick", dt: G.accumDt, sprinting: flags.sprinting, resting: flags.resting, sitting: flags.sitting, inShelter: inShelterNow, inSwamp: !!G.inMud } });
     G.accumDt = 0;
   }
   composer.render();
@@ -4606,7 +4687,7 @@ if (DEBUG) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   window.__dbg = {
     renderer, scene, composer,
-    noRender(on) { if (!composer._r0) composer._r0 = composer.render.bind(composer); composer.render = on ? () => {} : composer._r0; return !!on; }, // ?debug=1 only: skip drawing so the game logic runs at full speed in headless tests
+    noRender(on) { if (!composer._r0) composer._r0 = composer.render.bind(composer); composer.render = on ? () => { } : composer._r0; return !!on; }, // ?debug=1 only: skip drawing so the game logic runs at full speed in headless tests
     footsteps, audioDebug: () => actx && { state: actx.state, lp: worldLP && Math.round(worldLP.frequency.value), rev: revIn && +revIn.gain.value.toFixed(3), revTone: revLP && Math.round(revLP.frequency.value), wind: windGain && +windGain.gain.value.toFixed(3), crickets: cricketGain && +cricketGain.gain.value.toFixed(3), muffle: !!G.audioMuffle, prefs: audioPrefs, buses: { sfx: masterGain.gain.value, foot: footBus.gain.value, creat: creatureBus.gain.value, music: musicBus.gain.value, out: outGain.gain.value } },
     G, THREE, torch: () => { const t = torchDebug(); return t && { shovel: t.shovel && t.shovel.pos.toArray(), mound: t.mound && t.mound.pos.toArray(), torchItem: !!t.torchItem, dig: !!t.dig, hasShovel: !!G.hasShovel, hasTorch: !!G.hasTorch, spadeHint: !!t.shovel && !t.shovel.hidden && t.shovel.mapKind === "hint", moundMap: t.mound && !t.mound.hidden ? t.mound.mapKind : null, light: +t.light.toFixed(2), heldVisible: !!(torchHeldObject() && torchHeldObject().visible) }; },
     zonesFound: () => ZN.found,
@@ -4618,7 +4699,8 @@ if (DEBUG) {
     zones: () => JSON.stringify({ spots: ZN.spots, entrances: ZN.entrances, anchors: Object.fromEntries(Object.entries(ZN.anchors).map(([k, v]) => [k, v.toArray()])), vehicle: ZN.vehicle }),
     parts: () => artifacts.map((a) => ({ id: a.id, name: partName(a.id), pos: a.pos.toArray(), d: Math.round(Math.hypot(a.pos.x, a.pos.z)) })),
     height: islandHeight, exit: () => boatSpot && boatSpot.pos.toArray(), nodes: () => nodes.map((n) => ({ t: n.type, x: n.pos.x, z: n.pos.z })), camps: () => campSpots.map((c) => c.pos.toArray()), pos: () => player.position.toArray(), huts: hutsInfo, pickups: () => ammoBoxes.map((a) => ({ label: typeof a.label === "function" ? a.label() : a.label, pos: a.pos.toArray(), taken: a.taken })), warden: () => radarExtra[0], wardenState: wardenDebug, send, creatures: () => creatures, camera: () => camera, setCam(fn) { G.dbgCam = fn; }, key(k) { window.dispatchEvent(new KeyboardEvent("keydown", { key: k })); window.dispatchEvent(new KeyboardEvent("keyup", { key: k })); },
-    skipToDay(n, night = false) { // show day n (optionally at night). With the server started as CASTAWAY_DEBUG=1 this changes the real server state (the Warden stage follows the rules); otherwise it only changes what this client shows
+    skipToDay(n, night = false) {
+      G.dbgSkipUntil = performance.now() + 4000; // show day n (optionally at night). With the server started as CASTAWAY_DEBUG=1 this changes the real server state (the Warden stage follows the rules); otherwise it only changes what this client shows
       if (G.view && G.view.debugEnabled) { lastDay = n; send({ type: "action", action: { type: "debug", day: n, time: night ? 0.95 : 0.3 } }); return n; }
       G.dbg = Object.assign({ day: n, wardenStage: n >= B.warden.escape.rules.day ? "escaped" : wardenStageFor(n, false) }, night ? { time: 0.95, isNight: true, nightIn: 0 } : {});
       lastDay = n; G.view = dbgView(G.view); return G.view && G.view.day; // lastDay: no "Day complete" popup for the jump

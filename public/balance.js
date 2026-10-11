@@ -8,12 +8,12 @@ export const BALANCE = {
     creatureLeash: 75,       // a night creature further than this from the player is moved to a spot spawnRing away (so the big map never leaves the player alone)
     spawnRing: [26, 40],     // night creatures appear this far from the player (min, max metres), on land
     shelterSpots: 6,         // shelter build spots around the island (was 4 on the smaller islands)
-    minimapRange: 72,        // metres shown on the minimap (was 60 on the small map)
+    minimapRange: 84,        // metres shown on the minimap (was 60 on the small map)
   },
   parts: [                   // the 8 vehicle parts (same on both islands; the vehicle is a boat on the forest island and a car on the ruins). Index = the "part-N" id the server stores. hint: shown in the parts list (index >= 3: only after the matching clue note was read, see zones.notes)
-    { name: "Battery", short: "battery", ring: [10, 26], hint: "Easy to find, close to where you washed up." },
-    { name: "Engine part", short: "engine", ring: [24, 40], hint: "Look around the wreckage further out." },
-    { name: "Wheel", short: "wheel", ring: [34, 50], hint: "Somewhere past the old camps." },
+    { name: "Battery", short: "battery", ring: [10, 26], hint: "In the abandoned expedition camp." },
+    { name: "Engine part", short: "engine", ring: [24, 40], hint: "In the wrecked vehicle out in the wild." },
+    { name: "Wheel", short: "wheel", ring: [34, 50], hint: "On the cart in the old settlement." },
     { name: "Fuel component", short: "fuel", ring: [46, 60], hint: "Far from the start; you will need to explore." },
     { name: "Starter / alternator", short: "starter", ring: [54, 64], ringRuins: [3, 10], hint: "The hardest one. Look in the oldest ruins." }, // ruins: hidden on the ancient central plaza
     { name: "Spark plugs", short: "plugs", ring: [30, 60], hint: "Left somewhere out in the wild." },
@@ -23,7 +23,8 @@ export const BALANCE = {
   time: {
     startTime: 0.3,          // time of day when a run starts (0..1)
     nightStart: 0.75,        // time of day when night begins
-    day1DaylightSecs: 270,   // real seconds from landing to the first dusk (4.5 min). Night is then 30 s, so day 1 = 5 min in total. Later days are 120 s (2 min) each (logic.js SEC_PER_DAY)
+    day1TotalSecs: 240,      // real seconds from landing to the start of Day 2 (4 min, night included)
+    dayLengthSecs: 300,      // every later day: 5 min (daylight + night)
     duskWarnSecs: 60,        // "night is coming" banner + sound this long before night starts
   },
   calmShores: {
@@ -230,21 +231,24 @@ export const BALANCE = {
     parts: { camp: "Battery", wreckage: "Engine part", settlement: "Wheel", swamp: "Spark plugs", caravan: "Spark plugs", cabin: "Steering wheel / rudder", temple: "Steering wheel / rudder", station: "Toolkit", library: "Toolkit" }, // which area holds which part (BALANCE.parts name); the Fuel component and the Starter are in the caves (BALANCE.caves.parts)
     text: {
       found: { shipwreck: "The wreck on the beach", camp: "An abandoned expedition camp", wreckage: "Wreckage in the forest", settlement: "An old abandoned settlement", cliffs: "The cliffs", hidden: "A hidden cave entrance", circle: "An ancient stone circle", lumber: "An abandoned lumber camp", station: "An overgrown research station", cabin: "A hunter's cabin", swamp: "A stinking swamp", waterfall: "A waterfall", tower: "A radio tower", temple: "A collapsed temple", library: "A library half buried in the sand", quarry: "An old quarry", watchtower: "An ancient watchtower", riverbed: "A dry riverbed", caravan: "A wrecked caravan" },
-      notes: {               // clue notes: reading one saves it on the server (items) and reveals what it says in the parts list. part = parts index it explains (an array lists several). Each note also holds one digit of the island's code
+      notes: {               // clue notes: reading one saves it on the server (items). part = the parts index it explains; hints = what the parts list says once it is read. {d} is replaced by the digit the SERVER picked for this run (a new random code every run).
         forest: {
-          "n-lumber": { part: 5, text: "Foreman's log: \"Radio code, first digit: 5. I left the spark plugs in a crate out in the swamp. Never going back in there.\"", hint: "The spark plugs are in a crate in the swamp." },
-          "n-waterfall": { part: 6, text: "Scratched into the rock: \"Second digit: 2. The hunter's key is in the lumber camp toolbox. The rudder is in his cabin.\"", hint: "The rudder is in the hunter's cabin. The key is in the lumber camp." },
-          "n-tower": { part: 7, text: "Radio log: \"Last digit: 8. The toolkit is locked in the research station. It opens with the three digits.\"", hint: "The toolkit is locked in the research station. The code is three digits found around the island." },
-          "n-station": { part: [3, 4], text: "Research notes: \"Two parts lie in the caves under the cliffs. The Keeper warned us about the stone door in the deepest one.\"", hint: "Two parts are in the caves, under the cliffs." },
+          "n-lumber": { part: 5, text: "Foreman's log: \"I left the spark plugs in a crate out in the swamp. Never going back in there.\"", hints: { 5: "The spark plugs are in a crate on a mound in the swamp." } },
+          "n-waterfall": { part: 6, text: "Scratched into the rock: \"First digit of the station code: {d}. The hunter's key is in the lumber camp toolbox. The rudder is in his cabin.\"", hints: { 6: "The rudder is in the hunter's cabin. The key is in the lumber camp toolbox." } },
+          "n-tower": { part: 7, text: "Radio log: \"Second digit: {d}. The toolkit is locked in the research station. It opens with the three digits.\"", hints: { 7: "The toolkit is locked in the research station. The code is three digits: waterfall, radio tower, hidden cave." } },
+          "n-cave": { part: [], text: "Scratched on the wall: \"Third digit: {d}. The can of fuel is in this cave. The deeper cave is by the cliffs.\"", hints: {} },
+          "n-station": { part: [3, 4], text: "Research notes: \"The fuel component is in the Deep cave, the big entrance in the cliffs. The starter is in the Ancient cave, down the stairs at its far end. The Keeper warned us about the stone door.\"", hints: { 3: "The fuel component is in the Deep cave (the big entrance in the cliffs).", 4: "The starter is in the Ancient cave, down the stairs at the far end of the Deep cave." } },
         },
         ruins: {
-          "n-quarry": { part: 5, text: "Quarry foreman: \"First glyph: 6. The spark plugs went with the wagon train. Find the caravan wreck, far out.\"", hint: "The spark plugs are in the wrecked caravan, far out." },
-          "n-riverbed": { part: 7, text: "Carved in a dry river stone: \"Second glyph: 1. The library lies buried to the east. Its door wants three numbers.\"", hint: "The toolkit is in the buried library. Its door wants three numbers." },
-          "n-watchtower": { part: 6, text: "Lookout's note: \"Third glyph: 4. The steering wheel lies in the collapsed temple near the mesa. Something paces there at night.\"", hint: "The steering wheel is in the collapsed temple, near the mesa." },
-          "n-library": { part: [3, 4], text: "Dusty page: \"Two parts lie in the caves under the mesa. Those who guard the heart of the island were not always monsters.\"", hint: "Two parts are in the caves, under the mesa." },
+          "n-quarry": { part: 5, text: "Quarry foreman: \"The spark plugs went with the wagon train. Find the caravan wreck, far out in the dunes.\"", hints: { 5: "The spark plugs are in the wrecked caravan, far out." } },
+          "n-riverbed": { part: 7, text: "Carved in a dry river stone: \"First number: {d}. The library lies buried to the east. Its door wants three numbers.\"", hints: { 7: "The toolkit is in the buried library. Its door wants three numbers: riverbed, watchtower, hidden cave." } },
+          "n-watchtower": { part: 6, text: "Lookout's note: \"Second number: {d}. The steering wheel lies in the collapsed temple near the mesa. Something paces there at night.\"", hints: { 6: "The steering wheel is in the collapsed temple, near the mesa." } },
+          "n-cave": { part: [], text: "Scratched on the wall: \"Third number: {d}. The can of fuel is in this cave. The deeper cave is under the mesa.\"", hints: {} },
+          "n-library": { part: [3, 4], text: "Dusty page: \"The fuel component is in the Deep cave, under the mesa. The starter is in the Ancient cave, down the stairs at its far end. Those who guard the heart of the island were not always monsters.\"", hints: { 3: "The fuel component is in the Deep cave (the big entrance under the mesa).", 4: "The starter is in the Ancient cave, down the stairs at the far end of the Deep cave." } },
         },
       },
-      codes: { forest: "528", ruins: "614" }, // the 3-digit codes for the research station / buried library (the digits are in the notes above)
+      codeSlots: { forest: ["n-waterfall", "n-tower", "n-cave"], ruins: ["n-riverbed", "n-watchtower", "n-cave"] }, // which note holds digit 1, 2 and 3 of the keypad code. The code itself is random every run (server, src/logic.js)
+      gates: { forest: { 6: "opened-cabin", 7: "solved-station" }, ruins: { 7: "solved-library" } }, // the server refuses a part until its gate item exists (part index -> item)
       loc: {
         noteLabel: "[E] Read the note", noteSaved: "Note saved. It is listed under Parts.",
         crate: "[E] Search the crate", crateTaken: "You found food and water.", crateEmpty: "Nothing else here.",
@@ -323,7 +327,7 @@ export const BALANCE = {
     },
   },
   audio: {                   // every audio number (client.js audio graph, terrain-visuals.js footsteps). Buses: sfx / footsteps / creatures / ambience go through one muffling filter and a limiter; music goes straight to the master
-    defaults: { master: 1, music: 0.6, sfx: 0.85, foot: 0.55, breath: false }, // slider defaults (saved in localStorage "hf:audio")
+    defaults: { version: 3, master: 1, music: 0.6, sfx: 0.85, foot: 0.55, breath: false }, // slider defaults (saved in localStorage "hf:audio")
     limiter: { threshold: -12, knee: 8, ratio: 10, attack: 0.003, release: 0.25 }, // stops overlapping sounds from clipping
     muffle: { hz: 700, ambienceMult: 0.6, rampSecs: 0.3 }, // inside a shelter or hut the outside world is dull and quieter
     reverb: { secs: 3.4, send: { cave1: 0.2, cave2: 0.36, cave3: 0.55 }, tone: { cave1: 2600, cave2: 1900, cave3: 3200 } }, // wet level and brightness of the cave echo (small cave dry, ancient halls big)

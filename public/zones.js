@@ -308,11 +308,14 @@ const entryAt = (s, lx, lz, ly, label, onTake) => { // an interaction spot in a 
   const mesh = new TL.THREE.Mesh(new TL.THREE.BoxGeometry(0.2, 0.2, 0.2), new TL.THREE.MeshBasicMaterial({ visible: false })); mesh.position.set(p.x, h, p.z); TL.scene.add(mesh); ZN.groups.push(mesh);
   const e = { mesh, pos: new TL.THREE.Vector3(p.x, h, p.z), taken: false, hidden: true, label, onTake }; TL.ammoBoxes.push(e); return e;
 };
-const noteEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.noteLabel, () => { // a clue note: shows its text, saves it once
-  const n = NOTES()[id]; if (!n) return false;
-  TL.pushToast(n.text, true); if (!hasItem(id)) { collect(id); setTimeout(() => TL.pushToast(LT.noteSaved, true), 2600); }
-  TL.playTone({ freq: 300, type: "sine", duration: 0.3, gain: 0.18, slideTo: 460 }); return false;
-});
+// A clue note: shows its text and saves it once. The digit in it ({d}) is picked by the server for this run and only arrives once the note is collected.
+export function readNote(id) {
+  const n = NOTES()[id]; if (!n) return;
+  const show = () => { const d = TL.G.view && TL.G.view.noteDigits && TL.G.view.noteDigits[id]; TL.pushToast(n.text.replace("{d}", d ? d.digit : "?"), true); };
+  TL.playTone({ freq: 300, type: "sine", duration: 0.3, gain: 0.18, slideTo: 460 });
+  if (hasItem(id)) show(); else { collect(id); setTimeout(show, 500); setTimeout(() => TL.pushToast(LT.noteSaved, true), 3300); }
+}
+const noteEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.noteLabel, () => { readNote(id); return false; });
 const crateEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.crate, () => { // food + water, once (server: hutsLooted)
   if (((TL.G.view && TL.G.view.hutsLooted) || []).includes(id)) { TL.pushToast(LT.crateEmpty, true); return false; }
   TL.send({ type: "action", action: { type: "hut_supplies", id } }); TL.pushToast(LT.crateTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 });
@@ -327,6 +330,16 @@ export function zoneCollide(pos, px, pz) { // keeps the player out of the solids
   if (!inside(pos.x, pz)) pos.z = pz; else if (!inside(px, pos.z)) pos.x = px; else { pos.x = px; pos.z = pz; }
   return true;
 }
+export function solidAtPoint(x, z, margin = 0.6) { // true when (x, z) is inside an active wall / locked door (the Warden uses it so it cannot walk through the cabin, the station, the library...)
+  for (const o of ZN.solids) { if (!o.active()) continue; const dx = x - o.x, dz = z - o.z, c = Math.cos(o.yaw), sn = Math.sin(o.yaw), lx = dx * c - dz * sn, lz = dx * sn + dz * c; if (Math.abs(lx) < o.hw + margin && Math.abs(lz) < o.hd + margin) return true; }
+  return false;
+}
+export function solidBetween(x0, z0, x1, z1) { // a wall or locked door on the straight line between two points
+  if (!ZN.solids.length) return false;
+  const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.6));
+  for (let i = 1; i < n; i++) { const t = i / n; if (solidAtPoint(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, 0.05)) return true; }
+  return false;
+}
 export function inSwamp(x, z) { const s = ZN.spots.swamp; return !!s && Math.hypot(x - s.x, z - s.z) < s.pad * 0.8; }
 export function partGate(name) { for (const k in Z.parts) if (Z.parts[k] === name && ZN.anchors[k]) return ZN.gates[k] || null; return null; } // () => true while that part is still locked away
 export function revealAllPlaces() { for (const k in ZN.spots) ZN.found.add(k); }
@@ -338,7 +351,7 @@ function anchor(key, s, lx, lz, y = PART_Y) { const p = worldAt(s, lx, lz); ZN.a
 function keypad(s, key, lx, lz, ly) {
   entryAt(s, lx, lz, ly, () => (hasItem("solved-" + key) ? LT.codeSolvedLabel : LT.codeLabel), () => {
     if (hasItem("solved-" + key)) { TL.pushToast(LT.codeSolvedLabel, true); return false; }
-    TL.openCode(LT.codeTitle, Z.text.codes[ZN.map], () => { collect("solved-" + key); TL.pushToast(LT.codeRight, true); TL.playTone({ freq: 520, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 880 }); }, () => { TL.pushToast(LT.codeWrong, true); TL.playTone({ freq: 140, type: "square", duration: 0.2, gain: 0.15, slideTo: 90 }); });
+    TL.openCode(LT.codeTitle, (code) => TL.trySolve(key, code), () => { TL.pushToast(LT.codeRight, true); TL.playTone({ freq: 520, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 880 }); }, () => { TL.pushToast(LT.codeWrong, true); TL.playTone({ freq: 140, type: "square", duration: 0.2, gain: 0.15, slideTo: 90 }); });
     return false;
   });
   ZN.gates[key] = () => !hasItem("solved-" + key);
@@ -357,6 +370,7 @@ function buildLumber(K, P, s) { // abandoned lumber camp: the hunter's cabin key
   for (let i = 0; i < 4; i++) cyl(g, 0.22, 0.28, 2.6 + R(), bark, -1.5 + R() * 6, 0.25, -8 + R() * 3, 0.1, R() * 6, Math.PI / 2, 7);
   box(g, 0.9, 0.7, 0.8, wood, -3.6, 0.35, 5.2, 0, 0.4, 0);
   placeGroup(g, s);
+  for (const [x, z, w, d] of [[-6, -3, 3.8, 2], [-6.6, 1.2, 3.8, 1.8], [5.5, -5, 3.8, 1.8]]) solidAt(s, x, z, w, d); // the log piles
   entryAt(s, 3.9, 4.5, 1.0, LT.keyLabel, () => { if (hasItem("key-cabin")) { TL.pushToast(LT.crateEmpty, true); return false; } collect("key-cabin"); TL.pushToast(LT.keyTaken, true); TL.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 700 }); return false; });
   noteEntry(s, 3.0, 4.9, 1.0, "n-lumber"); crateEntry(s, -3.6, 5.2, 0.7, "loc-lumber");
 }
@@ -433,10 +447,10 @@ function buildTower(K, P, s) { // radio tower: a steel mast with a blinking ligh
   box(g, 3.2, 2.4, 2.6, shed, 4, 1.2, 1); box(g, 3.4, 0.16, 2.8, K.mat(0x4a4e48, 0.9), 4, 2.5, 1); box(g, 0.6, 1.0, 0.4, K.mat(0x2a2d2f, 0.5, 0.4), 4, 1.0, 2.1); box(g, 0.3, 0.1, 0.05, K.basic(0x38ff7a), 4, 1.3, 2.32);
   placeGroup(g, s);
   ZN.anims.push((t) => { beacon.visible = Math.sin(t * 3.2) > 0; });
-  solidAt(s, 4, 1, 3.2, 2.6);
+  solidAt(s, 4, 1, 3.2, 2.6); solidAt(s, 0, 0, 2.7, 2.7); // the shed and the mast
   entryAt(s, 4, 3.0, 1.0, LT.radioLabel, () => {
-    TL.pushToast(LT.radioText, true); const n = NOTES()["n-tower"]; if (n) setTimeout(() => TL.pushToast(n.text, true), 1800);
-    if (!hasItem("n-tower")) { collect("n-tower"); revealAllPlaces(); setTimeout(() => TL.pushToast(LT.lookoutMap, true), 5200); }
+    TL.pushToast(LT.radioText, true); setTimeout(() => readNote("n-tower"), 1800); // the radio log: its digit comes from the server like every other note
+    if (!hasItem("n-tower")) { revealAllPlaces(); setTimeout(() => TL.pushToast(LT.lookoutMap, true), 6500); }
     return false;
   });
 }
@@ -452,6 +466,7 @@ function buildTemple(K, P, s) { // collapsed temple near the mesa: broken column
   box(g, 2.2, 0.9, 1.1, sd, 0, 0.75, -3.4); for (let i = -2; i <= 2; i++) box(g, 0.05, 0.02, 0.8, rune, i * 0.3, 1.22, -3.4);                                        // altar with faint runes
   box(g, 0.1, 0.5, 0.04, K.mat(0x14110f, 1), 5.5, 1.0, 3.2); // claw gouges in a column
   placeGroup(g, s);
+  for (let i = 0; i < 8; i++) { if (i % 3 === 0) continue; solidAt(s, -5.5 + (i % 4) * 3.7, i < 4 ? -4 : 4, 1.2, 1.2); } // the standing columns (the short stumps can be stepped over)
   anchor("temple", s, 2.4, 1.4, 0.7);
 }
 function buildLibrary(K, P, s) { // buried library: a sandstone facade half in the dunes, a door with a 3-number lock; the Toolkit on a lectern inside
@@ -480,6 +495,7 @@ function buildQuarry(K, P, s) { // quarry pit: cut stone blocks, a crane, carts;
   for (let i = 0; i < 8; i++) rock(g, 0.3 + R() * 0.5, sd, (R() - 0.5) * 12, 0.25, (R() - 0.5) * 12, 1, 0.8, 1, R() * 6);
   box(g, 0.9, 0.7, 0.8, wood, -3.6, 0.35, 3.2, 0, 0.4, 0);
   placeGroup(g, s);
+  for (const x of [-2.6, 2.6]) solidAt(s, x, -2, 0.5, 0.5); // the crane's legs
   noteEntry(s, -3.6, 2.4, 0.9, "n-quarry"); crateEntry(s, -3.6, 3.2, 0.7, "loc-quarry");
 }
 function buildWatchtower(K, P, s) { // ancient watchtower: climb to the lookout to see every place on the island; a note at its foot
@@ -491,7 +507,7 @@ function buildWatchtower(K, P, s) { // ancient watchtower: climb to the lookout 
   solidAt(s, 0, 0, 3.4, 3.4);
   ZN.lookoutTop = { s, h: H + 0.6 };
   entryAt(s, 0, 2.8, 1.0, () => (TL.G.lookout ? LT.lookoutDown : LT.lookoutUp), () => { const up = !TL.G.lookout; TL.lookout(); if (up && !ZN.lookoutSeen) { ZN.lookoutSeen = true; revealAllPlaces(); setTimeout(() => TL.pushToast(LT.lookoutMap, true), 1200); } return false; });
-  noteEntry(s, 1.6, 2.8, 0.9, "n-watchtower");
+  noteEntry(s, 2.8, 2.8, 0.9, "n-watchtower");
 }
 function buildRiverbed(K, P, s) { // dry riverbed: cracked mud, bones, a stranded boat; a buried stash under the sand and a carved note
   const { THREE, box, cyl, rock } = K, g = new THREE.Group(), R = mkRand(117), bone = K.mat(0xd8d0b8, 0.9), wood = K.mat(P.wood, 0.9), st = K.mat(0x9a8566, 1);
@@ -513,6 +529,7 @@ function buildCaravan(K, P, s) { // wrecked caravan, far out: a broken wagon, to
   cyl(g, 0.13, 0.13, 0.25, bone, -3.4, 0.14, -0.4, 0, 0, 0, 7); for (let i = 0; i < 5; i++) cyl(g, 0.02, 0.02, 0.5, bone, -3.6 + i * 0.12, 0.05, -0.2 - R() * 0.4, 0, 0.3, Math.PI / 2, 5);
   box(g, 0.7, 0.4, 0.4, K.mat(0x3b4a3a, 0.7), 1.2, 0.45, 2.8, 0, 0.5, 0);                                                           // the toolbox
   placeGroup(g, s);
+  solidAt(s, 0, 0, 3.8, 2.0); for (const [x, z] of [[3, -1], [-2.6, 2.3], [4.2, 1.2]]) solidAt(s, x, z, 0.9, 0.8); // the wagon and the crates
   anchor("caravan", s, 1.2, 2.8, 0.85);
   crateEntry(s, 4.2, 1.2, 0.7, "loc-caravan");
 }

@@ -7,7 +7,7 @@
 // The cache is pushed into the game's ammoBoxes list, so pickup, prompt, minimap icon and the +ammo reward all use the existing
 // "pickup_ammo" action. All timing uses performance.now() timestamps checked in update (no setTimeout / setInterval to leak).
 import { BALANCE } from "/balance.js";
-import { ZN } from "/zones.js";
+import { ZN, solidAtPoint, solidBetween } from "/zones.js";
 import { CAVE } from "/caves.js";
 import { isWardenFree, emergeSpot, cliffsEntrance } from "/warden-story.js";
 
@@ -31,7 +31,7 @@ function blank() {
     known: null, seenAt: -1e9, suspect: -1, checked: {}, searchPts: null, searchI: 0, searchEnd: 0, scanUntil: 0, roamT: null, nextRoamAt: 0, caveIgnore: false,
     guardUntil: 0, guardSpot: null, wasUnderground: false, checkSpot: null, inspectAt: 0, poundSpot: null, poundStart: 0, poundNext: 0, poundHits: 0, poundUp: false, tentUntil: 0,
     slowUntil: 0, blindUntil: 0, lure: null, lureToasted: false, flares: [], flareMat: null, flareTex: null, emerging: false, emergeUntil: 0,
-    nextBreathAt: 0, exhaleAt: 0, exhaleV: 0, nextGrowlAt: 0, prevPx: null, prevPz: null, pspeed: 0, flinchAt: 0, D: null,
+    nextBreathAt: 0, exhaleAt: 0, exhaleV: 0, nextGrowlAt: 0, prevPx: null, prevPz: null, pspeed: 0, flinchAt: 0, D: null, sideSign: 1, stuckT: 0,
   };
 }
 
@@ -428,6 +428,7 @@ function disengage(now) { if (S.hunting) return; enter(PATROL, now); }
 function stepOk(x, z, p, free) {
   const H = C.islandHeight;
   if (!S.emerging) for (const en of ZN.entrances) { const nd = Math.hypot(x - en.x, z - en.z); if (nd < W.cave.keepOut && nd < Math.hypot(p.x - en.x, p.z - en.z)) return false; } // it never walks into a cave mouth (it can always walk away from one)
+  if (solidAtPoint(x, z, 0.7)) return false; // walls and locked doors of the new places
   return H(x, z) >= W.territory.minLandHeight * 0.6 && Math.abs(H(x, z) - H(p.x, p.z)) <= W.territory.maxStepHeight && (free || !inBuiltShelterRing(x, z, 1));
 }
 // slow-downs: trees / rubble in the way (narrow passages), the mouth of any cave, a flare that hit it
@@ -445,11 +446,15 @@ function step(tx, tz, speed, dt) {
   if (l < 0.02) return;
   speed *= moveMult(p, performance.now());
   const free = S.state === CHECK || S.state === POUND; // up to a shelter's door: the protected ring only keeps it out while it is not checking / breaking that shelter
-  const k = Math.min(speed * dt, l) / l, nx = p.x + dx * k, nz = p.z + dz * k;
-  if (stepOk(nx, nz, p, free)) { p.x = nx; p.z = nz; }
-  else if (Math.abs(dx) > 0.05 && stepOk(nx, p.z, p, free)) p.x = nx;
-  else if (Math.abs(dz) > 0.05 && stepOk(p.x, nz, p, free)) p.z = nz;
-  else return;
+  const ux = dx / l, uz = dz / l, sl = Math.min(speed * dt, l);
+  // straight ahead if it can; otherwise steer round the obstacle (a wall, a cliff, the water's edge), preferring the side it went last time so it does not dither
+  const order = S.sideSign >= 0 ? [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3] : [0, -0.5, 0.5, -1.0, 1.0, -1.6, 1.6, -2.3, 2.3];
+  let moved = false;
+  for (const a of order) {
+    const c = Math.cos(a), sn = Math.sin(a), nx = p.x + (ux * c - uz * sn) * sl, nz = p.z + (ux * sn + uz * c) * sl;
+    if (stepOk(nx, nz, p, free)) { p.x = nx; p.z = nz; if (a) S.sideSign = Math.sign(a); moved = true; break; }
+  }
+  if (!moved) return;
   S.moving = true; S.curSpeed = speed;
 }
 
@@ -767,7 +772,7 @@ export function updateWarden(dt) {
       if (!W.hunt.persistent && dist > W.hunt.loseRange) { S.lostTimer += dt; if (S.lostTimer > W.hunt.loseSecs) { S.hunting = false; S.enraged = false; S.lostTimer = 0; S.huntToasted = false; enter(PATROL, now); break; } } else S.lostTimer = 0;
       const tgt = seen ? { x: px, z: pz } : S.known || { x: px, z: pz };
       lookAtPlayer = seen;
-      const attackOk = seen && dist < W.detect.windupRadius && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered && !blind;
+      const attackOk = seen && dist < W.detect.windupRadius && !solidBetween(rp.x, rp.z, px, pz) && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered && !blind;
       if (attackOk) { enter(WINDUP, now); break; }
       let sp = spdBase * (S.enraged ? W.enrage.speedMult : 1);
       if (dist < W.hunt.closeRange) sp *= lerp1(1, W.hunt.closeBoost, 1 - dist / W.hunt.closeRange); // more dangerous the closer it gets
@@ -840,7 +845,7 @@ export function updateWarden(dt) {
       lookAtPlayer = true;
       if (!S.hitDone && now - S.enterAt >= W.attack.strikeMs * W.attack.hitAt) {
         S.hitDone = true;
-        if (!under && !inShelter && dist < W.attack.reach) {
+        if (!under && !inShelter && dist < W.attack.reach && !solidBetween(rp.x, rp.z, px, pz)) { // (a wall between you and it stops the claw)
           const amt = Math.min(W.attack.damageCap, (W.attack.damageMin + Math.random() * (W.attack.damageMax - W.attack.damageMin)) * D.damage);
           C.sendDamage("warden", rp, amt);
         }
@@ -854,6 +859,11 @@ export function updateWarden(dt) {
       break;
   }
 
+  { // wedged against something it cannot get round: after a few seconds it gives up that target and wanders elsewhere
+    const wantsMove = (S.state === STALK && dist > W.detect.minApproach + 0.6) || (S.state === SEARCH && now >= S.scanUntil) || (S.state === CHECK && S.checkSpot && Math.hypot(S.checkSpot.pos.x - rp.x, S.checkSpot.pos.z - rp.z) > 4.8);
+    if (wantsMove && !S.moving && !staggered && !under) S.stuckT += dt; else S.stuckT = Math.max(0, S.stuckT - dt);
+    if (S.stuckT > 3) { S.stuckT = 0; S.roamT = null; S.known = null; S.pauseUntil = 0; enter(PATROL, now); }
+  }
   // turn: toward the player while engaged, toward where it walks otherwise
   const tx = lookAtPlayer && !under ? dx : faceX, tz = lookAtPlayer && !under ? dz : faceZ;
   if (tx || tz) {

@@ -2,7 +2,7 @@ import { BALANCE as B, wardenStageFor } from "../public/balance.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
 
-const SEC_PER_DAY = 120;
+const SEC_PER_DAY = B.time.dayLengthSecs; // later days (configurable in balance.js)
 const TOTAL_DAYS = 7;
 const RESOURCES = ["wood", "food", "water"];
 const GATHER_AMOUNT = { wood: 4, food: 3, water: 3 };
@@ -14,8 +14,8 @@ const SPEAR_WOOD_COST = 15;
 const DODGE_STAMINA_COST = 15;
 const HIT_COOLDOWN = 2;
 // Survival pacing (game seconds). Was 1200 / 300 / 16 / 1, which emptied thirst in 5 minutes and stamina in 6s of sprinting.
-const HUNGER_EMPTY_SECS = 1800;
-const THIRST_EMPTY_SECS = 600;
+const HUNGER_EMPTY_SECS = 2400; // longer days and bigger islands: 40 min from full to empty
+const THIRST_EMPTY_SECS = 900;  // 15 min
 const SPRINT_DRAIN = 3.5; // ~28s of sprinting from full (was 10 = 10s)
 const WALK_REGEN = 3;
 const STORM_SURVIVE_SECS = 8;
@@ -31,6 +31,7 @@ const MAPS = {
 };
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+const newCode = () => [0, 1, 2].map(() => Math.floor(Math.random() * 10)).join(""); // a new keypad code for every run
 
 // ── the Hollow Warden's story stage (saved here so a browser refresh never resets it) ──
 // trapped (days 1-3) -> stirring (days 4-6) -> escaped. It is freed by the first enabled rule in B.warden.escape.rules: the Nth vehicle part,
@@ -47,10 +48,10 @@ function updateWardenStage(s) {
   s.wardenStage = wardenStageFor(s.day, false);
 }
 
-// Day 1 has a long daylight stretch (B.time.day1DaylightSecs) so a new player can finish the tutorial and a shelter before the first dusk.
+// Day 1 is B.time.day1TotalSecs long in total: the daylight part is what is left once the night part (which runs at the normal day speed) is taken off.
 // Returns how many seconds one whole "day" of the clock takes at this moment.
 function secPerDayNow(day, time) {
-  if (day === 1 && time < B.time.nightStart) return B.time.day1DaylightSecs / (B.time.nightStart - B.time.startTime);
+  if (day === 1 && time < B.time.nightStart) return (B.time.day1TotalSecs - (1 - B.time.nightStart) * SEC_PER_DAY) / (B.time.nightStart - B.time.startTime);
   return SEC_PER_DAY;
 }
 // Seconds until the next dusk (0 while it is night). The client uses it for the "night is coming" warning.
@@ -73,7 +74,7 @@ export function setup(players) {
     level: 1, map: "forest", levelLocked: false,
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
-    items: [], wardenStage: "trapped", wardenEscapeReason: null, wardenEscapedAt: null, wardenHp: B.warden.health, wardenDead: false, debugEnabled: false,
+    items: [], code: newCode(), wardenStage: "trapped", wardenEscapeReason: null, wardenEscapedAt: null, wardenHp: B.warden.health, wardenDead: false, debugEnabled: false,
     gameOver: false, win: false,
     message: "Washed ashore. Choose your expedition, then day 1 of 7 begins.",
   };
@@ -108,11 +109,16 @@ export function validateAction(state, playerId, action) {
       if (typeof action.amount !== "number" || action.amount <= 0) return { ok: false, error: "bad amount" };
       if (state.clock - state.lastHitAt < HIT_COOLDOWN) return { ok: false, error: "cooldown" };
       return { ok: true };
-    case "find_artifact":
-      if (typeof action.id !== "string" || !action.id) return { ok: false, error: "id required" };
+    case "find_artifact": {
+      const pi = /^part-([0-9]+)$/.exec(typeof action.id === "string" ? action.id : "");
+      if (!pi || +pi[1] >= B.parts.length) return { ok: false, error: "unknown part" };
+      const gate = ((B.zones.text.gates || {})[state.map] || {})[+pi[1]]; // a part behind a locked door / keypad cannot be taken until it is open
+      if (gate && !(state.items || []).includes(gate)) return { ok: false, error: "locked" };
+
       if (state.foundArtifactIds.includes(action.id)) return { ok: false, error: "already found" };
       if (state.artifactsFound >= state.artifactsTotal) return { ok: false, error: "all found" };
       return { ok: true };
+    }
     case "pickup_gun":
       if (state.hasGun) return { ok: false, error: "already have gun" };
       return { ok: true };
@@ -130,7 +136,7 @@ export function validateAction(state, playerId, action) {
       if (state.wood < SPEAR_WOOD_COST) return { ok: false, error: "not enough wood" };
       return { ok: true };
     case "hut_supplies":
-      if (typeof action.id !== "string" || !action.id) return { ok: false, error: "id required" };
+      if (typeof action.id !== "string" || !/^[a-z0-9-]{1,40}$/.test(action.id)) return { ok: false, error: "id required" };
       if ((state.hutsLooted || []).includes(action.id)) return { ok: false, error: "already looted" };
       return { ok: true };
     case "find_fuel": // the can of fuel the escape car needs (found in a cave)
@@ -153,10 +159,21 @@ export function validateAction(state, playerId, action) {
     case "board_boat":
       if (!state.boatBuilt) return { ok: false, error: "no boat" };
       return { ok: true };
-    case "collect_item": // a clue note, a key, a solved puzzle: one-off, saved here so it survives a reconnect and is never given twice
-      if (typeof action.id !== "string" || !/^[a-z0-9-]{1,40}$/.test(action.id)) return { ok: false, error: "bad item id" };
+    case "collect_item": { // a clue note or a key: one-off, saved here so it survives a reconnect and is never given twice. Only known items are accepted
+      if (typeof action.id !== "string") return { ok: false, error: "bad item id" };
+      const known = new Set(["key-cabin", "opened-cabin"]); for (const m of Object.values(B.zones.text.notes)) for (const id of Object.keys(m)) known.add(id);
+      if (!known.has(action.id)) return { ok: false, error: "unknown item" };
       if ((state.items || []).includes(action.id)) return { ok: false, error: "already have it" };
+      if (action.id === "opened-cabin" && !(state.items || []).includes("key-cabin")) return { ok: false, error: "needs the key" };
       return { ok: true };
+    }
+    case "solve_code": { // the keypad of the research station (forest) / buried library (ruins): the server checks the code
+      const want = { station: "forest", library: "ruins" }[action.key];
+      if (!want || want !== state.map) return { ok: false, error: "no such lock" };
+      if ((state.items || []).includes("solved-" + action.key)) return { ok: false, error: "already open" };
+      if (String(action.code) !== state.code) return { ok: false, error: "wrong code" };
+      return { ok: true };
+    }
     case "warden_door": // the player forces the Ancient Cave's stone door
       if (state.wardenStage === "escaped") return { ok: false, error: "already free" };
       if (!B.warden.escape.rules.onDoor) return { ok: false, error: "door rule is off" };
@@ -187,11 +204,12 @@ export function applyAction(state, playerId, action) {
     s.level = action.level;
     s.map = action.map;
     s.levelLocked = true;
+    s.code = newCode();
     s.artifactsTotal = nmap.artifactsTotal;
     s.artifactsFound = 0;
     s.foundArtifactIds = [];
     s.nextStormAt = s.clock + nlv.firstStorm;
-    s.message = "Landed in the " + nmap.name + " (" + nlv.name + "). Find " + nmap.artifactsTotal + " relics, or survive all 7 days.";
+    s.message = "Landed in the " + nmap.name + " (" + nlv.name + "). Find all " + nmap.artifactsTotal + " vehicle parts and a can of fuel, repair the vehicle and escape.";
     return s;
   }
 
@@ -249,14 +267,8 @@ export function applyAction(state, playerId, action) {
     if (s.hunger > 65 && s.thirst > 65 && s.weather !== "storm" && !action.sitting) health += dt * 0.15;
     s.health = clamp(health, 0, 100);
 
-    if (day > TOTAL_DAYS) {
-      if (s.level === 3) {
-        s.message = "Day " + day + ". Storm's Fury does not end — the island never lets go.";
-      } else {
-        s.gameOver = true; s.win = true;
-        s.message = "You survived all 7 days with " + s.artifactsFound + "/" + s.artifactsTotal + " relics found.";
-      }
-    } else if (s.health <= 0) {
+    // Surviving is not a win any more: the days just keep coming. The only way out is to repair the vehicle and drive off (board_boat).
+    if (s.health <= 0) {
       s.gameOver = true; s.win = false; s.message = "You did not survive.";
     }
     return s;
@@ -355,6 +367,7 @@ export function applyAction(state, playerId, action) {
     return s;
   }
   if (action.type === "collect_item") { s.items = [...(s.items || []), action.id]; return s; }
+  if (action.type === "solve_code") { s.items = [...(s.items || []), "solved-" + action.key]; s.message = "The lock clicks open."; return s; }
   if (action.type === "warden_door") { escapeWarden(s, "door"); return s; }
   if (action.type === "warden_hit") {
     s.wardenHp = Math.max(0, s.wardenHp - 1);
@@ -383,11 +396,7 @@ export function applyAction(state, playerId, action) {
     return s;
   }
   if (action.type === "board_boat") {
-    if (s.level === 3) {
-      s.message = "You floor it, but Storm's Fury wrecks the car on the causeway before you get off the island.";
-      return s;
-    }
-    s.gameOver = true; s.win = true;
+    s.gameOver = true; s.win = true; // every difficulty can be escaped (Storm's Fury used to wreck the car at the gate, which left no way to win)
     s.message = "You drove off the island and escaped Castaway Isle!";
     return s;
   }
@@ -400,5 +409,9 @@ export function isGameOver(state) {
 }
 
 export function viewFor(state, playerId) {
-  return state;
+  // the code itself never leaves the server: the client only gets the digit of every note it has already picked up
+  const slots = B.zones.text.codeSlots[state.map] || [], noteDigits = {};
+  slots.forEach((id, i) => { if ((state.items || []).includes(id)) noteDigits[id] = { pos: i, digit: state.code[i] }; });
+  const { code, ...rest } = state;
+  return { ...rest, noteDigits };
 }

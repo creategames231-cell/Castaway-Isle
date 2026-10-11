@@ -328,7 +328,7 @@ function buildProps(K, def, mapId, R) {
         TL.send({ type: "action", action: { type: "gather", resource: "food" } }); TL.pushToast(CV.text.mushroomTaken, true); } });
     } else if (mk.t === "note") {
       plane(g, 0.36, 0.26, K.basic(0xf2e8c8, { side: THREE.DoubleSide }), 0, 0.03, 0, -Math.PI / 2, R() * 6, 0); root.add(g);
-      addEntry({ mesh: g, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.note, onTake: () => { TL.pushToast(CV.text.notes[mk.note] || "", true); TL.playTone({ freq: 300, type: "sine", duration: 0.3, gain: 0.18, slideTo: 460 }); } });
+      addEntry({ mesh: g, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.note, onTake: () => { if (mk.note === "cave1" && TL.readNote) { TL.readNote("n-cave"); return; } TL.pushToast(CV.text.notes[mk.note] || "", true); TL.playTone({ freq: 300, type: "sine", duration: 0.3, gain: 0.18, slideTo: 460 }); } });
     } else if (mk.t === "crate") {
       box(g, 0.9, 0.65, 0.7, wood, 0, 0.33, 0); box(g, 0.95, 0.05, 0.75, steel, 0, 0.68, 0); root.add(g);
       addEntry({ mesh: g, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.crate, onTake: () => { TL.send({ type: "action", action: { type: "hut_supplies", id: mk.id } }); TL.pushToast(CV.text.crateTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 }); } });
@@ -455,6 +455,7 @@ export function drawCaveMap(ctx, px, pz, scale, cx, cy, plot) {
   const s = CV.cell * scale; ctx.fillStyle = "rgba(214,200,160,0.22)";
   for (let j = 0; j < def.g.h; j++) for (let i = 0; i < def.g.w; i++) {
     if (!def.g.c[j * def.g.w + i]) continue;
+    if (def.prison && def.door && !def.door.broken && i >= def.prison.x0) continue; // the Warden's cell stays off the map until the door breaks
     const dx = (def.ox + (i + 0.5) * CV.cell - px) * scale, dz = (def.oz + (j + 0.5) * CV.cell - pz) * scale;
     if (dx * dx + dz * dz > 74 * 74) continue; ctx.fillRect(cx + dx - s / 2, cy + dz - s / 2, s + 0.7, s + 0.7);
   }
