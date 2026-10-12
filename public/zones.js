@@ -320,6 +320,7 @@ export function readNote(id) {
 const noteEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.noteLabel, () => { readNote(id); return false; });
 const crateEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.crate, () => { // food + water, once (server: hutsLooted)
   if (((TL.G.view && TL.G.view.hutsLooted) || []).includes(id)) { TL.pushToast(LT.crateEmpty, true); return false; }
+  if (TL.lootGate({ type: "hut_supplies", id })) return false; // backpack full / only part fits: handled there, the crate stays
   TL.send({ type: "action", action: { type: "hut_supplies", id } }); TL.pushToast(LT.crateTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 });
 });
 function solidAt(s, lx, lz, w, d, active) { // a wall the player cannot walk through: w x d metres in the location's local frame
@@ -530,7 +531,7 @@ function buildRiverbed(K, P, s) { // dry riverbed: cracked mud, bones, a strande
   rock(g, 0.9, st, 2.4, 0.35, 1.2, 1.5, 0.5, 1.2); // the flat stone with the note
   placeGroup(g, s);
   noteEntry(s, 2.4, 1.9, 0.8, "n-riverbed");
-  entryAt(s, -0.6, 2.4, 0.2, LT.dryLabel, () => { if (((TL.G.view && TL.G.view.hutsLooted) || []).includes("loc-riverbed")) { TL.pushToast(LT.crateEmpty, true); return false; } TL.send({ type: "action", action: { type: "hut_supplies", id: "loc-riverbed" } }); TL.pushToast(LT.dugUp, true); TL.playTone({ freq: 300, type: "triangle", duration: 0.3, gain: 0.22, slideTo: 560 }); });
+  entryAt(s, -0.6, 2.4, 0.2, LT.dryLabel, () => { if (((TL.G.view && TL.G.view.hutsLooted) || []).includes("loc-riverbed")) { TL.pushToast(LT.crateEmpty, true); return false; } if (TL.lootGate({ type: "hut_supplies", id: "loc-riverbed" })) return false; TL.send({ type: "action", action: { type: "hut_supplies", id: "loc-riverbed" } }); TL.pushToast(LT.dugUp, true); TL.playTone({ freq: 300, type: "triangle", duration: 0.3, gain: 0.22, slideTo: 560 }); });
 }
 function buildCaravan(K, P, s) { // wrecked caravan, far out: a broken wagon, torn canvas, crates and a skeleton; the Spark plugs in a toolbox
   const { THREE, box, cyl, torus, plane } = K, g = new THREE.Group(), R = mkRand(119), wood = K.mat(P.wood, 0.9), dk = K.mat(P.woodDark, 0.95), bone = K.mat(0xd8d0b8, 0.9), cloth = K.mat(0xd8cfb4, 1, 0, { side: THREE.DoubleSide });

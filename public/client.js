@@ -14,6 +14,7 @@ import { forestHeight } from "/terrain-shared.js";
 import { initWarden, updateWarden, resetWarden, hitWarden, flareShot, createBaneHeld, debugPlaceWarden, wardenDebug } from "/warden.js";
 import { initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/warden-story.js";
 import { wardenStageFor } from "/balance.js";
+import { capacityOf, roomFor, lootContents, planLoot, levelOf, nextLevelOf, stateKeyOf, shopPrice, shopBlock } from "/backpack.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
 const LEVEL_COUNT = { 1: 2, 2: 3, 3: 6 };
@@ -26,8 +27,15 @@ const isTouch = (("ontouchstart" in window) || navigator.maxTouchPoints > 0) && 
 const joystickVec = { x: 0, y: 0 };
 if (isTouch) document.documentElement.classList.add("touch"); // lets CSS adapt the HUD for touch layouts
 if (isTouch) { // --vh = 1% of the VISIBLE height (browser toolbars shrink it), so the touch HUD scales with the real screen
-  const setVh = () => document.documentElement.style.setProperty("--vh", window.innerHeight / 100 + "px");
-  setVh(); window.addEventListener("resize", setVh); window.addEventListener("orientationchange", () => setTimeout(setVh, 250));
+  const setVh = () => {
+    const vv = window.visualViewport;
+    const h = vv && vv.height ? vv.height : window.innerHeight;
+    document.documentElement.style.setProperty("--vh", h / 100 + "px");
+  };
+  setVh();
+  window.addEventListener("resize", setVh);
+  window.addEventListener("orientationchange", () => setTimeout(setVh, 250));
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", setVh);
 }
 
 const G = {
@@ -55,18 +63,28 @@ app.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x9fd1ff, 0.01);
-const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 600);
-window.addEventListener("resize", () => {
-  camera.aspect = innerWidth / innerHeight;
+let composer;
+function viewportSize() {
+  const vv = window.visualViewport;
+  return { w: Math.max(1, Math.round(vv && vv.width ? vv.width : window.innerWidth)), h: Math.max(1, Math.round(vv && vv.height ? vv.height : window.innerHeight)) };
+}
+const vp0 = viewportSize();
+const camera = new THREE.PerspectiveCamera(62, vp0.w / vp0.h, 0.1, 600);
+function resizeRenderer() {
+  const { w, h } = viewportSize();
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-  composer.setSize(innerWidth, innerHeight);
-});
-const composer = new EffectComposer(renderer);
+  renderer.setSize(w, h);
+  if (composer) composer.setSize(w, h);
+}
+window.addEventListener("resize", resizeRenderer);
+if (window.visualViewport) window.visualViewport.addEventListener("resize", resizeRenderer);
+composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.45, 0.82);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(vp0.w, vp0.h), 0.55, 0.45, 0.82);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
+resizeRenderer();
 
 const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x35291c, 0.8);
 scene.add(hemi);
@@ -1472,7 +1490,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout) { // zoneLayout: where t
   resetTorch();
   resetHuts();
   resetZones();
-  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none";
+  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none"; G.shopOpen = false; if (shopEl) shopEl.style.display = "none";
   scars.length = 0;
   if (island) scene.remove(island);
   if (player) scene.remove(player);
@@ -1814,14 +1832,14 @@ const radarExtra = [];
 initTorch({ // buried torch + hidden spade (terrain-visuals.js)
   THREE, scene, G, islandHeight, campSpots, ammoBoxes, artifacts, creatures, guards, radarExtra, nodes, decor, scatter, send, zoneCentres,
   get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
-  pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n),
+  pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n), lootGate,
 });
 initZones({ // fixed areas (zones.js)
-  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
+  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, lootGate, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
   get player() { return player; },
 });
 initCaves({ // the three caves (caves.js)
-  THREE, scene, G, ammoBoxes, pushToast, playTone, playNoiseBurst, send, islandHeight,
+  THREE, scene, G, ammoBoxes, pushToast, playTone, playNoiseBurst, send, islandHeight, lootGate,
   readNote, doorLabel, doorInteract, wardenFree: () => !!(G.view && G.view.wardenStage === "escaped"), // the Warden's stone door (warden-story.js)
   entrance: (k) => ZN.entrances.find((e) => e.key === k),
   get player() { return player; },
@@ -2208,7 +2226,7 @@ function updateInteraction() {
   } else if (G.nearNode) {
     const label = { wood: "Gather Wood", food: "Gather Food", water: "Collect Water" }[G.nearNode.type];
     const nd = G.nearNode;
-    promptEl.textContent = "[E] " + label + (nd.type === "wood" ? " (" + nd.charges + " left) \u00b7 wood " + ((G.view && G.view.wood) || 0) + "/" + SHELTER_WOOD : "");
+    promptEl.textContent = "[E] " + label + (nd.type === "wood" ? " (" + nd.charges + " left) \u00b7 wood " + ((G.view && G.view.wood) || 0) + "/" + SHELTER_WOOD : "") + (G.view && roomFor(G.view, nd.type) <= 0 ? " \u00b7 pack full" : "");
     promptEl.style.display = "block";
   } else if (G.nearCampSpot && G.view) {
     promptEl.textContent = "[B] Build Shelter Here (wood " + (G.view.wood || 0) + "/" + SHELTER_WOOD + ")";
@@ -2782,7 +2800,11 @@ function trackGains() {
   if (G.pendingNode && performance.now() - G.pendingAt > 1500) G.pendingNode = null; // server never confirmed: keep the node
   const p = G.inv;
   if (p) {
-    if ((v.wood > p.wood || v.food > p.food) && G.pendingNode) removePendingNode();
+    const lg = v.lastGather;
+    if (G.pendingNode && lg && lg.seq > (p.gatherSeq || 0) && lg.resource === G.pendingNode.type) {
+      if (lg.granted < lg.requested) { G.pendingNode.left = lg.requested - lg.granted; G.pendingNode = null; } // the pack was full: the rest stays in the node
+      else { G.pendingNode.left = 0; removePendingNode(); }
+    }
     if (v.wood > p.wood) { floatText("+" + (v.wood - p.wood) + " wood", "#ffb347"); addGain("wood", v.wood - p.wood); }
     if (v.food > p.food) { floatText("+" + (v.food - p.food) + " food", "#ff8f8f"); addGain("food", v.food - p.food); }
     if (v.water > p.water) { floatText("+" + (v.water - p.water) + " water", "#6fd0ff"); addGain("water", v.water - p.water); }
@@ -2792,12 +2814,79 @@ function trackGains() {
     if (v.hasSpear && !p.spear) { floatText("Spear crafted!", "#ffffff"); G.wpnHintUntil = performance.now() + 4000; }
     if (v.shelters.length > p.shelters) { floatText("Shelter built!", "#c8fa4b"); RUN.shelters++; }
   }
-  G.inv = { wood: v.wood, food: v.food, water: v.water, ammo: v.ammo, parts: v.artifactsFound, gun: v.hasGun, spear: v.hasSpear, shelters: v.shelters.length };
+  G.inv = { gatherSeq: (v.lastGather && v.lastGather.seq) || 0, wood: v.wood, food: v.food, water: v.water, ammo: v.ammo, parts: v.artifactsFound, gun: v.hasGun, spear: v.hasSpear, shelters: v.shelters.length };
 }
 // brief flash on the stamina bar when a sprint starts
 const staminaBarEl = document.getElementById("stamina");
 function flashStamina() { staminaBarEl.classList.remove("flash"); void staminaBarEl.offsetWidth; staminaBarEl.classList.add("flash"); }
 function sfxDenied() { playTone({ freq: 210, type: "square", duration: 0.12, gain: 0.12, slideTo: 150 }); }
+
+// ── Backpack limits (the server enforces them in src/logic.js; limits live in BALANCE.backpack) ──
+const fullNotifiedAt = {};
+function notifyPackFull(res) { // one "storage is full" notice per resource per cooldown, so holding E or standing at a pickup never spams
+  const now = performance.now();
+  if (now - (fullNotifiedAt[res] || -1e9) < B.backpack.notifyCooldownSecs * 1000) return;
+  fullNotifiedAt[res] = now;
+  showHint(B.backpack.fullText[res]); sfxDenied();
+}
+// For one-off pickups (crates, cave finds). Returns true when it dealt with the pickup itself, so the caller must leave it in the world:
+// nothing fits (notice, nothing sent) or only part fits (the server takes what fits and keeps the rest of the crate).
+function lootGate(action) {
+  const v = G.view; if (!v) return false;
+  const c = lootContents(v, action); if (!c) return false;
+  const p = planLoot(v, c);
+  if (!p.any) { notifyPackFull(Object.keys(c).find((r) => roomFor(v, r) <= 0) || Object.keys(c)[0]); return true; }
+  if (p.rest) { send({ type: "action", action }); pushToast("Your pack is full: you took what fits. The rest stays here.", true); sfxPickup(); return true; }
+  return false;
+}
+// ── UC shop (key U / the cart in the HUD). Items and prices: BALANCE.uc.shop. The server re-checks every purchase (buy_item). ──
+var shopEl = document.createElement("div"); // var: the world reset (defined earlier in this file) may run before this line
+shopEl.id = "shop";
+document.getElementById("app").appendChild(shopEl);
+let shopSig = "";
+function renderShop(v, force) {
+  const sig = [v.uc, v.backpackLevel, v.food, v.water, v.wood, v.medkits, v.debugEnabled].join("|");
+  if (!force && sig === shopSig) return;
+  shopSig = sig;
+  const lv = levelOf(v), nx = nextLevelOf(v);
+  const rows = B.uc.shop.map((item) => {
+    const price = shopPrice(v, item), why = shopBlock(v, item);
+    let desc;
+    if (item.kind === "backpack") {
+      if (nx === null) desc = "Level " + lv + " — the biggest backpack";
+      else { const c = B.backpack.levels[nx]; desc = "Level " + lv + " → " + nx + ": food " + c.food + ", water " + c.water + ", wood " + c.wood + ", medicine " + c.medicine; }
+    } else desc = "You have " + (v[stateKeyOf(item.resource)] || 0) + " (limit " + capacityOf(v, item.resource) + ")";
+    const label = why === "Max level" ? "Max" : (price === null || price === undefined ? "—" : price + " " + B.uc.name);
+    return '<div class="shop-item"><div class="shop-icon">' + item.icon + '</div><div class="shop-info"><b>' + item.name + "</b><small>" + desc + (why && why !== "Max level" ? " · " + why : "") + '</small></div>' +
+      '<button data-buy="' + item.id + '"' + (why ? " disabled" : "") + ">" + label + "</button></div>";
+  }).join("");
+  const note = v.debugEnabled ? "Test server: you can add test UC below." : (B.uc.enabled ? "" : "UC cannot be bought yet — payments are not connected.");
+  shopEl.innerHTML = '<div class="shop-box"><h3><span>\u{1F6D2} Shop</span><span class="shop-uc">' + (v.uc || 0) + " " + B.uc.name + "</span></h3>" +
+    (note ? '<div class="shop-note">' + note + "</div>" : "") + rows +
+    '<div class="shop-foot">' + (v.debugEnabled ? '<button data-testuc="1">+100 ' + B.uc.name + " (test)</button>" : "<span></span>") + '<button data-close="1">Close</button></div></div>';
+}
+function toggleShop(force) {
+  const open = force !== undefined ? force : !G.shopOpen;
+  if (open && (!G.view || !player || G.paused || G.escaping || G.view.gameOver)) return;
+  G.shopOpen = open; shopEl.style.display = open ? "flex" : "none";
+  if (open) { if (G.mapOpen) toggleBigMap(false); if (document.exitPointerLock) document.exitPointerLock(); renderShop(G.view, true); }
+}
+shopEl.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) { if (e.target === shopEl) toggleShop(false); return; }
+  if (b.dataset.close) return toggleShop(false);
+  if (b.dataset.testuc) return send({ type: "action", action: { type: "credit_uc", amount: 100 } });
+  if (b.dataset.buy && !b.disabled) { send({ type: "action", action: { type: "buy_item", itemId: b.dataset.buy } }); sfxPickup(); }
+});
+{ const sb = document.getElementById("shopBtn"); if (sb) sb.addEventListener("click", (e) => { e.stopPropagation(); toggleShop(); }); }
+function updateBackpackHud(v) {
+  if (G.shopOpen) renderShop(v);
+  for (const [id, key, res] of [["inv-wood", "wood", "wood"], ["inv-food", "food", "food"], ["inv-water", "water", "water"], ["inv-medkit", "medkits", "medicine"]]) {
+    const el = document.getElementById(id); if (!el) continue;
+    const n = v[key] || 0, cap = capacityOf(v, res), text = String(n); // the limit is enforced silently; only the count is shown (amber when at the limit)
+    if (el.textContent !== text) el.textContent = text;
+    el.parentElement.classList.toggle("full", n >= cap);
+  }
+}
 
 // ── Run stats, day summary card, end screen, best run ──────────────────────
 // All client-side bookkeeping (the authoritative game rules in src/logic.js are untouched).
@@ -3308,7 +3397,7 @@ function updateSky(dt) {
 }
 
 // Environment audio: wind, crickets, leaf gusts, ruin creaks, cave echo / far-off creatures, and the shelter muffle. Called from updateAudio.
-const ENV = { gustT: 6, creakT: 12, creatureT: 15 };
+const ENV = { gustT: 6, creakT: 12, creatureT: 15, dripT: 3, wasCave: null };
 function sfxDistantCreature() { // something big, far away in the dark (it gets the cave echo through the creature bus)
   const gn = B.audio.ambience.cave.gain;
   playTone({ freq: 66 + Math.random() * 24, type: "sawtooth", duration: 1.9, gain: gn * 0.3, slideTo: 40, destination: creatureBus });
@@ -3317,15 +3406,23 @@ function sfxDistantCreature() { // something big, far away in the dark (it gets 
 function updateEnvAudio(dt) {
   if (!windGain) return;
   const A = B.audio, v = G.view, now = actx.currentTime, cave = G.inCave, ruins = G.map === "ruins", night = !!(v && v.isNight), storm = !!(v && v.weather === "storm");
+  if (!!cave !== ENV.wasCave) { // stepping into (or out of) a cave
+    ENV.wasCave = !!cave;
+    if (cave) { pushToast(B.caves.text.echo, true); ENV.dripT = 1.5; playTone({ freq: 300, type: "sine", duration: 0.5, gain: 0.07, slideTo: 180, destination: creatureBus }); playNoiseBurst({ duration: 0.25, filterType: "bandpass", freq: 900, q: 0.8, gain: 0.05, destination: creatureBus }); } // a soft cue that goes through the cave echo
+  }
   const E = ruins ? A.ambience.ruins : A.ambience.forest, mm = G.audioMuffle ? A.muffle.ambienceMult : 1;
   windGain.gain.setTargetAtTime(cave ? 0 : E.wind * (storm ? 0.4 : 1) * mm, now, 0.8);
   windFilter.frequency.setTargetAtTime(E.windHz * (night ? 0.8 : 1), now, 1.5);
   cricketGain.gain.setTargetAtTime(!cave && night && !storm && !ruins ? A.ambience.forest.crickets * mm : 0, now, 1.2);
-  worldLP.frequency.setTargetAtTime(G.audioMuffle ? A.muffle.hz : 20000, now, A.muffle.rampSecs / 3);
+  worldLP.frequency.setTargetAtTime(G.audioMuffle ? A.muffle.hz : cave ? A.ambience.cave.hushHz : 20000, now, cave ? 0.6 : A.muffle.rampSecs / 3); // caves: dull, close, quiet
   const send = cave && A.reverb.send[cave] ? A.reverb.send[cave] : 0;
   revIn.gain.setTargetAtTime(send, now, 0.25); if (cave) revLP.frequency.setTargetAtTime(A.reverb.tone[cave] || 3000, now, 0.2);
   const rr = (p) => p[0] + Math.random() * (p[1] - p[0]);
-  ENV.gustT -= dt; ENV.creakT -= dt; ENV.creatureT -= dt;
+  ENV.gustT -= dt; ENV.creakT -= dt; ENV.creatureT -= dt; ENV.dripT -= dt;
+  if (cave && ENV.dripT <= 0) { // a drop of water somewhere in the dark: short, high, and it rings in the echo
+    ENV.dripT = rr(A.ambience.cave.dripEvery); const f = 1300 + Math.random() * 1100;
+    playTone({ freq: f, type: "sine", duration: 0.16, gain: A.ambience.cave.dripGain, slideTo: f * 0.62, destination: creatureBus });
+  }
   if (E.wind > 0 && !cave && !storm && !ruins && ENV.gustT <= 0) { ENV.gustT = rr(A.ambience.forest.leavesEvery); playNoiseBurst({ duration: 1.5, filterType: "bandpass", freq: 2100 + Math.random() * 800, q: 0.5, gain: 0.02 * mm, destination: ambBus }); } // a gust through the leaves
   if (!cave && ruins && ENV.creakT <= 0) { ENV.creakT = rr(A.ambience.ruins.creakEvery); playTone({ freq: 150 + Math.random() * 40, type: "sawtooth", duration: 1.2, gain: 0.012 * mm, slideTo: 85, destination: ambBus }); playNoiseBurst({ duration: 0.9, filterType: "lowpass", freq: 320, q: 0.5, gain: 0.018 * mm, destination: ambBus }); } // old stone settling
   if ((cave === "cave2" || cave === "cave3") && ENV.creatureT <= 0) { ENV.creatureT = rr(A.ambience.cave.creatureEvery); sfxDistantCreature(); }
@@ -3337,7 +3434,7 @@ function updateAudio(dt) {
   const chaseRange = 16;
   const intensity = nearestThreatDist < chaseRange ? THREE.MathUtils.clamp(1 - nearestThreatDist / chaseRange, 0, 1) : 0;
   tensionGain.gain.linearRampToValueAtTime(intensity * 0.6, now + 0.4);
-  ambientGain.gain.linearRampToValueAtTime(0.5 - intensity * 0.25, now + 0.4);
+  ambientGain.gain.linearRampToValueAtTime((0.5 - intensity * 0.25) * (G.inCave ? B.audio.ambience.cave.musicMult : 1), now + 0.4);
   G.growlTimer = (G.growlTimer || 0) - dt;
   if (nearestThreatDist < 22 && G.growlTimer <= 0) {
     sfxGrowl(THREE.MathUtils.clamp(1 - nearestThreatDist / 22, 0.15, 1));
@@ -3498,10 +3595,7 @@ function updateHud() {
   document.getElementById("stamina-num").textContent = Math.round(v.stamina);
   document.getElementById("hunger-num").textContent = Math.round(v.hunger);
   document.getElementById("thirst-num").textContent = Math.round(v.thirst);
-  document.getElementById("inv-wood").textContent = v.wood;
-  document.getElementById("inv-food").textContent = v.food;
-  document.getElementById("inv-water").textContent = v.water;
-  { const mk = document.getElementById("inv-medkit"); if (mk) mk.textContent = v.medkits || 0; }
+  updateBackpackHud(v);
   let exitLine = "";
   if (G.inCave) exitLine = "  \u00b7  \u{1F573} " + caveName();
   else if (boatSpot && player) {
@@ -3864,10 +3958,11 @@ function triggerInteract() {
   } else if (G.nearNode) {
     const node = G.nearNode;
     const stamina = G.view ? G.view.stamina : 100;
+    if (G.view && roomFor(G.view, node.type) <= 0) { notifyPackFull(node.type); return; } // full pack: nothing is spent, the node stays
     if (stamina < GATHER_STAMINA_COST) { showHint("Too exhausted to gather — rest a moment"); sfxDenied(); return; }
     if (G.spectator) { showHint("Another session holds this game — see the red notice"); sfxDenied(); return; }
     if (G.pendingNode === node && performance.now() - G.pendingAt < 1500) return; // already waiting on the server
-    send({ type: "action", action: { type: "gather", resource: node.type } });
+    send({ type: "action", action: node.left > 0 ? { type: "gather", resource: node.type, want: node.left } : { type: "gather", resource: node.type } }); // node.left: what a node I could only partly empty still holds
     pickupFx(node.pos.x, node.pos.y, node.pos.z, FX_COLORS[node.type]);
     if (node.type !== "water") { G.pendingNode = node; G.pendingAt = performance.now(); } // removed in trackGains once the gain arrives
     sfxPickup();
@@ -4277,6 +4372,8 @@ function triggerAttack() {
 }
 window.addEventListener("keydown", (e) => {
   if (G.codeOpen) return;
+  if (G.shopOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "u") { e.preventDefault(); toggleShop(false); } return; } // the shop swallows the game keys while it is open
+  if (e.key.toLowerCase() === "u" && !e.repeat && started && !G.paused) { toggleShop(true); return; }
   G.keys[e.key.toLowerCase()] = true;
   if (e.key === "Shift") G.sprint = true;
   if (e.key.toLowerCase() === "e") triggerInteract();

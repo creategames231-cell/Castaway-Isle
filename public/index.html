@@ -65,7 +65,23 @@
       #exploreHint { top:112px; left:50%; transform:translateX(-50%); display:none; text-align:center; background:rgba(0,0,0,.35); padding:3px 12px; border-radius:8px; font-size:12px; color:#ffe066; white-space:nowrap; }
       #exArrow { display:inline-block; font-size:11px; margin-right:4px; }
       #inventory { top:184px; right:14px; display:flex; gap:12px; background:rgba(0,0,0,.45); border:1px solid rgba(255,255,255,.12); padding:8px 12px; border-radius:10px; }
-      #inventory div { display:flex; align-items:center; gap:5px; font-size:15px; font-weight:700; text-shadow:0 1px 3px rgba(0,0,0,.9); }
+      #inventory div { display:flex; align-items:center; gap:5px; font-size:15px; font-weight:700; text-shadow:0 1px 3px rgba(0,0,0,.9); white-space:nowrap; }
+      #inventory div.full { color:#ffb347; } /* that part of the backpack is at its limit */
+      #inventory #shopBtn { pointer-events:auto; cursor:pointer; }
+      #shop { position:absolute; inset:0; z-index:31; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); pointer-events:auto; }
+      #shop .shop-box { width:min(460px, 94vw); max-height:94vh; overflow:auto; background:#14110c; border:1px solid #4a3f2c; border-radius:14px; padding:16px; color:#e9e2cf; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+      #shop h3 { margin:0; font-size:18px; display:flex; justify-content:space-between; align-items:center; gap:10px; }
+      #shop .shop-uc { color:#ffd166; font-weight:700; }
+      #shop .shop-note { font-size:12px; opacity:.75; margin:6px 0 10px; line-height:1.4; }
+      #shop .shop-item { display:flex; align-items:center; gap:10px; padding:9px 10px; margin-top:8px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1); border-radius:10px; }
+      #shop .shop-icon { font-size:26px; width:34px; text-align:center; }
+      #shop .shop-info { flex:1; min-width:0; font-size:13px; line-height:1.35; }
+      #shop .shop-info b { font-size:14px; }
+      #shop .shop-info small { display:block; opacity:.7; }
+      #shop button { font:inherit; font-weight:700; border-radius:8px; border:1px solid #6b5a38; background:#3a2f1a; color:#ffd166; padding:8px 12px; cursor:pointer; white-space:nowrap; }
+      #shop button:disabled { opacity:.45; cursor:not-allowed; color:#e9e2cf; }
+      #shop .shop-foot { display:flex; justify-content:space-between; gap:10px; margin-top:14px; }
+      #app:not(.playing) #shop { display:none !important; }
       #daynight { top:44px; left:50%; transform:translateX(-50%); text-align:center; background:rgba(0,0,0,.35); padding:6px 16px; border-radius:10px; font-size:13px; }
       #relics { top:82px; left:50%; transform:translateX(-50%); text-align:center; background:rgba(0,0,0,.3); padding:4px 14px; border-radius:8px; font-size:12px; }
       #weatherBanner { top:140px; left:50%; transform:translateX(-50%); text-align:center; padding:6px 18px; border-radius:10px; font-size:13px; font-weight:600; display:none; }
@@ -394,6 +410,69 @@
         .touch #gunIndicator { left:calc(14px + env(safe-area-inset-left)); right:auto; bottom:calc(200px + env(safe-area-inset-bottom)); max-width:calc(100vw - 232px); text-align:left; font-size:11px; padding:4px 8px; }
         .touch #wpnHint { left:0; right:auto; white-space:normal; width:max-content; max-width:60vw; }
       }
+      /* final mobile gameplay pass: scale by the visible viewport so phones stay playable in portrait and landscape */
+      @media (max-width: 700px) and (min-height: 501px) {
+        html.touch {
+          --m-side:clamp(8px, 2.8vw, 14px);
+          --m-joy:clamp(104px, 31vw, 128px);
+          --m-main:clamp(52px, 15vw, 62px);
+          --m-small:clamp(38px, 11.5vw, 46px);
+          --m-mini:clamp(86px, 26vw, 106px);
+          --m-stats:clamp(168px, 50vw, 196px);
+          --m-gap:6px;
+          --m-actions-w:calc(4 * var(--m-small) + 3 * var(--m-gap));
+          --m-actions-h:calc(4 * var(--m-small) + 3 * var(--m-gap));
+        }
+        .touch #compass { width:calc(100vw - 2 * var(--m-side)); height:24px; }
+        .touch #daynight { top:calc(33px + env(safe-area-inset-top)); padding:3px 11px; font-size:11px; }
+        .touch #relics { top:calc(57px + env(safe-area-inset-top)); max-width:calc(100vw - 2 * var(--m-side)); overflow:hidden; text-overflow:ellipsis; }
+        .touch #weatherBanner { top:calc(82px + env(safe-area-inset-top)); max-width:calc(100vw - 2 * var(--m-side)); white-space:normal; }
+        .touch #exploreHint { top:calc(104px + env(safe-area-inset-top)); max-width:calc(100vw - 2 * var(--m-side)); overflow:hidden; text-overflow:ellipsis; }
+        .touch #stats { top:calc(126px + env(safe-area-inset-top)); left:calc(var(--m-side) + env(safe-area-inset-left)); width:var(--m-stats); gap:3px; padding:6px 8px; border-radius:9px; }
+        .touch .bar-row { gap:4px; }
+        .touch .bar-icon { width:15px; font-size:12px; }
+        .touch .bar-label { width:48px; font-size:11px; }
+        .touch .bar-num { width:26px; font-size:11px; }
+        .touch .bar { height:10px; }
+        .touch #minimap { top:calc(126px + env(safe-area-inset-top)); right:calc(var(--m-side) + env(safe-area-inset-right)); width:var(--m-mini); height:var(--m-mini); }
+        .touch #inventory { top:calc(222px + env(safe-area-inset-top)); left:calc(var(--m-side) + env(safe-area-inset-left)); right:auto; width:var(--m-stats); justify-content:space-between; gap:3px; padding:5px 8px; }
+        .touch #inventory div { font-size:12px; gap:2px; }
+        .touch #objective { top:calc(222px + env(safe-area-inset-top)); left:auto; right:calc(var(--m-side) + env(safe-area-inset-right)); width:var(--m-mini); min-height:32px; padding:5px 7px; font-size:10.5px; line-height:1.25; }
+        .touch #tutSkip { margin-top:4px; padding:2px 5px; font-size:10px; line-height:1.2; }
+        .touch #touchJoystick { left:calc(var(--m-side) + env(safe-area-inset-left)); bottom:calc(14px + env(safe-area-inset-bottom)); width:var(--m-joy); height:var(--m-joy); }
+        .touch #joystickBase { width:100%; height:100%; }
+        .touch #joystickKnob { width:42%; height:42%; margin:0; top:29%; left:29%; }
+        .touch #touchButtons { right:calc(var(--m-side) + env(safe-area-inset-right)); bottom:calc(14px + env(safe-area-inset-bottom)); gap:8px; }
+        .touch .touch-btn { width:var(--m-main); height:var(--m-main); font-size:calc(var(--m-main) * .42); }
+        .touch .touch-btn.small { width:var(--m-small); height:var(--m-small); font-size:calc(var(--m-small) * .42); }
+        .touch #touchSecondary { right:calc(var(--m-side) + env(safe-area-inset-right)); bottom:calc(24px + var(--m-main) + env(safe-area-inset-bottom)); width:var(--m-actions-w); gap:var(--m-gap); }
+        .touch #gunIndicator { left:50%; right:auto; transform:translateX(-50%); bottom:calc(34px + var(--m-main) + var(--m-actions-h) + env(safe-area-inset-bottom)); max-width:calc(100vw - 2 * var(--m-side)); text-align:center; font-size:11px; padding:4px 9px; }
+        .touch #wpnHint { left:50%; right:auto; transform:translateX(-50%); max-width:calc(100vw - 28px); text-align:center; white-space:normal; }
+        .touch #prompt { top:auto; bottom:calc(92px + var(--m-main) + var(--m-actions-h) + env(safe-area-inset-bottom)); max-width:calc(100vw - 28px); text-align:center; }
+        .touch #message { top:auto; bottom:calc(66px + var(--m-main) + var(--m-actions-h) + env(safe-area-inset-bottom)); max-width:calc(100vw - 28px); width:max-content; text-align:center; }
+        .touch #btnPauseMenu { left:calc(var(--m-side) + env(safe-area-inset-left)) !important; bottom:calc(24px + var(--m-joy) + env(safe-area-inset-bottom)) !important; padding:6px 10px !important; }
+      }
+      @media (max-width: 370px) and (min-height: 501px) {
+        html.touch {
+          --m-joy:clamp(96px, 29vw, 112px);
+          --m-main:clamp(48px, 14vw, 56px);
+          --m-small:clamp(34px, 10.5vw, 42px);
+          --m-stats:clamp(156px, 48vw, 178px);
+        }
+        .touch #objective { font-size:10px; }
+      }
+      @media (max-height: 500px) {
+        html.touch {
+          --side:clamp(8px, 1.8vw, 12px);
+          --joy:clamp(82px, calc(var(--vh, 3.6px) * 31), 132px);
+          --bl:clamp(42px, calc(var(--vh, 3.6px) * 15), 62px);
+          --bs:clamp(31px, calc(var(--vh, 3.6px) * 10.8), 44px);
+          --mini:clamp(72px, calc(var(--vh, 3.6px) * 26), 116px);
+          --sw:clamp(158px, calc(var(--vh, 3.6px) * 44), 190px);
+        }
+        .touch #touchSecondary { max-width:calc(100vw - var(--sw) - var(--mini) - 52px); }
+        .touch #message { pointer-events:none; }
+      }
       /* touch menus: the Begin / Back row stays pinned at the bottom while the choices scroll */
       .touch .menu-bg #screen-newgame .row { position:sticky; bottom:-10px; z-index:3; margin-top:6px; padding:8px 0 4px; background:linear-gradient(180deg, rgba(12,11,10,0), rgba(12,11,10,.98) 18%); }
       .touch .menu-bg #screen-newgame #begin { white-space:nowrap; padding:0 22px; font-size:20px; }
@@ -666,6 +745,7 @@
         <div>🍎 <span id="inv-food">0</span></div>
         <div>💧 <span id="inv-water">0</span></div>
         <div title="Medkit (G)">🩹 <span id="inv-medkit">0</span></div>
+        <div id="shopBtn" title="Shop (U)">🛒</div>
       </div>
       <canvas class="hud" id="minimap" width="160" height="160" title="Click to open the map (M)"></canvas>
       <div id="bigmap"><div class="bm-box"><canvas id="bigmapCanvas" width="720" height="720"></canvas><div class="bm-side"><h3>🗺 Map</h3><div>▲ you<br>⚑ the vehicle (your way out)<br>◎ named places<br>💧 water &nbsp; ⌂ huts<br>🔥 the buried torch (after you find the spade)<br>◆ parts you have found</div><p><span class="desk-only">Press <kbd>M</kbd>, <kbd>Esc</kbd> or click anywhere to close. Click the little map in the corner to open it.</span><span class="touch-only-inline">Tap anywhere to close. Tap the little round map in the corner to open it.</span></p></div></div></div>

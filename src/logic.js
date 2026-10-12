@@ -1,5 +1,6 @@
 import { BALANCE as B, wardenStageFor } from "../public/balance.js";
 import { zoneLayoutFor } from "../public/terrain-shared.js";
+import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock } from "../public/backpack.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
 
@@ -72,6 +73,8 @@ export function setup(players) {
     health: 100, stamina: 100, hunger: 100, thirst: 100,
     wood: 0, food: 0, water: 0, shelters: [], hasGun: false, hasSpear: false, boatBuilt: false, hasFuel: false, ammo: 0,
     clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], medkits: 0,
+    uc: B.uc.startBalance, ucReceipts: [], // UC wallet: credited only by creditUc() (server side), spent by upgrade_backpack
+    backpackLevel: B.backpack.startLevel, lootLeft: {}, gatherSeq: 0, lastGather: null, // carrying limits: BALANCE.backpack
     level: 1, map: "forest", levelLocked: false, seed: 0, layout: null,
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
@@ -96,6 +99,8 @@ export function validateAction(state, playerId, action) {
       return { ok: true };
     case "gather":
       if (!RESOURCES.includes(action.resource)) return { ok: false, error: "unknown resource" };
+      if (action.want !== undefined && !(Number.isInteger(action.want) && action.want >= 1 && action.want <= GATHER_AMOUNT[action.resource])) return { ok: false, error: "bad amount" }; // what is left in the node; never more than a normal gather
+      if (roomFor(state, action.resource) <= 0) return { ok: false, error: "storage full" }; // checked before stamina: a full pack costs nothing
       if (state.stamina < GATHER_STAMINA_COST) return { ok: false, error: "too exhausted" };
       return { ok: true };
     case "consume":
@@ -141,6 +146,7 @@ export function validateAction(state, playerId, action) {
     case "hut_supplies":
       if (typeof action.id !== "string" || !/^hut-[0-9]{1,2}$/.test(action.id)) return { ok: false, error: "id required" }; // the huts are hut-0 .. hut-N
       if ((state.hutsLooted || []).includes(action.id)) return { ok: false, error: "already looted" };
+      if (!planLoot(state, lootContents(state, action)).any) return { ok: false, error: "storage full" }; // nothing fits: the crate stays as it is
       return { ok: true };
     case "find_fuel": // the can of fuel the escape car needs (found in a cave)
       if (state.hasFuel) return { ok: false, error: "already have fuel" };
@@ -154,6 +160,7 @@ export function validateAction(state, playerId, action) {
       if (!["medkit", "wood", "ammo", "supplies"].includes(action.kind)) return { ok: false, error: "unknown loot" };
       if ((state.caveLooted || []).length >= 40) return { ok: false, error: "nothing left to loot" };
       if ((state.caveLooted || []).includes(action.id)) return { ok: false, error: "already looted" };
+      { const c = lootContents(state, action); if (c && !planLoot(state, c).any) return { ok: false, error: "storage full" }; } // ammo is not limited (c is null)
       return { ok: true };
     case "build_boat":
       if (state.boatBuilt) return { ok: false, error: "already built" };
@@ -190,12 +197,48 @@ export function validateAction(state, playerId, action) {
       if (state.wardenStage !== "escaped") return { ok: false, error: "not free" };
       if (typeof action.spotId !== "number" || !state.shelters.includes(action.spotId)) return { ok: false, error: "no such shelter" };
       return { ok: true };
+    case "upgrade_backpack": { // pay UC for the next backpack level
+      const next = nextLevelOf(state), cost = upgradeCostOf(state);
+      if (next === null) return { ok: false, error: "backpack is at the top level" };
+      if (!(Number.isInteger(cost) && cost >= 0)) return { ok: false, error: "upgrade not available" };
+      if ((state.uc || 0) < cost) return { ok: false, error: "not enough " + B.uc.name };
+      return { ok: true };
+    }
+    case "buy_item": { // a shop purchase paid with UC (BALANCE.uc.shop); the server decides the price and the effect, the client only names the item
+      const item = typeof action.itemId === "string" ? shopItem(action.itemId) : null;
+      if (!item) return { ok: false, error: "unknown item" };
+      const why = shopBlock(state, item);
+      if (why) return { ok: false, error: why };
+      return { ok: true };
+    }
+    case "credit_uc": // TEST ONLY (debug server): the real UC source must call creditUc() from server code after verifying a payment
+      if (!state.debugEnabled) return { ok: false, error: "debug is off" };
+      if (!(Number.isInteger(action.amount) && action.amount >= 1 && action.amount <= 100000)) return { ok: false, error: "bad amount" };
+      return { ok: true };
     case "debug": // test hooks: only when the server was started with CASTAWAY_DEBUG=1 (server.js sets state.debugEnabled)
       if (!state.debugEnabled) return { ok: false, error: "debug is off" };
       return { ok: true };
     default:
       return { ok: false, error: "unknown action type" };
   }
+}
+
+// The ONLY way UC enters the wallet. Call it from trusted server code once a payment / reward is verified (never from a client message).
+// receiptId makes it idempotent: the same receipt can never be credited twice (webhook retries, double clicks).
+export function creditUc(state, amount, receiptId) {
+  if (!Number.isInteger(amount) || amount < 1 || typeof receiptId !== "string" || !receiptId) return state;
+  if ((state.ucReceipts || []).includes(receiptId)) return state;
+  return { ...state, uc: (state.uc || 0) + amount, ucReceipts: [...(state.ucReceipts || []), receiptId].slice(-200), message: "+" + amount + " " + B.uc.name };
+}
+
+// A one-off pickup (crate, cave find): put in what fits, keep the remainder in state.lootLeft[id] so it can be collected later.
+function takeLoot(s, action) {
+  const p = planLoot(s, lootContents(s, action));
+  for (const [res, n] of Object.entries(p.grant)) s[stateKeyOf(res)] = (s[stateKeyOf(res)] || 0) + n;
+  const left = { ...(s.lootLeft || {}) };
+  if (p.rest) left[action.id] = p.left; else delete left[action.id];
+  s.lootLeft = left;
+  return p;
 }
 
 export function applyAction(state, playerId, action) {
@@ -284,8 +327,13 @@ export function applyAction(state, playerId, action) {
 
   if (action.type === "gather") {
     s.stamina = clamp(s.stamina - GATHER_STAMINA_COST, 0, 100);
-    s[action.resource] = (s[action.resource] || 0) + GATHER_AMOUNT[action.resource];
-    s.message = "Gathered " + action.resource + ".";
+    // The backpack limit decides how much of the node comes along; `want` is what the node still holds (a node only partly emptied earlier).
+    const asked = action.want === undefined ? GATHER_AMOUNT[action.resource] : action.want;
+    const granted = Math.min(asked, roomFor(s, action.resource));
+    s[action.resource] = (s[action.resource] || 0) + granted;
+    s.gatherSeq = (s.gatherSeq || 0) + 1;
+    s.lastGather = { seq: s.gatherSeq, resource: action.resource, granted, requested: asked }; // the client keeps a node while granted < requested
+    s.message = granted < asked ? "Gathered " + granted + " " + action.resource + " — your pack is full, the rest stays here." : "Gathered " + action.resource + ".";
     return s;
   }
   if (action.type === "consume") {
@@ -352,9 +400,9 @@ export function applyAction(state, playerId, action) {
     return s;
   }
   if (action.type === "hut_supplies") { // a supply hut's crate: one-off food + water
-    s.hutsLooted = [...(s.hutsLooted || []), action.id];
-    s.food = (s.food || 0) + B.huts.supplies.food; s.water = (s.water || 0) + B.huts.supplies.water;
-    s.message = "Found food and water in a hut.";
+    const p = takeLoot(s, action);
+    if (!p.rest) s.hutsLooted = [...(s.hutsLooted || []), action.id];
+    s.message = p.rest ? "Your pack is full: you took what fits and left the rest." : "Found food and water in a hut.";
     return s;
   }
   if (action.type === "find_fuel") {
@@ -367,11 +415,13 @@ export function applyAction(state, playerId, action) {
   }
   if (action.type === "cave_loot") {
     const L = B.caves.loot;
-    s.caveLooted = [...(s.caveLooted || []), action.id];
-    if (action.kind === "medkit") { s.medkits = (s.medkits || 0) + 1; s.message = "Medkit taken. Press G to heal."; }
-    else if (action.kind === "wood") { s.wood = (s.wood || 0) + L.wood; s.message = "Old timbers: +" + L.wood + " wood."; }
-    else if (action.kind === "ammo") { s.ammo = (s.ammo || 0) + L.ammo; s.message = "Found " + L.ammo + " rounds of ammo (" + s.ammo + " total)."; }
-    else { s.food = (s.food || 0) + L.supplies.food; s.water = (s.water || 0) + L.supplies.water; s.message = "Supplies: +" + L.supplies.food + " food, +" + L.supplies.water + " water."; }
+    if (action.kind === "ammo") { s.caveLooted = [...(s.caveLooted || []), action.id]; s.ammo = (s.ammo || 0) + L.ammo; s.message = "Found " + L.ammo + " rounds of ammo (" + s.ammo + " total)."; return s; }
+    const p = takeLoot(s, action);
+    if (!p.rest) s.caveLooted = [...(s.caveLooted || []), action.id];
+    if (p.rest) s.message = "Your pack is full: you took what fits and left the rest.";
+    else if (action.kind === "medkit") s.message = "Medkit taken. Press G to heal.";
+    else if (action.kind === "wood") s.message = "Old timbers: +" + L.wood + " wood.";
+    else s.message = "Supplies: +" + L.supplies.food + " food, +" + L.supplies.water + " water.";
     return s;
   }
   if (action.type === "collect_item") { s.items = [...(s.items || []), action.id]; return s; }
@@ -387,11 +437,27 @@ export function applyAction(state, playerId, action) {
     s.message = "The Warden tore a shelter apart!";
     return s;
   }
+  if (action.type === "upgrade_backpack") {
+    const cost = upgradeCostOf(s), next = nextLevelOf(s);
+    s.uc = (s.uc || 0) - cost;
+    s.backpackLevel = next;
+    s.message = "Backpack upgraded to level " + next + " (" + cost + " " + B.uc.name + ").";
+    return s;
+  }
+  if (action.type === "buy_item") {
+    const item = shopItem(action.itemId), price = shopPrice(s, item);
+    s.uc = (s.uc || 0) - price;
+    if (item.kind === "backpack") { s.backpackLevel = nextLevelOf(s); s.message = "Backpack upgraded to level " + s.backpackLevel + " (" + price + " " + B.uc.name + ")."; }
+    else { const k = stateKeyOf(item.resource); s[k] = (s[k] || 0) + item.qty; s.message = "Bought " + item.name + " (" + price + " " + B.uc.name + ")."; }
+    return s;
+  }
+  if (action.type === "credit_uc") return creditUc(s, action.amount, action.receiptId || "debug-" + s.clock);
   if (action.type === "debug") {
     if (typeof action.day === "number") { s.day = clamp(Math.floor(action.day), 1, 9); s.time = typeof action.time === "number" ? clamp(action.time, 0, 0.999) : s.time; s.isNight = s.time >= 0.75 || s.time < 0.18; s.nightIn = nightInSecs(s.day, s.time); }
     if (typeof action.parts === "number") { const n = clamp(Math.floor(action.parts), 0, s.artifactsTotal); s.foundArtifactIds = Array.from({ length: n }, (_, i) => "part-" + i); s.artifactsFound = n; }
     if (action.fuel) s.hasFuel = true;
     if (typeof action.wood === "number") s.wood = Math.max(0, Math.floor(action.wood));
+    if (typeof action.backpackLevel === "number" && B.backpack.levels[action.backpackLevel]) s.backpackLevel = action.backpackLevel; // stands in for a future UC upgrade, tests only
     if (action.resetWarden) { s.wardenStage = "trapped"; s.wardenEscapeReason = null; s.wardenEscapedAt = null; s.wardenHp = B.warden.health; s.wardenDead = false; }
     if (typeof action.health === "number") s.health = clamp(action.health, 1, 100);
     updateWardenStage(s);

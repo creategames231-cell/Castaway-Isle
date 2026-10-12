@@ -2079,7 +2079,7 @@ export function placeHuts() {
       const e = { mesh: pk.mesh, pos: wp, taken: false, hidden: true };
       if (kind === "supply") {
         e.label = HC.text.supplyLabel;
-        e.onTake = () => { TL.send({ type: "action", action: { type: "hut_supplies", id: hut.id } }); TL.pushToast(HC.text.supplyTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 }); };
+        e.onTake = () => { if (TL.lootGate({ type: "hut_supplies", id: hut.id })) return false; TL.send({ type: "action", action: { type: "hut_supplies", id: hut.id } }); TL.pushToast(HC.text.supplyTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 }); };
       } else if (pk.what === "ammo") {
         e.label = HC.text.ammoLabel;
         e.onTake = () => { TL.send({ type: "action", action: { type: "pickup_ammo", amount: HC.cacheAmmo } }); TL.pushToast(HC.text.ammoTaken, true); };

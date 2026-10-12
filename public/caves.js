@@ -153,18 +153,41 @@ function buildMesh(THREE, def, mapId) {
   return [mk(fp, fc, 0.95), mk(wpos, wcol), mk(cpos, ccol)];
 }
 
+// An uneven, chipped boulder (Whispering Forest caves): a subdivided icosahedron pushed in and out by a few overlapping waves, flat underneath, with the
+// facets kept so it reads as real stone. Unit size; instances scale and tilt it.
+function lumpyRock(THREE) {
+  const g = new THREE.IcosahedronGeometry(1, 2), a = g.attributes.position;
+  for (let i = 0; i < a.count; i++) {
+    const x = a.getX(i), y = a.getY(i), z = a.getZ(i);
+    const k = 1 + 0.2 * Math.sin(x * 3.1 + y * 2.3 + z * 1.7) * Math.cos(z * 2.9 - x * 1.3) + 0.1 * Math.sin(x * 7.3 + z * 6.1 + y * 4.7) + 0.06 * Math.sin(y * 11.0 + x * 9.0);
+    a.setXYZ(i, x * k, Math.max(-0.45, y * k), z * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 // loose rock, dust and growth that make the cave look lived-in: pebbles, boulders along the walls, stalagmites, hanging roots, puddles
 function buildDecor(K, def, mapId, R, root) {
   const { THREE } = K, des = mapId === "ruins", stone = def.style === "stone", g = def.g, CS = CV.cell, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
   const browns = des ? [0x74583c, 0x86684a, 0x624a34, 0x9a7c5a] : mapId === "forest" ? [0x5f6366, 0x6e7275, 0x4a4e50, 0x7b7f80] : [0x5e4a36, 0x6a5740, 0x4f3f30, 0x7d6c58];
   const cells = []; for (let j = 0; j < g.h; j++) for (let i = 0; i < g.w; i++) if (g.c[j * g.w + i]) cells.push([i, j]);
-  const inst = (geo, n, place, mat) => { const im = new THREE.InstancedMesh(geo, mat || K.mat(0xffffff, 1), n); im.castShadow = false; let k = 0; for (let t = 0; t < n * 4 && k < n; t++) { const r = place(); if (!r) continue; p.set(r[0], r[1], r[2]); e.set(r[3] || 0, r[4] || 0, r[5] || 0); q.setFromEuler(e); sc.set(r[6], r[7], r[8]); m4.compose(p, q, sc); im.setMatrixAt(k, m4); c.setHex(browns[Math.floor(R() * browns.length)]).multiplyScalar(0.7 + R() * 0.5); im.setColorAt(k, c); k++; } im.count = k; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; root.add(im); return im; };
-  const rock = K.geo("dec-rock", () => new THREE.DodecahedronGeometry(1, 0));
+  const forestRock = mapId === "forest" && !stone; // grey mossy boulders instead of cones (matches the look of the Whispering Forest caves)
+  const mossCols = [0x3d5a2e, 0x4a6b36, 0x2f4a26, 0x587a3e];
+  const inst = (geo, n, place, mat, pal) => { const im = new THREE.InstancedMesh(geo, mat || K.mat(0xffffff, 1), n); im.castShadow = false; let k = 0; const cols = pal || browns; for (let t = 0; t < n * 4 && k < n; t++) { const r = place(); if (!r) continue; p.set(r[0], r[1], r[2]); e.set(r[3] || 0, r[4] || 0, r[5] || 0); q.setFromEuler(e); sc.set(r[6], r[7], r[8]); m4.compose(p, q, sc); im.setMatrixAt(k, m4); c.setHex(cols[Math.floor(R() * cols.length)]).multiplyScalar(0.7 + R() * 0.5); im.setColorAt(k, c); k++; } im.count = k; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; root.add(im); return im; };
+  const rock = forestRock ? K.geo("dec-rock-lumpy", () => lumpyRock(THREE)) : K.geo("dec-rock", () => new THREE.DodecahedronGeometry(1, 0));
   const spot = () => { const [i, j] = cells[Math.floor(R() * cells.length)]; return [def.ox + (i + R()) * CS, def.oz + (j + R()) * CS]; };
   inst(rock, Math.min(320, cells.length * 2), () => { const [x, z] = spot(), s = 0.06 + R() * R() * 0.3; return [x, s * 0.4, z, R() * 3, R() * 6, R() * 3, s * (0.8 + R() * 0.6), s * 0.7, s * (0.8 + R() * 0.6)]; });          // pebbles and rubble on the floor
   const edges = def.wallEdges.filter(() => R() < (stone ? 0.12 : 0.4));
   let ei = 0; inst(rock, edges.length, () => { const w = edges[ei++ % edges.length], r = 0.35 + R() * 0.55; return [w.x + w.nx * r * 0.3, r * 0.4, w.z + w.nz * r * 0.3, R() * 3, R() * 6, R() * 3, r, r * 0.8, r]; }); // boulders heaped against the walls
-  if (!stone) {
+  if (forestRock) { // low, mossy rock piles in place of the stalagmite cones: a big boulder, a smaller one leaning on it, a cap of moss
+    const piles = Math.floor(cells.length / 7), pile = [];
+    inst(rock, piles, () => { const [x, z] = spot(), s = 0.3 + R() * 0.45; pile.push([x, z, s]); return [x, s * 0.35, z, R() * 0.4, R() * 6, R() * 0.4, s * (1 + R() * 0.5), s * (0.7 + R() * 0.5), s * (0.9 + R() * 0.5)]; });
+    inst(rock, pile.length, () => { const b = pile[Math.floor(R() * pile.length)]; if (!b) return null; const s = b[2] * (0.45 + R() * 0.25), a = R() * 6; return [b[0] + Math.cos(a) * b[2] * 0.9, s * 0.3, b[1] + Math.sin(a) * b[2] * 0.9, R() * 0.5, R() * 6, R() * 0.5, s * 1.2, s * 0.8, s]; });
+    const moss = K.geo("dec-moss", () => new THREE.DodecahedronGeometry(1, 0));
+    inst(moss, pile.length, () => { const b = pile[Math.floor(R() * pile.length)]; if (!b) return null; const s = b[2] * (0.5 + R() * 0.3); return [b[0], b[2] * 0.62, b[1], 0, R() * 6, 0, s * 1.1, s * 0.22, s]; }, null, mossCols); // moss on top
+    const root_ = K.geo("dec-root", () => new THREE.CylinderGeometry(0.015, 0.04, 1, 5));
+    inst(root_, Math.floor(cells.length / 9), () => { const [x, z] = spot(), h = 0.6 + R() * 1.8; return [x, def.H - h / 2, z, (R() - 0.5) * 0.3, 0, (R() - 0.5) * 0.3, 1, h, 1]; }, K.mat(0x4a331e, 1));
+  } else if (!stone) {
     const cone = K.geo("dec-stag", () => new THREE.ConeGeometry(0.22, 1, 6));
     inst(cone, Math.floor(cells.length / 7), () => { const [x, z] = spot(), h = 0.4 + R() * 1.1; return [x, h / 2, z, 0, R() * 6, 0, 0.7 + R() * 0.6, h, 0.7 + R() * 0.6]; });                    // stalagmites
     const root_ = K.geo("dec-root", () => new THREE.CylinderGeometry(0.015, 0.04, 1, 5));
@@ -286,6 +309,10 @@ function buildForestLife(K, def, root) {
   const frond = K.geo("ffern", () => new THREE.ConeGeometry(0.1, 1, 4).translate(0, 0.5, 0));
   const fx = []; for (let i = 0; i < Math.floor(FL.ferns * scale); i++) { const w = edge(), [x, z] = inward(w, 0.25, 1.0); fx.push([x, z]); }
   let fi = 0; inst(frond, fx.length * 6, () => { const f = fx[Math.floor(fi++ / 6) % fx.length], a = (fi % 6) * 1.05 + R() * 0.3, s2 = 0.45 + R() * 0.4; return [f[0], 0.03, f[1], 1.15, a, 0, 0.9, s2, 0.35]; }, darks.concat(greens));
+  // shrubs (jhariyan): a low cluster of leafy blobs against the rock, fuller than the grass and ferns
+  { const blob = K.geo("fbush", () => new THREE.IcosahedronGeometry(1, 1)), bx = [];
+    for (let i = 0; i < Math.floor((FL.bushes || 0) * scale); i++) { const w = edge(), [x, z] = inward(w, 0.3, 1.2); bx.push([x, z, 0.28 + R() * 0.3]); }
+    let bi = 0; inst(blob, bx.length * 5, () => { const b = bx[Math.floor(bi++ / 5) % bx.length], a = R() * 6.28, d = R() * b[2] * 0.9, s2 = b[2] * (0.45 + R() * 0.4); return [b[0] + Math.cos(a) * d, s2 * 0.55, b[1] + Math.sin(a) * d, R() * 3, R() * 6, 0, s2 * 1.15, s2 * 0.8, s2]; }, greens.concat(lights, darks)); }
   const clump = K.geo("fmoss", () => new THREE.DodecahedronGeometry(1, 0));
   inst(clump, Math.floor(edges.length * FL.moss * scale), () => { const w = edge(), [x, z] = inward(w, 0.1, 0.8), s2 = 0.12 + R() * 0.25; return [x, s2 * 0.15, z, 0, R() * 6, 0, s2 * 1.3, s2 * 0.35, s2 * 1.1]; }, darks.concat(greens));
   // shafts of daylight through cracks in the roof (the two rock caves only): additive, no light
@@ -457,7 +484,7 @@ function buildProps(K, def, mapId, R) {
   const place = (g, c, y = 0) => { const p = cellPos(def, c); g.position.set(p.x, y, p.z); root.add(g); return p; };
   for (const mk of def.marks) {
     const c = snapFloor(def, mk.c), p = cellPos(def, c), g = new THREE.Group(); g.position.set(p.x, 0, p.z); g.rotation.y = R() * 6.28;
-    const loot = (mesh, kind, label, text) => { addEntry({ mesh, pos: new THREE.Vector3(p.x, 0, p.z), label, onTake: () => { TL.send({ type: "action", action: { type: "cave_loot", id: mk.id, kind } }); TL.pushToast(text, true); TL.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 700 }); } }); };
+    const loot = (mesh, kind, label, text) => { addEntry({ mesh, pos: new THREE.Vector3(p.x, 0, p.z), label, onTake: () => { if (TL.lootGate({ type: "cave_loot", id: mk.id, kind })) return false; TL.send({ type: "action", action: { type: "cave_loot", id: mk.id, kind } }); TL.pushToast(text, true); TL.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 700 }); } }); };
     if (mk.t === "lamp") { // an old lantern standing on a rock: the nearest ones really light the cave (a small pool of lights, see updateCaves)
       rock(g, 0.28, rk, 0, 0.12, 0, 1.3, 0.6, 1.3); cyl(g, 0.1, 0.12, 0.05, steel, 0, 0.3, 0, 0, 0, 0, 8); cyl(g, 0.085, 0.085, 0.24, K.basic(0xffc46a), 0, 0.44, 0, 0, 0, 0, 8); cyl(g, 0.11, 0.07, 0.05, steel, 0, 0.6, 0, 0, 0, 0, 8); torus(g, 0.07, 0.01, steel, 0, 0.68, 0, 0, 0, 0, Math.PI); root.add(g);
       (CAVE.lamps[def.key] = CAVE.lamps[def.key] || []).push(new THREE.Vector3(p.x, 0.85, p.z));
@@ -495,7 +522,7 @@ function buildProps(K, def, mapId, R) {
       addEntry({ mesh: g, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.note, onTake: () => { if (mk.note === "cave1" && TL.readNote) { TL.readNote("n-cave"); return; } TL.pushToast(CV.text.notes[mk.note] || "", true); TL.playTone({ freq: 300, type: "sine", duration: 0.3, gain: 0.18, slideTo: 460 }); } });
     } else if (mk.t === "crate") {
       box(g, 0.9, 0.65, 0.7, wood, 0, 0.33, 0); box(g, 0.95, 0.05, 0.75, steel, 0, 0.68, 0); root.add(g);
-      addEntry({ mesh: g, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.crate, onTake: () => { TL.send({ type: "action", action: { type: "hut_supplies", id: mk.id } }); TL.pushToast(CV.text.crateTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 }); } });
+      addEntry({ mesh: g, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.crate, onTake: () => { if (TL.lootGate({ type: "hut_supplies", id: mk.id })) return false; TL.send({ type: "action", action: { type: "hut_supplies", id: mk.id } }); TL.pushToast(CV.text.crateTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 }); } });
     } else if (mk.t === "skel") {
       rock(g, 0.13, bone, 0, 0.13, 0, 1, 1.1, 1); for (let i = 0; i < 5; i++) { const a = i * 0.34; cyl(g, 0.018, 0.018, 0.5, bone, -0.2 - i * 0.08, 0.07, (i - 2) * 0.07, 0, 0, Math.PI / 2, 5); void a; }
       cyl(g, 0.02, 0.02, 0.9, bone, -0.7, 0.04, 0, 0, 0.1, Math.PI / 2, 5); for (const z of [-0.25, 0.25]) cyl(g, 0.025, 0.025, 0.5, bone, -0.2, 0.03, z, 0, 1.2 * Math.sign(z), Math.PI / 2, 5); root.add(g);
@@ -539,9 +566,9 @@ function buildProps(K, def, mapId, R) {
   }
   // stalactites hanging from the rock ceiling
   if (def.style === "rock") {
-    const geo = K.geo("stal", () => new THREE.ConeGeometry(0.22, 1, 6).rotateX(Math.PI)), n = 60, inst = new THREE.InstancedMesh(geo, K.mat(des ? 0x7a5c3c : 0x4d4b48, 1), n); const m4 = new THREE.Matrix4(); let k = 0;
+    const geo = mapId === "forest" ? K.geo("stal-lumpy", () => lumpyRock(THREE)) : K.geo("stal", () => new THREE.ConeGeometry(0.22, 1, 6).rotateX(Math.PI)), n = 60, inst = new THREE.InstancedMesh(geo, K.mat(des ? 0x7a5c3c : mapId === "forest" ? 0x5a5e60 : 0x4d4b48, 1), n); /* forest: a hanging, uneven lump of grey rock, not a cone */ const m4 = new THREE.Matrix4(); let k = 0;
     const cells = []; for (let j = 0; j < def.g.h; j++) for (let i = 0; i < def.g.w; i++) if (def.g.c[j * def.g.w + i]) cells.push([i, j]);
-    for (; k < n && cells.length; k++) { const [i, j] = cells[Math.floor(R() * cells.length)], s2 = 0.5 + R() * 1.2; m4.compose(new THREE.Vector3(def.ox + (i + R()) * CV.cell, def.H - s2 / 2, def.oz + (j + R()) * CV.cell), new THREE.Quaternion(), new THREE.Vector3(1, s2, 1)); inst.setMatrixAt(k, m4); }
+    for (; k < n && cells.length; k++) { const [i, j] = cells[Math.floor(R() * cells.length)], s2 = 0.5 + R() * 1.2; const fr = mapId === "forest", w2 = fr ? 0.14 + R() * 0.16 : 1, h2 = fr ? s2 * 0.45 : s2; m4.compose(new THREE.Vector3(def.ox + (i + R()) * CV.cell, def.H - (fr ? h2 * 0.5 : s2 / 2), def.oz + (j + R()) * CV.cell), new THREE.Quaternion(), new THREE.Vector3(w2, h2, w2)); inst.setMatrixAt(k, m4); }
     inst.count = k; root.add(inst);
   }
 }

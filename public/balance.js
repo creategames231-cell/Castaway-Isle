@@ -56,8 +56,47 @@ export const BALANCE = {
     chargesPerTree: 3,       // gathers per tree before it disappears (each gather still gives GATHER_AMOUNT.wood from logic.js)
     shrinkPerGather: 0.86,   // tree mesh shrinks a little after every gather so you can see it depleting
   },
+  // Backpack carrying limits: the ONE place to tune them. Read by src/logic.js (server, authoritative) and by the HUD (public/backpack.js).
+  // `medicine` is the medkit count. `stone` has no source in the game yet; its limit is ready for when it gets one. Levels 2-4 are for future
+  // UC upgrades: there is no UC currency yet, so state.backpackLevel stays at startLevel (a debug action can set it for testing).
+  backpack: {
+    startLevel: 1,
+    levels: {
+      1: { food: 20, water: 20, wood: 30, stone: 20, medicine: 10 },
+      2: { food: 30, water: 30, wood: 40, stone: 30, medicine: 15 },
+      3: { food: 40, water: 40, wood: 50, stone: 40, medicine: 20 },
+      4: { food: 50, water: 50, wood: 60, stone: 50, medicine: 25 },
+    },
+    fullText: {
+      food: "Food storage is full! Upgrade your backpack to carry more.",
+      water: "Water storage is full! Upgrade your backpack to carry more.",
+      wood: "Wood storage is full! Upgrade your backpack to carry more.",
+      stone: "Stone storage is full! Upgrade your backpack to carry more.",
+      medicine: "Medicine storage is full! Upgrade your backpack to carry more.",
+    },
+    notifyCooldownSecs: 4,   // the same "storage is full" message is not repeated more often than this
+  },
+  // UC (premium currency). The wallet and the upgrade purchase are real server rules (src/logic.js); how UC is OBTAINED is not wired yet.
+  // UC must only ever be credited by the server after a verified payment (see creditUc in logic.js), never by a client message.
+  // Prices below are placeholders: change them here and nothing else needs to move.
+  uc: {
+    name: "UC",
+    enabled: false,          // false until a payment provider is connected: UC cannot be bought or earned, balances stay 0
+    startBalance: 0,
+    backpackUpgradeCost: { 2: 60, 3: 150, 4: 300 }, // UC to go from the previous backpack level TO this level (level 1 is free)
+    // The shop (key U / the cart button). kind "backpack": the next backpack level, price from backpackUpgradeCost. kind "resource": qty units
+    // of `resource` (a limit name from BALANCE.backpack.levels) for `price` UC; it is only sold if all of it fits in the backpack. Placeholder prices.
+    shop: [
+      { id: "backpack", kind: "backpack", name: "Backpack upgrade", icon: "\u{1F392}" },
+      { id: "medkit", kind: "resource", resource: "medicine", qty: 1, price: 25, name: "Medkit", icon: "\u{1FA79}" },
+      { id: "food", kind: "resource", resource: "food", qty: 5, price: 10, name: "Food x5", icon: "\u{1F34E}" },
+      { id: "water", kind: "resource", resource: "water", qty: 5, price: 10, name: "Water x5", icon: "\u{1F4A7}" },
+      { id: "wood", kind: "resource", resource: "wood", qty: 10, price: 10, name: "Wood x10", icon: "\u{1FAB5}" },
+    ],
+    packs: [],               // future UC packs for sale, e.g. { id: "uc_60", uc: 60, priceUsd: 0.99 }: filled in when payments are set up
+  },
   exit: {
-    pillarHeight: 170,       // tall pillar of light on the exit, visible from anywhere on the island
+    pillarHeight: 170,     // tall pillar of light on the exit, visible from anywhere on the island
     pillarRadius: 0.9,
     pillarOpacityIdle: 0.16, // before all parts are found
     pillarOpacityReady: 0.42,
@@ -282,7 +321,7 @@ export const BALANCE = {
     flash: { color: 0xfff1d2, intensity: 170, range: 50, angle: 0.55, penumbra: 0.55, key: "l" }, // the flashlight (key L): one SpotLight created once
     sky: { hemi: 0.3, fogDensity: 0.02, fogColor: 0x1c130b }, // dim warm brown ambient: shapes are readable, the flashlight and lanterns do the rest
     skyForest: { hemi: 0.36, fogDensity: 0.016, fogColor: 0x111a1f }, // Whispering Forest caves: cool blue-grey, damp air (a little brighter and clearer than the desert caves)
-    forestLife: { vines: 0.4, hangGrass: 0.5, floorGrass: 0.35, ferns: 36, moss: 0.25, shafts: 3, fallWidth: 1.15 }, // Whispering Forest caves only (caves.js buildForestLife): amounts of growth, daylight shafts, waterfall
+    forestLife: { vines: 0.4, hangGrass: 0.5, floorGrass: 0.35, ferns: 36, bushes: 26, moss: 0.25, shafts: 3, fallWidth: 1.15 }, // Whispering Forest caves only (caves.js buildForestLife): amounts of growth, daylight shafts, waterfall
     lamps: { count: 3, color: 0xffa24d, intensity: 15, range: 11, near: 20 }, // lantern light pool: the nearest lanterns glow (lights are created once)
     loot: { medkit: 35, wood: 8, ammo: 6, supplies: { food: 3, water: 3 } }, // one-off finds in the caves (server action cave_loot). A medkit goes into the backpack (key G heals), the rest is used at once
     fadeMs: 380,             // black fade when going in or out
@@ -293,7 +332,7 @@ export const BALANCE = {
       enter: "[E] Enter the cave", exit: "[E] Leave the cave", down: "[E] Go down the ancient stairs", up: "[E] Climb the stairs back up",
       needLight: "It is pitch dark in there. You need a light \u2014 the flashlight from the beach, or a torch.",
       flashOn: "Flashlight on", flashOff: "Flashlight off", noFlash: "You do not have a flashlight yet.",
-      pool: "[E] Drink from the pool", mushroom: "[E] Pick the cave mushrooms", mushroomTaken: "Pale cave mushrooms. Edible, probably.", crate: "[E] Open the old crate", crateTaken: "Old supplies: some food and water.",
+      echo: "The sound echoes.", pool: "[E] Drink from the pool", mushroom: "[E] Pick the cave mushrooms", mushroomTaken: "Pale cave mushrooms. Edible, probably.", crate: "[E] Open the old crate", crateTaken: "Old supplies: some food and water.",
       note: "[E] Read the note", door: "[E] Examine the stone door", doorText: "A huge stone door covered in symbols. It does not move. There must be a key, or a mechanism, somewhere.",
       exhausted: "Too exhausted \u2014 rest a moment",
       notes: {
@@ -335,7 +374,7 @@ export const BALANCE = {
     defaults: { version: 3, master: 1, music: 0.6, sfx: 0.85, foot: 0.55, breath: false }, // slider defaults (saved in localStorage "hf:audio")
     limiter: { threshold: -12, knee: 8, ratio: 10, attack: 0.003, release: 0.25 }, // stops overlapping sounds from clipping
     muffle: { hz: 700, ambienceMult: 0.6, rampSecs: 0.3 }, // inside a shelter or hut the outside world is dull and quieter
-    reverb: { secs: 3.4, send: { cave1: 0.2, cave2: 0.36, cave3: 0.55 }, tone: { cave1: 2600, cave2: 1900, cave3: 3200 } }, // wet level and brightness of the cave echo (small cave dry, ancient halls big)
+    reverb: { secs: 3.4, send: { cave1: 0.34, cave2: 0.48, cave3: 0.6 }, tone: { cave1: 2600, cave2: 1900, cave3: 3200 } }, // wet level and brightness of the cave echo (small cave dry, ancient halls big)
     step: { gain: 0.055, sprintMult: 0.95, nightMult: 1.05, pitchJitter: 0.1, variants: 10, minGap: 0.13, fallbackMult: 1.7 }, // variants per surface; fallbackMult: a timer step is forced if the animation gives none for this many nominal intervals
     cloth: { gain: 0.015, packEvery: [7, 15] }, // clothing swish every step, a backpack clink every few steps
     jump: { gain: 0.25, landGain: 0.4, heavyFrom: 1.4 }, // landing power above heavyFrom adds a heavy thud
@@ -343,7 +382,9 @@ export const BALANCE = {
     ambience: {
       forest: { wind: 0, windHz: 600, crickets: 0.012, leavesEvery: [12, 26] },
       ruins: { wind: 0, windHz: 360, creakEvery: [28, 60] },
-      cave: { creatureEvery: [35, 75], gain: 0.2 }, // faint far-off creature sounds in caves 2 and 3
+      // inside a cave the world goes quiet and close: everything is dulled (hushHz), the music bed is turned down (musicMult), water drips now and
+      // then, and the first thing you hear on stepping in is your own echo (text.echo in BALANCE.caves)
+      cave: { creatureEvery: [35, 75], gain: 0.2, hushHz: 5200, musicMult: 0.35, dripEvery: [2.5, 7], dripGain: 0.05 }, // faint far-off creature sounds in caves 2 and 3
     },
   },
   camera: {
