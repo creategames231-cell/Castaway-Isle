@@ -23,10 +23,10 @@ const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI)
 const mkRand = (seed) => () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
 
 // ── layout: where everything is (deterministic: same places every game) ─────────────────────────────────────
-export function layoutZones(mapId, baseH, worldSeed, layout) { // layout: { area: { a, r } } chosen by the server (zoneLayoutFor); without it the same shuffle is worked out here from the seed
-  ZN.indoor = []; ZN.active = false; ZN.map = mapId; ZN.spots = {}; ZN.pads = []; ZN.cliffs = []; ZN.anchors = {}; ZN.found = new Set(); ZN.vehicle = null; ZN.entrances = []; ZN.gates = {}; ZN.anims = []; ZN.solids = []; ZN.river = null; ZN.lookoutTop = null; ZN.lookoutSeen = false;
+export function layoutZones(mapId, baseH, worldSeed, layout, partAt) { // layout: { area: { a, r } } chosen by the server (zoneLayoutFor); without it the same shuffle is worked out here from the seed
+  ZN.indoor = []; ZN.active = false; ZN.map = mapId; ZN.spots = {}; ZN.pads = []; ZN.cliffs = []; ZN.anchors = {}; ZN.found = new Set(); ZN.vehicle = null; ZN.entrances = []; ZN.gates = {}; ZN.anims = []; ZN.solids = []; ZN.river = null; ZN.lookoutTop = null; ZN.lookoutSeen = false; ZN.partAt = partAt || {};
   const S = BALANCE.map.scale, base0 = Z.maps[mapId] || Z.maps.forest;
-  const defs = layout ? applyZoneLayout(base0, layout) : worldSeed ? shuffleZoneSlots(base0, worldSeed, baseH, S) : base0; // no seed = the original fixed layout
+  const defs = layout ? applyZoneLayout(base0, layout) : worldSeed && Z.shuffleAreas ? shuffleZoneSlots(base0, worldSeed, baseH, S) : base0; // no seed = the original fixed layout
   for (const [name, d] of Object.entries(defs)) {
     const a = d.a * D2R;
     let x = Math.cos(a) * d.r * S, z = Math.sin(a) * d.r * S;
@@ -109,9 +109,16 @@ export function zoneTintAt(x, z, out) { // returns the blend weight (0 = none) a
   }
   return best;
 }
+const partsHere = () => Object.assign({}, Z.parts, ZN.partAt || {}); // area -> part for THIS game (the server shuffled some of them)
 export function partSpot(partName) { // world position for a vehicle part that lives in an area, or null
-  for (const k in Z.parts) if (Z.parts[k] === partName && ZN.anchors[k]) return ZN.anchors[k];
+  const P = partsHere();
+  for (const k in P) if (P[k] === partName && ZN.anchors[k]) return ZN.anchors[k];
   return null;
+}
+export function partWhere(partName) { // "in the abandoned expedition camp": where a part is this game, for the notes
+  const P = partsHere();
+  for (const k in P) if (P[k] === partName && ZN.anchors[k]) return Z.text.partWhere[k] || "somewhere out in the wild";
+  return "somewhere out in the wild";
 }
 
 // slopes steeper than steepBlock cannot be walked up (the cliff face); sliding along the face still works
@@ -313,7 +320,7 @@ const entryAt = (s, lx, lz, ly, label, onTake) => { // an interaction spot in a 
 // A clue note: shows its text and saves it once. The digit in it ({d}) is picked by the server for this run and only arrives once the note is collected.
 export function readNote(id) {
   const n = NOTES()[id]; if (!n) return;
-  const show = () => { const d = TL.G.view && TL.G.view.noteDigits && TL.G.view.noteDigits[id]; TL.pushToast(n.text.replace("{d}", d ? d.digit : "?"), true); };
+  const show = () => { const d = TL.G.view && TL.G.view.noteDigits && TL.G.view.noteDigits[id]; TL.pushToast(n.text.replace("{d}", d ? d.digit : "?").replace("{where}", partWhere("Spark plugs")), true); };
   TL.playTone({ freq: 300, type: "sine", duration: 0.3, gain: 0.18, slideTo: 460 });
   if (hasItem(id)) show(); else { collect(id); setTimeout(show, 500); setTimeout(() => TL.pushToast(LT.noteSaved, true), 3300); }
 }
@@ -344,7 +351,7 @@ export function solidBetween(x0, z0, x1, z1) { // a wall or locked door on the s
   return false;
 }
 export function inSwamp(x, z) { const s = ZN.spots.swamp; return !!s && Math.hypot(x - s.x, z - s.z) < s.pad * 0.8; }
-export function partGate(name) { for (const k in Z.parts) if (Z.parts[k] === name && ZN.anchors[k]) return ZN.gates[k] || null; return null; } // () => true while that part is still locked away
+export function partGate(name) { const P = partsHere(); for (const k in P) if (P[k] === name && ZN.anchors[k]) return ZN.gates[k] || null; return null; } // () => true while that part is still locked away
 export function revealAllPlaces() { for (const k in ZN.spots) ZN.found.add(k); }
 
 const PART_Y = 0.35;

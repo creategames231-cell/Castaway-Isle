@@ -267,19 +267,28 @@ export const BALANCE = {
         caravan: { a: 236, r: 60, pad: 10 },  // abandoned caravan wreck, far out: the Spark plugs
       },
     },
+    // Per game the server shuffles WHICH of these areas holds which part (state.partAt, from terrain-shared.js partLayoutFor). The areas themselves never move.
+    // Parts behind a gate (cabin key, keypad), and the cave parts, are not shuffled.
+    shuffleAreas: false,     // true = the old behaviour: the named areas swap places every game
+    movableParts: {
+      forest: { areas: ["camp", "wreckage", "settlement", "swamp"], parts: ["Battery", "Engine part", "Wheel", "Spark plugs"] },
+      ruins: { areas: ["camp", "wreckage", "settlement", "caravan"], parts: ["Battery", "Engine part", "Wheel", "Spark plugs"] },
+    },
     parts: { camp: "Battery", wreckage: "Engine part", settlement: "Wheel", swamp: "Spark plugs", caravan: "Spark plugs", cabin: "Steering wheel / rudder", temple: "Steering wheel / rudder", station: "Toolkit", library: "Toolkit" }, // which area holds which part (BALANCE.parts name); the Fuel component and the Starter are in the caves (BALANCE.caves.parts)
     text: {
       found: { shipwreck: "The wreck on the beach", camp: "An abandoned expedition camp", wreckage: "Wreckage in the forest", settlement: "An old abandoned settlement", cliffs: "The cliffs", hidden: "A hidden cave entrance", circle: "An ancient stone circle", lumber: "An abandoned lumber camp", station: "An overgrown research station", cabin: "A hunter's cabin", swamp: "A stinking swamp", waterfall: "A waterfall", tower: "A radio tower", temple: "A collapsed temple", library: "A library half buried in the sand", quarry: "An old quarry", watchtower: "An ancient watchtower", riverbed: "A dry riverbed", caravan: "A wrecked caravan" },
+      partWhere: { camp: "in the abandoned expedition camp", wreckage: "in the wrecked vehicle out in the wild", settlement: "on the cart in the old settlement", swamp: "in a crate on a mound in the swamp", caravan: "in the wrecked caravan, out in the dunes" }, // {where} in a note: where a shuffled part really is this game
+      partVague: "Somewhere {dir} of the wreck, roughly {m} m away.", // the parts list, for a shuffled part nobody has explained yet
       notes: {               // clue notes: reading one saves it on the server (items). part = the parts index it explains; hints = what the parts list says once it is read. {d} is replaced by the digit the SERVER picked for this run (a new random code every run).
         forest: {
-          "n-lumber": { part: 5, text: "Foreman's log: \"I left the spark plugs in a crate out in the swamp. Never going back in there.\"", hints: { 5: "The spark plugs are in a crate on a mound in the swamp." } },
+          "n-lumber": { part: 5, text: "Foreman's log: \"I left the spark plugs {where}. Never going back there.\"", hints: { 5: "The spark plugs are {where}." } },
           "n-waterfall": { part: 6, text: "Scratched into the rock: \"First digit of the station code: {d}. The hunter's key is in the lumber camp toolbox. The rudder is in his cabin.\"", hints: { 6: "The rudder is in the hunter's cabin. The key is in the lumber camp toolbox." } },
           "n-tower": { part: 7, text: "Radio log: \"Second digit: {d}. The toolkit is locked in the research station. It opens with the three digits.\"", hints: { 7: "The toolkit is locked in the research station. The code is three digits: waterfall, radio tower, hidden cave." } },
           "n-cave": { part: [], text: "Scratched on the wall: \"Third digit: {d}. The can of fuel is in this cave. The deeper cave is by the cliffs.\"", hints: {} },
           "n-station": { part: [3, 4], text: "Research notes: \"The fuel component is in the Deep cave, the big entrance in the cliffs. The starter is in the Ancient cave, down the stairs at its far end. The Keeper warned us about the stone door.\"", hints: { 3: "The fuel component is in the Deep cave (the big entrance in the cliffs).", 4: "The starter is in the Ancient cave, down the stairs at the far end of the Deep cave." } },
         },
         ruins: {
-          "n-quarry": { part: 5, text: "Quarry foreman: \"The spark plugs went with the wagon train. Find the caravan wreck, out in the dunes.\"", hints: { 5: "The spark plugs are in the wrecked caravan, out in the dunes." } },
+          "n-quarry": { part: 5, text: "Quarry foreman: \"The spark plugs went with the wagon train. Look {where}.\"", hints: { 5: "The spark plugs are {where}." } },
           "n-riverbed": { part: 7, text: "Carved in a dry river stone: \"First number: {d}. The library lies buried in the sand. Its door wants three numbers.\"", hints: { 7: "The toolkit is in the buried library. Its door wants three numbers: riverbed, watchtower, hidden cave." } },
           "n-watchtower": { part: 6, text: "Lookout's note: \"Second number: {d}. The steering wheel lies in the collapsed temple near the mesa. Something paces there at night.\"", hints: { 6: "The steering wheel is in the collapsed temple, near the mesa." } },
           "n-cave": { part: [], text: "Scratched on the wall: \"Third number: {d}. The can of fuel is in this cave. The deeper cave is under the mesa.\"", hints: {} },

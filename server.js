@@ -88,7 +88,7 @@ function loadRooms() {
     const now = Date.now();
     for (const [name, r] of Object.entries(data.rooms || {})) {
       if (!r || !r.state || typeof name !== "string" || now - (r.lastActive || 0) > ROOM_IDLE_MS) continue;
-      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...r.state, debugEnabled: DEBUG_ACTIONS }, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
+      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...logic.rerollParts(r.state), debugEnabled: DEBUG_ACTIONS }, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
       n++;
     }
   } catch (err) {

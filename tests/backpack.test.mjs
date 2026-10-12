@@ -1,7 +1,8 @@
 // Backpack carrying limits: server rules (src/logic.js). Run: node tests/backpack.test.mjs
 import assert from "node:assert/strict";
-import { setup, validateAction, applyAction, viewFor, creditUc } from "../src/logic.js";
+import { setup, validateAction, applyAction, viewFor, creditUc, rerollParts } from "../src/logic.js";
 import { BALANCE as B } from "../public/balance.js";
+import { partLayoutFor, zoneLayoutFor } from "../public/terrain-shared.js";
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log("ok  " + name); };
@@ -109,5 +110,63 @@ t("shop: buy_item charges UC, adds the goods, and the server refuses what cannot
   r = act(fresh({ uc: 100 }), { type: "buy_item", itemId: "backpack" });
   assert.equal(r.s.backpackLevel, 2); assert.equal(r.s.uc, 40);
   assert.equal(act({ ...fresh({ uc: 999 }), backpackLevel: 4 }, { type: "buy_item", itemId: "backpack" }).error, "Max level");
+});
+t("areas stay fixed, parts are shuffled per game and differ between games", () => {
+  for (const map of ["forest", "ruins"]) {
+    assert.deepEqual(zoneLayoutFor(map, 12345), {}); // landmarks never move
+    const M = B.zones.movableParts[map], seen = new Set();
+    for (let seed = 1; seed <= 60; seed++) {
+      const L = partLayoutFor(map, seed);
+      assert.deepEqual(Object.keys(L).sort(), M.areas.slice().sort());
+      assert.deepEqual(Object.values(L).sort(), M.parts.slice().sort()); // a permutation: no part lost or doubled
+      assert.deepEqual(L, partLayoutFor(map, seed));                      // same seed, same answer (server and client agree)
+      assert.notDeepEqual(L, Object.fromEntries(M.areas.map((a) => [a, B.zones.parts[a]])));
+      seen.add(JSON.stringify(L));
+    }
+    assert.ok(seen.size >= 8, map + ": only " + seen.size + " different arrangements in 60 games");
+  }
+});
+t("select_level stores partAt, and a restored game gets its remaining parts re-hidden", () => {
+  const s = applyAction(fresh(), "p", { type: "select_level", level: 1, map: "forest" });
+  assert.deepEqual(Object.keys(s.partAt).sort(), B.zones.movableParts.forest.areas.slice().sort());
+  let moved = 0; for (let i = 0; i < 20; i++) if (JSON.stringify(rerollParts(s).partAt) !== JSON.stringify(s.partAt)) moved++;
+  assert.ok(moved >= 10);
+  assert.deepEqual(rerollParts(fresh()).partAt, {}); // a game that has not started is left alone
+});
+t("every crate / dig-spot id the game sends is accepted", () => {
+  for (const id of ["hut-0", "hut-4", "loc-lumber", "loc-cabin", "loc-waterfall", "loc-quarry", "loc-caravan", "loc-riverbed", "cave1-crate"]) {
+    const r = act(fresh(), { type: "hut_supplies", id });
+    assert.equal(r.ok, true, id); assert.equal(r.s.food, B.huts.supplies.food); assert.deepEqual(r.s.hutsLooted, [id]);
+  }
+  assert.equal(act(fresh(), { type: "hut_supplies", id: "Bad Id!" }).ok, false);
+});
+t("fuzz: 20000 random actions never break a limit, go negative or produce NaN", () => {
+  let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  let s = applyAction(fresh({ debugEnabled: true }), "p", { type: "select_level", level: 1, map: "forest", seed: 99 });
+  const caps = (st) => B.backpack.levels[st.backpackLevel];
+  for (let i = 0; i < 20000; i++) {
+    const a = pick([
+      () => ({ type: "gather", resource: pick(["food", "water", "wood"]), ...(rnd() < 0.3 ? { want: 1 + Math.floor(rnd() * 3) } : {}) }),
+      () => ({ type: "hut_supplies", id: pick(["hut-0", "hut-1", "loc-cabin", "cave1-crate"]) }),
+      () => ({ type: "cave_loot", id: pick(["c1", "c2", "c3", "c4", "c5"]), kind: pick(["medkit", "wood", "ammo", "supplies"]) }),
+      () => ({ type: "consume", resource: pick(["food", "water"]) }),
+      () => ({ type: "use_medkit" }),
+      () => ({ type: "buy_item", itemId: pick(["backpack", "medkit", "food", "water", "wood"]) }),
+      () => ({ type: "credit_uc", amount: 1 + Math.floor(rnd() * 80) }),
+      () => ({ type: "build_shelter", spotId: Math.floor(rnd() * 6) }),
+      () => ({ type: "tick", dt: 0.5 + rnd() * 2 }),
+    ])();
+    if (a.type === "tick" || rnd() < 0.2) s = { ...s, stamina: 100, health: Math.max(s.health, 50), hunger: Math.max(s.hunger, 40), thirst: Math.max(s.thirst, 40), gameOver: false };
+    const v = validateAction(s, "p", a);
+    if (v.ok) s = applyAction(s, "p", a);
+    const c = caps(s);
+    for (const [k, cap] of [["food", c.food], ["water", c.water], ["wood", c.wood], ["medkits", c.medicine]]) {
+      assert.ok(Number.isFinite(s[k]) && s[k] >= 0, k + " is " + s[k] + " after " + JSON.stringify(a));
+      if (a.type !== "debug") assert.ok(s[k] <= cap, k + " " + s[k] + " > " + cap + " after " + JSON.stringify(a));
+    }
+    assert.ok(Number.isFinite(s.uc) && s.uc >= 0, "uc " + s.uc + " after " + JSON.stringify(a));
+    assert.ok(s.backpackLevel >= 1 && s.backpackLevel <= 4);
+  }
 });
 console.log("\n" + n + " passed");

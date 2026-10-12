@@ -93,9 +93,23 @@ export function shuffleZoneSlots(defs, seed, baseH, S) {
 // The layout a game uses, as plain data { areaName: { a, r } } for the areas that moved. seed 0 / missing = the original fixed layout.
 export function zoneLayoutFor(map, seed) {
   const defs = Z.maps[map] || Z.maps.forest;
-  if (!seed) return {};
+  if (!seed || !Z.shuffleAreas) return {}; // the named areas stay where they are; only the parts move (partLayoutFor)
   const S = mapScale(map), shuffled = shuffleZoneSlots(defs, seed, baseHeightFn(map, S), S), out = {};
   for (const n of Object.keys(shuffled)) if (shuffled[n] !== defs[n]) out[n] = { a: shuffled[n].a, r: shuffled[n].r };
+  return out;
+}
+// Which part sits in which area this game: { area: partName } for the shuffled parts (BALANCE.zones.movableParts). Never the same as the default
+// arrangement. Pure and seeded, so the server and any client work out the same answer.
+export function partLayoutFor(map, seed) {
+  const M = (Z.movableParts || {})[map];
+  if (!M || !seed) return {};
+  const R = mkRand(((seed >>> 0) ^ 0x2f6e2b1) % 2147483647 || 1);
+  for (let i = 0; i < 6; i++) R();
+  const parts = M.parts.slice();
+  for (let i = parts.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [parts[i], parts[j]] = [parts[j], parts[i]]; }
+  if (parts.every((p, i) => Z.parts[M.areas[i]] === p)) parts.push(parts.shift()); // identical to the default: rotate by one
+  const out = {};
+  M.areas.forEach((a, i) => { out[a] = parts[i]; });
   return out;
 }
 // apply a layout (from zoneLayoutFor / the server) to the area definitions

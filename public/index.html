@@ -68,6 +68,9 @@
       #inventory div { display:flex; align-items:center; gap:5px; font-size:15px; font-weight:700; text-shadow:0 1px 3px rgba(0,0,0,.9); white-space:nowrap; }
       #inventory div.full { color:#ffb347; } /* that part of the backpack is at its limit */
       #inventory #shopBtn { pointer-events:auto; cursor:pointer; }
+      .touch #inventory { flex-wrap:nowrap; }
+      .touch #inventory div { min-width:0; }
+      .touch #inventory #shopBtn { font-size:12px; padding:0 1px; }
       #shop { position:absolute; inset:0; z-index:31; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); pointer-events:auto; }
       #shop .shop-box { width:min(460px, 94vw); max-height:94vh; overflow:auto; background:#14110c; border:1px solid #4a3f2c; border-radius:14px; padding:16px; color:#e9e2cf; box-shadow:0 10px 40px rgba(0,0,0,.6); }
       #shop h3 { margin:0; font-size:18px; display:flex; justify-content:space-between; align-items:center; gap:10px; }

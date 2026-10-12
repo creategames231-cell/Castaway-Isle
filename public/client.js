@@ -8,7 +8,7 @@ import { BALANCE as B } from "/balance.js";
 let MAP_S = B.map.scale; // island size multiplier: set per map in buildWorld (balance.js map.scales)
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
 import { initCaves, buildCaves, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/caves.js";
-import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/zones.js";
+import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/zones.js";
 import { setOutdoorsVisible, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain-visuals.js";
 import { forestHeight } from "/terrain-shared.js";
 import { initWarden, updateWarden, resetWarden, hitWarden, flareShot, createBaneHeld, debugPlaceWarden, wardenDebug } from "/warden.js";
@@ -1468,7 +1468,7 @@ function waitForNewRun(map, ms = 10000) {
 }
 // Building the island is a lot of work. It is done in stages and the browser gets a breath between them (stage()), so the page never
 // freezes long enough for "Page unresponsive" and the loading spinner keeps turning. The game loop does nothing while G.menuMode is on.
-async function buildWorld(mapId, worldSeed, zoneLayout) { // zoneLayout: where the server put the areas of this game
+async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout: where the server put the areas of this game
   const bwT0 = performance.now();
   const stage = (label) => { if (DEBUG) console.log("[build] " + label + " +" + Math.round(performance.now() - bwT0) + "ms"); return new Promise((r) => setTimeout(r, 0)); };
   resetIndoor();
@@ -1501,7 +1501,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout) { // zoneLayout: where t
   if (boatSpot) { if (boatSpot.bridge) scene.remove(boatSpot.bridge.group); scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); if (boatSpot.beacon) scene.remove(boatSpot.beacon); if (boatSpot.pillar) scene.remove(boatSpot.pillar); }
   boatSpot = null;
 
-  layoutZones(mapId, baseIslandHeight, G.worldSeed, zoneLayout); // fixed areas + levelled pads + the cliff plateau: before the terrain mesh is built (islandHeight includes them from here on)
+  layoutZones(mapId, baseIslandHeight, G.worldSeed, zoneLayout, partAt); // fixed areas + levelled pads + the cliff plateau: before the terrain mesh is built (islandHeight includes them from here on)
   const size = 150 * MAP_S, seg = Math.round(190 * MAP_S * 0.9); // ~1 m vertex spacing (was 0.83 m; finer mesh = smoother slopes)
   const geo = new THREE.PlaneGeometry(size, size, seg, seg);
   geo.rotateX(-Math.PI / 2);
@@ -2879,6 +2879,7 @@ shopEl.addEventListener("click", (e) => {
 });
 { const sb = document.getElementById("shopBtn"); if (sb) sb.addEventListener("click", (e) => { e.stopPropagation(); toggleShop(); }); }
 function updateBackpackHud(v) {
+  if (G.shopOpen && (v.gameOver || G.paused || G.escaping)) toggleShop(false); // never leave the shop on top of the end screen / pause menu
   if (G.shopOpen) renderShop(v);
   for (const [id, key, res] of [["inv-wood", "wood", "wood"], ["inv-food", "food", "food"], ["inv-water", "water", "water"], ["inv-medkit", "medkits", "medicine"]]) {
     const el = document.getElementById(id); if (!el) continue;
@@ -3471,6 +3472,12 @@ const partsPanel = document.createElement("div"); partsPanel.id = "partsPanel";
 partsPanel.style.cssText = "position:fixed;right:12px;top:172px;width:208px;padding:8px 10px;border-radius:10px;background:rgba(10,14,12,.62);border:1px solid rgba(200,250,75,.25);color:#e8efe0;font:12px/1.35 ui-sans-serif,system-ui,sans-serif;z-index:12;pointer-events:none;display:none";
 document.body.appendChild(partsPanel);
 let partsPanelKey = "";
+// A shuffled part nobody has explained yet: only a direction and a rough distance from the wreck, so it still has to be searched for.
+function partVagueHint(name) {
+  const at = partSpot(name), o = ZN.spots.shipwreck; if (!at || !o) return "";
+  const dx = at.x - o.x, dz = at.z - o.z;
+  return B.zones.text.partVague.replace("{dir}", EX_SECTORS[sectorOf(bearingOf(dx, dz))]).replace("{m}", String(Math.max(10, Math.round(Math.hypot(dx, dz) / 10) * 10)));
+}
 function updatePartsPanel() {
   const v = G.view; if (!v || G.menuMode || v.gameOver || !document.getElementById("app").classList.contains("playing") || (isTouch && !G.partsOpen)) { if (partsPanel.style.display !== "none") partsPanel.style.display = "none"; return; }
   if (isTouch) { // phones: the list is a centred card opened with the 📋 button (it used to sit over the joystick); tap it to close
@@ -3482,14 +3489,14 @@ function updatePartsPanel() {
     }
   }
   const items = v.items || [], found = v.foundArtifactIds || [], notes = (B.zones.text.notes[G.map] || {});
-  const key = found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {});
+  const key = found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {}) + "|" + G.worldSeed + "|" + JSON.stringify(ZN.partAt || {}); // a new game (new seed / part layout) must redraw the hints
   if (key === partsPanelKey) { partsPanel.style.display = "block"; return; } // (position above is refreshed every call)
   partsPanelKey = key;
   let html = '<div style="font-weight:700;letter-spacing:.04em;margin-bottom:4px;color:#c8fa4b">VEHICLE PARTS ' + found.length + "/" + B.parts.length + "</div>";
   B.parts.forEach((p, i) => {
     const got = found.includes("part-" + i);
     let hint = "";
-    if (!got) { if (i < 3 || i === 3 || i === 4) hint = i < 3 ? p.hint : ""; for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i]; } }
+    if (!got) { if (i < 3) hint = partVagueHint(p.name) || p.hint; for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i].replace("{where}", partWhere(p.name)); } }
     html += '<div style="opacity:' + (got ? 1 : 0.85) + '">' + (got ? '<span style="color:#7dff6b">\u2713</span> ' + p.name : '<span style="opacity:.6">\u25A1</span> ' + (hint ? p.name : "???")) + (hint ? '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">' + hint + "</div>" : "") + "</div>";
   });
   { // the lock code: the digits you have found so far (a new random code every run)
@@ -4491,7 +4498,7 @@ function continueRun() {
   if (!isTouch) renderer.domElement.requestPointerLock();
   runWithLoader(async () => {
     deathSoundPlayed = false; G.level = v.level;
-    await buildWorld(v.map, v.seed, v.layout); setMenuMode(false); resetExploration();
+    await buildWorld(v.map, v.seed, v.layout, v.partAt); setMenuMode(false); resetExploration();
     G.inv = null; G.sprintingNow = false; G.vel = null; G.relYaw = 0; resetRunStats();
     document.getElementById("overlay").classList.add("hidden"); document.getElementById("app").classList.add("playing");
     if (!started) { started = true; animate(); }
@@ -4661,7 +4668,7 @@ document.getElementById("begin").addEventListener("click", () => {
     send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap, seed: testSeed() } });
     const run = await waitForNewRun(selectedMap); // the server chooses the seed and where everything is
     if (!run) throw new Error("the game server did not start a new run");
-    await buildWorld(selectedMap, run.seed, run.layout);
+    await buildWorld(selectedMap, run.seed, run.layout, run.partAt);
     setMenuMode(false);
     startTutorial();
     resetExploration();

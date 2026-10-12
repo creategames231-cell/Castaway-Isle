@@ -1,5 +1,5 @@
 import { BALANCE as B, wardenStageFor } from "../public/balance.js";
-import { zoneLayoutFor } from "../public/terrain-shared.js";
+import { zoneLayoutFor, partLayoutFor } from "../public/terrain-shared.js";
 import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock } from "../public/backpack.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
@@ -75,7 +75,7 @@ export function setup(players) {
     clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], medkits: 0,
     uc: B.uc.startBalance, ucReceipts: [], // UC wallet: credited only by creditUc() (server side), spent by upgrade_backpack
     backpackLevel: B.backpack.startLevel, lootLeft: {}, gatherSeq: 0, lastGather: null, // carrying limits: BALANCE.backpack
-    level: 1, map: "forest", levelLocked: false, seed: 0, layout: null,
+    level: 1, map: "forest", levelLocked: false, seed: 0, layout: null, partAt: {},
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
     items: [], code: newCode(), wardenStage: "trapped", wardenEscapeReason: null, wardenEscapedAt: null, wardenHp: B.warden.health, wardenDead: false, debugEnabled: false,
@@ -144,7 +144,8 @@ export function validateAction(state, playerId, action) {
       if (state.wood < SPEAR_WOOD_COST) return { ok: false, error: "not enough wood" };
       return { ok: true };
     case "hut_supplies":
-      if (typeof action.id !== "string" || !/^hut-[0-9]{1,2}$/.test(action.id)) return { ok: false, error: "id required" }; // the huts are hut-0 .. hut-N
+      if (typeof action.id !== "string" || !/^[a-z0-9-]{1,24}$/.test(action.id)) return { ok: false, error: "id required" }; // hut-N, and the crates / dig spots of the landmarks and caves (loc-lumber, cave1-crate, ...)
+      if ((state.hutsLooted || []).length + Object.keys(state.lootLeft || {}).length >= 60) return { ok: false, error: "nothing left to loot" };
       if ((state.hutsLooted || []).includes(action.id)) return { ok: false, error: "already looted" };
       if (!planLoot(state, lootContents(state, action)).any) return { ok: false, error: "storage full" }; // nothing fits: the crate stays as it is
       return { ok: true };
@@ -255,6 +256,7 @@ export function applyAction(state, playerId, action) {
     // notes and keys are). The client only builds what it is sent. A seed from the client is honoured only in debug mode (tests).
     s.seed = state.debugEnabled && Number.isInteger(action.seed) ? action.seed : 1 + Math.floor(Math.random() * 2147483646);
     s.layout = zoneLayoutFor(action.map, s.seed);
+    s.partAt = partLayoutFor(action.map, s.seed); // which part is in which area this game
     s.code = newCode();
     s.artifactsTotal = nmap.artifactsTotal;
     s.artifactsFound = 0;
@@ -475,6 +477,12 @@ export function applyAction(state, playerId, action) {
     return s;
   }
   return s;
+}
+
+// A restored game (the server was restarted) keeps its progress, but the parts still to be found are hidden somewhere new.
+export function rerollParts(state) {
+  if (!state || !state.levelLocked || state.gameOver) return state;
+  return { ...state, partAt: partLayoutFor(state.map, 1 + Math.floor(Math.random() * 2147483646)) };
 }
 
 export function isGameOver(state) {
