@@ -1472,6 +1472,22 @@ function addScatter(name, geo, mat, count, place, tint) {
   scene.add(mesh);
   scatter.meshes.push(mesh); scatter.full[name] = { mesh, n };
 }
+// Swaps a scatter's stand-in shape for a real, low-poly model (same instances, same placement, nothing else changes). It falls back to the stand-in
+// if the file is missing. size = the model's widest side in game metres (the stand-in rocks are about 0.8 wide).
+function loadScatterAsset(name, url, size) {
+  const entry = scatter.full[name]; if (!entry) return;
+  gltfLoader.load(url, (gltf) => {
+    if (scatter.full[name] !== entry) return; // the world was rebuilt while the file was loading
+    let src = null; gltf.scene.traverse((o) => { if (!src && o.isMesh) src = o; });
+    if (!src) return;
+    const geo = src.geometry.clone(); geo.computeBoundingBox();
+    const c = geo.boundingBox.getCenter(new THREE.Vector3()), sz = geo.boundingBox.getSize(new THREE.Vector3());
+    geo.translate(-c.x, -c.y, -c.z); const k = size / Math.max(sz.x, sz.z, 1e-4); geo.scale(k, k, k);
+    const mesh = entry.mesh, oldGeo = mesh.geometry, oldMat = mesh.material;
+    mesh.geometry = geo; mesh.material = src.material.clone(); // its textures; the instance colours still tint it per rock
+    oldGeo.dispose(); oldMat.dispose();
+  }, undefined, () => { /* no file: keep the stand-in */ });
+}
 function buildScatter(mapId) {
   clearScatter();
   const ruins = mapId === "ruins";
@@ -1496,6 +1512,7 @@ function buildScatter(mapId) {
       return { sx: s * (0.9 + srnd() * 0.6), sy: s * (0.5 + srnd() * 0.4), sz: s * (0.9 + srnd() * 0.6), lift: -0.05 * s, tiltX: (srnd() - 0.5) * 0.5, tiltZ: (srnd() - 0.5) * 0.5 };
     },
     (c) => c.setHex(ruins ? [0x8f866f, 0x7b735f, 0xa39a80][Math.floor(srnd() * 3)] : [0x7d8082, 0x8c8c86, 0x6f7375][Math.floor(srnd() * 3)]));
+  loadScatterAsset("rocks", "/models/rock_stone.glb", 0.9); // real stones (Poly Haven stone_01, CC0, reduced to ~640 triangles)
   if (!ruins) {
     const flowerGeo = new THREE.SphereGeometry(0.075, 6, 4);
     const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
@@ -4401,7 +4418,10 @@ function buildEscapeBoat(built) {
   // the thwarts (seat planks): the middle one is a part (the rower sits on it)
   const thwartAt = (t, parent) => { const w = 2 * half(t) - 0.02, y = topY(t) - 0.34, o = add(box(w, 0.05, 0.3), woodL, 0, y, T(t), parent); for (const sd of [-1, 1]) add(box(0.07, 0.24, 0.07), woodM, sd * (w / 2 - 0.1), y - 0.12, T(t), parent); return o; };
   const T_ROW = 0.5;
-  if (built) { g.add(hull); thwartAt(0.26, g); thwartAt(0.74, g); } else {
+  if (built) {
+    g.add(hull); thwartAt(0.26, g); thwartAt(0.74, g);
+    add(cyl(0.025, 0.6, 6), woodD, 0, topY(0.9) + 0.25, T(0.9)); add(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffd9a0 }), 0, topY(0.9) + 0.6, T(0.9)); // a bow lantern: it shines on its own in the dark
+  } else {
     // the bare frame on trestles: ribs only; the planks (part), the keel beam (part) and the rest appear as the parts are found
     for (let i = 1; i < 10; i++) {
       const t = i / 10, pts = [];
@@ -4456,8 +4476,17 @@ function buildSeaRoute(pos) {
   const ring = new THREE.Mesh(new THREE.RingGeometry(330, 1100, 72, 1), new THREE.MeshStandardMaterial({ color: 0x1c5c86, transparent: true, opacity: 0.88, roughness: 0.35 }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = -0.37; g.add(ring);
   const pier = buildHarborIsland(g, center, R, dir);
+  // snow drifting down over the far island (a few hundred points, only moved while you are near)
+  const N = 240, sp = new Float32Array(N * 3), sv = new Float32Array(N), spread = R * 1.4, top = 28;
+  for (let i = 0; i < N; i++) { sp[i * 3] = center.x + (Math.random() * 2 - 1) * spread; sp[i * 3 + 1] = Math.random() * top; sp[i * 3 + 2] = center.z + (Math.random() * 2 - 1) * spread; sv[i] = 1.1 + Math.random() * 1.4; }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute("position", new THREE.BufferAttribute(sp, 3));
+  const snowPts = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 0.4, transparent: true, opacity: 0.85, depthWrite: false })); snowPts.frustumCulled = false; g.add(snowPts);
+  // the foam / waterline under the boat: a soft white oval that follows it; and rings that spread from the oars
+  const cv = document.createElement("canvas"); cv.width = 64; cv.height = 128; { const c2 = cv.getContext("2d"), gr = c2.createRadialGradient(32, 64, 6, 32, 64, 62); gr.addColorStop(0, "rgba(255,255,255,0.0)"); gr.addColorStop(0.55, "rgba(255,255,255,0.55)"); gr.addColorStop(1, "rgba(255,255,255,0)"); c2.fillStyle = gr; c2.fillRect(0, 0, 64, 128); }
+  const foamG = new THREE.Group(), foam = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 9.2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, opacity: 0, depthWrite: false })); foam.rotation.x = -Math.PI / 2; foamG.add(foam); foamG.position.y = -0.33; foamG.visible = false; g.add(foamG);
+  const ripples = []; for (let i = 0; i < 6; i++) { const r = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.7, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })); r.rotation.x = -Math.PI / 2; r.visible = false; g.add(r); ripples.push({ mesh: r, age: 9 }); }
   scene.add(g);
-  return { group: g, sea: true, dir, start: pos.clone(), center, radius: R, length: S.distance, pierTip: pier.tip, land: pier.land };
+  return { group: g, sea: true, dir, start: pos.clone(), center, radius: R, length: S.distance, pierTip: pier.tip, land: pier.land, sweep: pier.sweep, snow: { pts: snowPts, pos: sp, vel: sv, N, c: center, spread, top }, foamG, foam, ripples, rippleAt: 0 };
 }
 // the far island: snow, dark rock, pines, a red and white lighthouse and a wooden pier on the side you arrive from. Nothing like the palm island.
 function buildHarborIsland(g, c, R, dir) {
@@ -4487,6 +4516,8 @@ function buildHarborIsland(g, c, R, dir) {
   add(new THREE.ConeGeometry(1.3, 1.2, 12), red, lx, 2.5 + 6 * 2.4 + 1.8, lz);
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 80, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
   beam.position.set(lx, 40, lz); g.add(beam); // a light you can see from the beach
+  const sweep = new THREE.Group(); sweep.position.set(lx, 2.5 + 6 * 2.4 + 0.4, lz); g.add(sweep); // the lamp's two arms of light, turning (updateSeaRoute)
+  for (const sgn of [1, -1]) { const arm = new THREE.Mesh(new THREE.PlaneGeometry(70, 2.6), new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })); arm.rotation.x = -Math.PI / 2; arm.position.x = sgn * 35; sweep.add(arm); }
   // the pier: planks and posts reaching out to sea on the side the boat comes from
   const land = new THREE.Vector3(c.x - dir.x * (R * 0.95), 0, c.z - dir.z * (R * 0.95)), tip = new THREE.Vector3(c.x - dir.x * (R + 14), 0, c.z - dir.z * (R + 14));
   const len = land.distanceTo(tip) + 6, mid = land.clone().add(tip).multiplyScalar(0.5), yaw = Math.atan2(dir.x, dir.z);
@@ -4496,7 +4527,24 @@ function buildHarborIsland(g, c, R, dir) {
     add(new THREE.BoxGeometry(0.28, 3.4, 0.28), wood, s * 1.5, -0.6, z, pierG);
     if (((z + len) | 0) % 2 === 0) { add(new THREE.BoxGeometry(0.1, 1.6, 0.1), wood, s * 1.5, 1.7, z, pierG); add(new THREE.SphereGeometry(0.18, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2a0 }), s * 1.5, 2.6, z, pierG); }
   }
-  return { tip: new THREE.Vector3(tip.x, 0, tip.z), land };
+  return { tip: new THREE.Vector3(tip.x, 0, tip.z), land, sweep };
+}
+// the sea route's own life: the lighthouse lamp turns, snow falls on the far island, rings from the oars spread and fade
+function updateSeaRoute(dt) {
+  const br = boatSpot && boatSpot.bridge; if (!br || !br.sea) return;
+  const now = performance.now() / 1000;
+  if (br.sweep) br.sweep.rotation.y = now * 0.7;
+  for (const r of br.ripples) { if (r.age > 4) continue; r.age += dt; const u = r.age / 1.4; if (u >= 1) { r.mesh.visible = false; r.age = 9; continue; } r.mesh.scale.setScalar(1 + u * 5); r.mesh.material.opacity = (1 - u) * 0.55; }
+  const near = camera.position.distanceTo(br.center) < 330;
+  if (near) { // snow only moves while you can see the island
+    const sn = br.snow, p = sn.pos;
+    for (let i = 0; i < sn.N; i++) {
+      p[i * 3 + 1] -= sn.vel[i] * dt; p[i * 3] += Math.sin(now * 0.8 + i) * 0.35 * dt;
+      if (p[i * 3 + 1] < 0) { p[i * 3 + 1] = sn.top; p[i * 3] = sn.c.x + (Math.random() * 2 - 1) * sn.spread; p[i * 3 + 2] = sn.c.z + (Math.random() * 2 - 1) * sn.spread; }
+    }
+    sn.pts.geometry.attributes.position.needsUpdate = true;
+  }
+  br.foamG.visible = !!G.driving && br.foamG.visible;
 }
 // rowing: W / S pull forward / back on the oars, A / D turn. The boat is free on the water; the island's shore and the far island stop it.
 function startSail(br) {
@@ -4544,6 +4592,8 @@ function updateSail(dt, br) {
   if (U && U.oarL) { U.oarL.rotation.set(0, th, al); U.oarR.rotation.set(0, -th, -al); }
   if (pulling) { const c = Math.floor((ph - Math.PI / 2) / (Math.PI * 2)); if (c !== DRV.lastCatch) { DRV.lastCatch = c; // the blades dip: a splash and a creak
     playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 900, q: 0.5, gain: 0.14 });
+    playTone({ freq: 190, type: "sawtooth", duration: 0.16, gain: 0.045, slideTo: 140 }); // the oarlock creaks
+    { const cs2 = Math.cos(DRV.h), sn2 = Math.sin(DRV.h); for (const sg2 of [1, -1]) { const rp = br.ripples.reduce((a, b) => (b.age > a.age ? b : a)); rp.age = 0; rp.mesh.position.set(DRV.x + (-cs2 * sg2) * 2.4, -0.32, DRV.z + (sn2 * sg2) * 2.4); rp.mesh.visible = true; } } // a ring spreads from each blade
     const cs = Math.cos(DRV.h), sn = Math.sin(DRV.h); for (const sg of [1, -1]) burst(DRV.x + (-cs * sg) * 2.3 + sn * -0.3, -0.3, DRV.z + (sn * sg) * 2.3 + cs * -0.3, 0xdff6ff, 2); } }
   const sink = -0.73, bob = Math.sin(tNow * 1.5) * 0.06 + Math.sin(tNow * 2.6 + 1) * 0.03;
   const rollTo = launching ? 0 : -steer * 0.07 * THREE.MathUtils.clamp(0.4 + DRV.v / V.maxSpeed, 0, 1);
@@ -4551,6 +4601,13 @@ function updateSail(dt, br) {
   const y = launching ? THREE.MathUtils.lerp(boatSpot.pos.y + 0.15, sink, THREE.MathUtils.clamp(DRV.launchT / S.launchSecs * 1.4, 0, 1)) + bob : sink + bob;
   boat.visible = true; boatSpot.frame.visible = false;
   boat.position.set(DRV.x, y, DRV.z);
+  { // foam on the water under the hull (stronger when you move), rings from the oars
+    const fg = br.foamG; fg.visible = true; fg.position.set(DRV.x, -0.33, DRV.z); fg.rotation.y = DRV.h;
+    br.foam.material.opacity = THREE.MathUtils.clamp(0.22 + Math.abs(DRV.v) / V.maxSpeed * 0.5, 0, 0.75);
+    const nowS = performance.now();
+    if (nowS > (DRV.lapAt || 0)) { DRV.lapAt = nowS + 900 + Math.random() * 800; playNoiseBurst({ duration: 0.9, filterType: "lowpass", freq: 360 + Math.abs(DRV.v) * 30, q: 0.4, gain: 0.035 + Math.abs(DRV.v) / V.maxSpeed * 0.04 }); } // water lapping at the hull
+    if (toTip < 190 && nowS > (DRV.gullAt || 0)) { DRV.gullAt = nowS + 8000 + Math.random() * 9000; playTone({ freq: 1500, type: "sine", duration: 0.13, gain: 0.05, slideTo: 1000 }); setTimeout(() => playTone({ freq: 1350, type: "sine", duration: 0.16, gain: 0.045, slideTo: 880 }), 170); } // a gull near the island
+  }
   boat.rotation.set(-THREE.MathUtils.clamp(DRV.v / V.maxSpeed, 0, 1) * 0.03 + Math.sin(tNow * 1.7) * 0.012, DRV.h, DRV.rollK + Math.sin(tNow * 1.2) * 0.025);
   const fx_ = Math.sin(DRV.h), fz_ = Math.cos(DRV.h);
   // you: sitting on the middle seat, facing the stern, pulling the oars
@@ -4564,7 +4621,8 @@ function updateSail(dt, br) {
     else if (playerMixer) playerMixer.update(dt);
   }
   DRV.wake -= dt; if (DRV.wake <= 0 && Math.abs(DRV.v) > 1.0) { DRV.wake = 0.12; burst(DRV.x - fx_ * 2.9, -0.3, DRV.z - fz_ * 2.9, 0xdff6ff, 1); if (DRV.v > 4.5) burst(DRV.x + fx_ * 2.9, -0.3, DRV.z + fz_ * 2.9, 0xffffff, 1); } // the wake and a little bow spray
-  camera.position.set(DRV.x - fx_ * 9.5, y + 4.0, DRV.z - fz_ * 9.5); camera.lookAt(DRV.x + fx_ * 6, y + 1.2, DRV.z + fz_ * 6);
+  camera.position.set(DRV.x - fx_ * 9.5, y + 4.0 + Math.sin(tNow * 1.1) * 0.05, DRV.z - fz_ * 9.5); camera.lookAt(DRV.x + fx_ * 6, y + 1.2, DRV.z + fz_ * 6);
+  camera.rotateZ(Math.sin(tNow * 0.9) * 0.01 + DRV.rollK * 0.4); // a slight sway with the swell
   if (DRV.shake > 0) { DRV.shake = Math.max(0, DRV.shake - dt); const a = DRV.shake * 1.0; camera.position.x += (Math.random() - 0.5) * a; camera.position.y += (Math.random() - 0.5) * a; }
   const fov = 62 + Math.abs(DRV.v) * 0.3; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
   if (!DRV.done && !launching && toTip < S.mooredAt && DRV.v <= 0.5) finishEscape(); // tied up at the pier: you made it
@@ -5476,6 +5534,7 @@ function animate() {
   if (!G.inCave) updateCreatures(dt); // nothing hunts you underground (yet)
   updateWardenStory(dt); updateWarden(dt); // the Warden's signs / escape scene, then the Warden itself (it only waits outside a cave you are in)
   updateTorch(dt);
+  updateSeaRoute(dt);
   updateCaves(dt);
   if (!G.inCave) { updateHuts(); updateZones(); }
   updateKnockbacks(dt);

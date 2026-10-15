@@ -143,15 +143,36 @@ float tvNoise(vec2 p){
 }
 float tvDetail(vec2 p){ return tvNoise(p * 0.7) * 0.5 + tvNoise(p * 2.9) * 0.3 + tvNoise(p * 9.0) * 0.2; }
 `;
-function patchGround(material, ruins) {
+// A real, seamless ground photo (Poly Haven, CC0, 512 px) laid over the procedural colour: it adds the grain of sand / leaf litter that the noise alone
+// cannot. It multiplies the existing colour (so the paths, the biome tint and the day / night light all keep working) and fades to a soft
+// large-scale pattern with distance, so it never shimmers. If the file is missing the ground simply stays as before.
+// Three photos per island (all seamless, CC0, 512 px): the ground itself, steep rock (triplanar, on cliffs and terrace walls) and beach sand (the
+// low strip by the water). Each is divided by its own average colour (linear), so it adds grain and structure without changing the brightness
+// or the hue that the vertex colours already give. The waterline is also glossier (wet sand).
+const GROUND_PHOTOS = {
+  forest: { ground: ["/models/ground_forest.jpg", [0.136, 0.095, 0.037]], rock: ["/models/rock_forest.jpg", [0.170, 0.121, 0.050]], beach: ["/models/beach_forest.jpg", [0.227, 0.172, 0.108]] },
+  ruins: { ground: ["/models/ground_sand.jpg", [0.351, 0.262, 0.223]], rock: ["/models/rock_ruins.jpg", [0.211, 0.091, 0.034]], beach: ["/models/beach_ruins.jpg", [0.289, 0.218, 0.130]] },
+};
+const groundQ = { value: 1 }; // 0 on the Low quality setting: the rock and beach photos (the extra texture reads) are skipped there
+function patchGround(material, ruins, THREE) {
+  const photos = GROUND_PHOTOS[ruins ? "ruins" : "forest"], U = {};
+  for (const k of ["ground", "rock", "beach"]) {
+    const [url, m] = photos[k];
+    U[k] = { tex: { value: null }, on: { value: 0 }, mean: { value: { x: m[0], y: m[1], z: m[2] } } };
+    if (THREE) new THREE.TextureLoader().load(url, (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true; U[k].tex.value = t; U[k].on.value = 1; });
+  }
+  const beachTop = { value: ruins ? 0.7 : 0.55 }; // height (m) up to which the shore strip is sand
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = atmoTime;
+    shader.uniforms.uGround = U.ground.tex; shader.uniforms.uGroundOn = U.ground.on; shader.uniforms.uGroundMean = U.ground.mean;
+    shader.uniforms.uRock = U.rock.tex; shader.uniforms.uRockOn = U.rock.on; shader.uniforms.uRockMean = U.rock.mean;
+    shader.uniforms.uBeach = U.beach.tex; shader.uniforms.uBeachOn = U.beach.on; shader.uniforms.uBeachMean = U.beach.mean; shader.uniforms.uBeachTop = beachTop; shader.uniforms.uGroundQ = groundQ;
     shader.uniforms.uLight = atmoLight; shader.uniforms.uDapple = { value: ruins ? 0 : 1 };
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vWPos;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\n" + NOISE_GLSL)
+      .replace("#include <common>", "#include <common>\nuniform sampler2D uGround, uRock, uBeach; uniform float uGroundOn, uRockOn, uBeachOn, uBeachTop, uGroundQ; uniform vec3 uGroundMean, uRockMean, uBeachMean;\n" + NOISE_GLSL)
       .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
         {
           float dist = length(vViewPosition);
@@ -160,6 +181,26 @@ function patchGround(material, ruins) {
           float patch_ = tvNoise(vWPos.xz * 0.16 + 7.0);
           float mott = (d - 0.5) * 0.36 * fade + (patch_ - 0.5) * 0.22;
           diffuseColor.rgb *= 1.0 + mott;
+          { // real photos: ground grain, steep rock and beach sand (fine near, a soft large pattern far away)
+            vec3 gm = vec3(1.0);
+            if (uGroundOn > 0.5) {
+              vec3 g1 = texture2D(uGround, vWPos.xz * 0.30).rgb / uGroundMean;
+              vec3 g2 = texture2D(uGround, vWPos.xz * 0.043 + 0.37).rgb / uGroundMean;
+              gm = mix(g1, vec3(dot(g2, vec3(0.3333))), smoothstep(28.0, 85.0, dist));
+            }
+            vec3 nW = normalize((vec4(vNormal, 0.0) * viewMatrix).xyz); // world-space surface normal
+            float nearK = 1.0 - smoothstep(30.0, 90.0, dist);
+            float rockW = smoothstep(0.05, 0.22, 1.0 - clamp(nW.y, 0.0, 1.0)) * uRockOn * uGroundQ * nearK;
+            float beachW = (1.0 - smoothstep(uBeachTop * 0.45, uBeachTop, vWPos.y)) * (1.0 - rockW) * uBeachOn * uGroundQ * nearK;
+            if (rockW > 0.01) {
+              vec3 an = pow(abs(nW), vec3(4.0)); an /= (an.x + an.y + an.z);
+              vec3 r = (texture2D(uRock, vWPos.zy * 0.2).rgb * an.x + texture2D(uRock, vWPos.xz * 0.2).rgb * an.y + texture2D(uRock, vWPos.xy * 0.2).rgb * an.z) / uRockMean;
+              gm = mix(gm, r, rockW);
+            }
+            if (beachW > 0.01) gm = mix(gm, texture2D(uBeach, vWPos.xz * 0.33).rgb / uBeachMean, beachW);
+            float lum = dot(gm, vec3(0.3333)); gm = mix(vec3(lum), gm, 0.55); // keep the structure, not the photo's own colour cast
+            diffuseColor.rgb *= mix(vec3(1.0), clamp(gm, 0.3, 1.9), 0.9);
+          }
           // wet dark sand just above the waterline, and dappled sunlight falling through the canopy in the forest
           float dap = smoothstep(0.35, 0.7, tvNoise(vWPos.xz * 0.42 + vec2(uTime * 0.02, 0.0)));
           diffuseColor.rgb *= mix(1.0, 0.82 + 0.3 * dap, uDapple * uLight * (1.0 - smoothstep(60.0, 140.0, dist)));
@@ -167,6 +208,7 @@ function patchGround(material, ruins) {
           diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(-0.1, 0.5, wy));
           ${ruins ? "" : "diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 1.1, 0.8), smoothstep(0.5, 0.8, patch_) * 0.5);"}
         }`)
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(0.5, roughnessFactor, smoothstep(-0.1, 0.5, vWPos.y));") // wet sand at the waterline shines a little
       .replace("#include <normal_fragment_maps>", /* glsl */ `#include <normal_fragment_maps>
         {
           float fadeN = 1.0 - smoothstep(25.0, 80.0, length(vViewPosition));
@@ -1120,7 +1162,7 @@ export function installPolish(ctx) {
     renderer.shadowMap.enabled = L.shadow > 0; sun.castShadow = L.shadow > 0;
     if (L.shadow > 0 && sun.shadow.mapSize.x !== L.shadow) { sun.shadow.mapSize.set(L.shadow, L.shadow); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
     if (wasShadow !== renderer.shadowMap.enabled) scene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.needsUpdate = true; }); });
-    bloomPass.enabled = L.bloom; grade.enabled = L.grade;
+    bloomPass.enabled = L.bloom; grade.enabled = L.grade; groundQ.value = name === "low" ? 0 : 1;
     qK = L.k; applyQK(); if (scatter) scatter.low = name === "low"; if (ctx.applyScatterDetail) ctx.applyScatterDetail();
     if (contactMesh) contactMesh.visible = L.contact; if (cloudsMesh) cloudsMesh.visible = L.clouds;
     try { localStorage.setItem("castaway.quality", name); } catch { /* storage unavailable */ }
@@ -1491,7 +1533,7 @@ export function enhanceTerrain(ctx) {
   qReg.length = 0;
   if (ruins) gradeRuinsGround(ctx); else gradeForestGround(ctx);
   if (polishApi) polishApi.setMap(mapId);
-  if (island && island.material) patchGround(island.material, ruins);
+  if (island && island.material) patchGround(island.material, ruins, THREE);
 
   // own RNG: never touches the game's seeded rnd()
   let seed = 90210;

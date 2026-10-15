@@ -1,5 +1,16 @@
 # Changelog
 
+## More realistic ground and rocks (uncommitted)
+- **Stage 2, terrain materials:** besides the ground photo the shader now blends a **steep-rock photo** (triplanar, on slopes and cliffs: sandstone strata on the Lost Civilization, mossy rock in the forest) and a **beach-sand photo** (the strip by the water), and wet sand at the waterline is glossier. Each photo is divided by its own *linear* average colour, so it only adds grain and structure: this also fixed the earlier ground photo, whose average was taken in sRGB and darkened the ground. The rock and beach photos are skipped on the Low quality setting. Files: `models/rock_forest.jpg`, `rock_ruins.jpg`, `beach_forest.jpg`, `beach_ruins.jpg` (512 px, 22-54 KB each). Credits (Poly Haven, CC0): aerial_rocks_02, cliff_side, coast_sand_01, dense_sand (and aerial_sand, brown_mud_leaves_01, stone_01 from before).
+- **Ground:** a real seamless ground photo is laid over the procedural colour (`terrain.js` patchGround): sand on the Lost Civilization (`models/ground_sand.jpg`), leaf litter on the forest (`models/ground_forest.jpg`). Paths, biome tint and day/night light still work; far away it fades to a soft pattern so it does not shimmer. If the file is missing the old look stays.
+- **Rocks:** the scattered rocks use a real stone model (`models/rock_stone.glb`, ~640 triangles) instead of a plain dodecahedron (`loadScatterAsset` in `client.js`; falls back to the old shape).
+- Assets: Poly Haven (stone_01, aerial_sand, brown_mud_leaves_01), CC0, reduced with gltf-transform / sharp. About 270 KB in total.
+
+## Look and feel of the boat trip (uncommitted)
+- **Water:** a soft foam oval under the hull that gets stronger with speed, rings that spread from each oar blade, a gentle sway of the camera with the swell.
+- **Sound:** water lapping at the hull, a creak of the oarlock on every stroke, a gull now and then near the far island.
+- **Far island:** snow falls on it, and the lighthouse lamp now sweeps two arms of light round (it was a fixed column). The finished boat has a bow lantern that glows in the dark.
+
 ## A boat in the Lost Civilization (uncommitted)
 - **The escape vehicle on the Lost Civilization is now a boat** (the Whispering Forest keeps the car and the causeway). The same 8 parts and the fuel can are found and fitted onto a hull on the beach (battery, outboard engine, helm, life ring, fuel tank, starter, spark plugs, rudder, toolkit); with all parts and fuel, [B] builds it.
 - **A rowing boat, not a motor boat:** the Lost Civilization boat is an old planked rowing boat (ribs, strakes, thwarts, oarlocks, a pointed bow). Its 8 parts are boat parts, shown by `partNameFor()` / `parts[i].boat`: Left oar, Right oar, Oarlocks, Hull planks, Keel beam, Mooring rope, Seat plank, Caulking kit; the can in the cave is a can of pitch. They are found where the old parts were (same ids, gates and notes) and each one appears on the hull. You sit on the middle seat and row: the oars swing with the stroke, splash, and the boat is slow (8 m/s, 240 m to the far island).
