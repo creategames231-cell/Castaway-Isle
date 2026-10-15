@@ -166,7 +166,7 @@ export const BALANCE = {
         doorBroken: "The door lies in pieces.",
       },
     },
-    atmosphere: {            // clues before the escape (public/warden-story.js). Everything is seeded: the same world shows the same clues
+    atmosphere: {            // clues before the escape (public/warden.js). Everything is seeded: the same world shows the same clues
       cave: {                // days 1-3 (and still on days 4-6): signs behind the stone door
         doorShakeEverySecs: [14, 30], doorShakeSecs: 1.1, doorShakeMag: 0.035, dustEverySecs: [9, 20], dustCount: 26,
         scratchEverySecs: [10, 24], growlEverySecs: [26, 55], redGlow: { base: 0.22, pulse: 0.1, strengthPerDay: 0.12 },
@@ -214,7 +214,7 @@ export const BALANCE = {
       beatBpm: 66, beatGain: 0.3, creakGain: 0.16, rustleGain: 0.12, growl: 0.9, whooshGain: 0.35, stompGain: 0.35, stompRange: 30,
     },
   },
-  torch: {                   // night survival: a buried torch + a hidden digging tool (public/terrain-visuals.js)
+  torch: {                   // night survival: a buried torch + a hidden digging tool (public/terrain.js)
     light: { color: 0xffa94d, range: 28, intensity: 60, flicker: 0.25, dayLevel: 0.6, nightLevel: 0.2, height: 1.9, ahead: 3.4 }, // dayLevel / nightLevel: atmosphere light at which the torch is off / full
     place: { tries: 600, minLandHeight: 0.8, shovelFromSpawn: 25, moundFromSpawn: 35, moundFromShovel: 25, clear: 8 },
     digSecs: 2.5, digCancelDist: 3.2, tickMs: 420,
@@ -267,7 +267,7 @@ export const BALANCE = {
         caravan: { a: 236, r: 60, pad: 10 },  // abandoned caravan wreck, far out: the Spark plugs
       },
     },
-    // Per game the server shuffles WHICH of these areas holds which part (state.partAt, from terrain-shared.js partLayoutFor). The areas themselves never move.
+    // Per game the server shuffles WHICH of these areas holds which part (state.partAt, from terrain.js partLayoutFor). The areas themselves never move.
     // Parts behind a gate (cabin key, keypad), and the cave parts, are not shuffled.
     shuffleAreas: false,     // true = the old behaviour: the named areas swap places every game
     movableParts: {
@@ -365,7 +365,7 @@ export const BALANCE = {
     landRadius: 42,          // the safe island at the end of the causeway where the car comes to rest and the game ends
     text: { drive: "Hold W to drive, A / D to steer. Follow the causeway \u2014 and smash through the wall!", wall: "Too slow! Back up and drive faster to break through the wall.", crash: "CRASH! The wall breaks \u2014 keep going!", escaped: "You escaped the island!", escapedSub: "Safe at last.", back: "The storm wrecks the car on the causeway and drags you back to shore…", needFuel: "The car needs fuel \u2014 find a can of fuel first.", needParts: "Need all parts before you can build the car" },
   },
-  huts: {                    // 3 small huts: storm shelter, supply hut (food + water), cache hut (ammo + a note that marks the spade). public/terrain-visuals.js
+  huts: {                    // 3 small huts: storm shelter, supply hut (food + water), cache hut (ammo + a note that marks the spade). public/terrain.js
     count: 5, tries: 1400, ringMin: 16, ringMax: 62, spawn: { x: 10, z: 18 },
     minLandHeight: 0.8, maxSlope: 0.7,          // flat, dry ground under the whole footprint
     fromSpawn: 12, fromZone: 22, fromPickups: 8, fromTrees: 6, fromRocks: 4, fromWater: 8, apart: 26, // metres
@@ -379,7 +379,7 @@ export const BALANCE = {
       noteLabel: "[E] Read the scribbled note", noteRead: "\"The digging tool is out there — I marked it.\" A \"?\" now shows the spade on your map.",
     },
   },
-  audio: {                   // every audio number (client.js audio graph, terrain-visuals.js footsteps). Buses: sfx / footsteps / creatures / ambience go through one muffling filter and a limiter; music goes straight to the master
+  audio: {                   // every audio number (client.js audio graph, terrain.js footsteps). Buses: sfx / footsteps / creatures / ambience go through one muffling filter and a limiter; music goes straight to the master
     defaults: { version: 3, master: 1, music: 0.6, sfx: 0.85, foot: 0.55, breath: false }, // slider defaults (saved in localStorage "hf:audio")
     limiter: { threshold: -12, knee: 8, ratio: 10, attack: 0.003, release: 0.25 }, // stops overlapping sounds from clipping
     muffle: { hz: 700, ambienceMult: 0.6, rampSecs: 0.3 }, // inside a shelter or hut the outside world is dull and quieter
@@ -402,7 +402,7 @@ export const BALANCE = {
   },
 };
 
-// The Hollow Warden's story stage for a given day: shared by the server rules (src/logic.js) and the client (public/warden-story.js).
+// The Hollow Warden's story stage for a given day: shared by the server rules (src/logic.js) and the client (public/warden.js).
 export function wardenStageFor(day, escaped) {
   if (escaped) return "escaped";
   return day >= BALANCE.warden.stage.stirringFromDay ? "stirring" : "trapped";

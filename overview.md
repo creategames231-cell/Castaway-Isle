@@ -12,7 +12,7 @@ The single place that describes the game as it is **now** and how it got here. U
 
 **Related docs:** `README.md` (setup, written for the original local copy), `CHANGELOG.md` (Phase 1 notes only), `AUDIT.md` (code audit from before Phase 1). Where they disagree with this file, the code and this file win (see "Known doc drift" at the end).
 
-**How this file was made:** written on 2026-10-08 from the repo's docs, `balance.js`, `src/logic.js`, the git history and the file structure and comments of the client files. `client.js`, `terrain-visuals.js` and `warden.js` were not read line by line, so feature details in section 5 come from their comments and commit messages. Treat anything surprising as "check the code".
+**How this file was made:** written on 2026-10-08 from the repo's docs, `balance.js`, `src/logic.js`, the git history and the file structure and comments of the client files. `client.js`, `terrain.js` and `warden.js` were not read line by line, so feature details in section 5 come from their comments and commit messages. Treat anything surprising as "check the code".
 
 ## Contents
 1. [What the game is](#1-what-the-game-is)
@@ -74,7 +74,7 @@ src/logic.js           The authoritative rules (setup / validateAction / applyAc
 public/balance.js      Tunables, imported by BOTH the browser and src/logic.js
 public/index.html      HUD markup, all CSS (incl. mobile), menu / How to Play / pause screens
 public/client.js       The game client (~4150 lines): scene, input, audio, HUD, creatures, combat, tutorial, menu scene
-public/terrain-visuals.js   Ground/water/atmosphere visuals, shoreline limit, footsteps, torch + spade system, huts (~2000 lines)
+public/terrain.js   Ground/water/atmosphere visuals, shoreline limit, footsteps, torch + spade system, huts (~2000 lines)
 public/warden.js       The Day 7 Hollow Warden and the Warden's Bane weapon (~630 lines)
 public/caves.js        The three caves: plans, geometry, props, going in and out, flashlight
 public/zones.js        Fixed areas on both islands: beach wreck, abandoned camp, wreckage, settlement, stone circle, cliffs with sealed cave entrances
@@ -95,7 +95,7 @@ Wire protocol: in `{type:"join",playerId}`, `{type:"action",action}`, `{type:"re
 | A rule (costs, drain, storms, win/lose) | `src/logic.js` |
 | Menus, HUD, CSS, How to Play text | `public/index.html` |
 | Movement, combat, creatures, tutorial, minimap, audio | `public/client.js` |
-| Terrain, water, sky details, torch, spade, huts | `public/terrain-visuals.js` |
+| Terrain, water, sky details, torch, spade, huts | `public/terrain.js` |
 | The fixed areas (where they are, what they contain), cliffs, sealed caves, flashlight crate | `public/zones.js` (positions and texts in `BALANCE.zones`) |
 | The Warden or the Bane | `public/warden.js` |
 
@@ -125,7 +125,7 @@ Wire protocol: in `{type:"join",playerId}`, `{type:"action",action}`, `{type:"re
 
 ### World and visuals
 - Two islands generated from noise heightmaps: forest (Whispering Forest, 1.5x the original 150 m map) and ruins (Lost Civilization: a desert island with stepped terraces, stairs, walls, dunes, cacti and sea stacks). Both were made a little bigger again: forest 1.8x, desert 2.4x of the original 150 m map (`BALANCE.map.scales`). Trees, bushes, water, rubble, vines, fountains, pillars, statues and wall chunks are placed per map; ground clutter is instanced.
-- `terrain-visuals.js` adds: world-space ground detail shader, swaying grass, drifting clouds, sparkling water with depth colour/fresnel/foam, pollen, birds/butterflies/falling leaves, contact-shadow blobs, light colour grading and vignette, a **Low / Medium / High** quality setting, a shoreline push-back (you can wade in but never walk out over open water), and surface-aware footsteps.
+- `terrain.js` adds: world-space ground detail shader, swaying grass, drifting clouds, sparkling water with depth colour/fresnel/foam, pollen, birds/butterflies/falling leaves, contact-shadow blobs, light colour grading and vignette, a **Low / Medium / High** quality setting, a shoreline push-back (you can wade in but never walk out over open water), and surface-aware footsteps.
 - Day/dusk/night/storm sky colours and lighting are blended in `updateSky`. Nights are dark. A live 3D sunset beach with both castaways sits behind the main menu.
 
 ### Player
@@ -391,5 +391,5 @@ Whenever you add, change or remove anything in the game:
 
 ## Known doc drift (other files)
 
-- `README.md` still says the game is a plain local copy with "nothing different" from the hosted one, lists only 5 models, and omits `balance.js`, `warden.js` and `terrain-visuals.js`.
+- `README.md` still says the game is a plain local copy with "nothing different" from the hosted one, lists only 5 models, and omits `balance.js`, `warden.js` and `terrain.js`.
 - `CHANGELOG.md` and `AUDIT.md` quote day 1 = 420 s and day = 180 s; the code now uses 240 s and 120 s. Their client.js line counts (~3500) are also out of date.

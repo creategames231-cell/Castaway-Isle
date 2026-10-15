@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { setup, validateAction, applyAction, viewFor, creditUc, rerollParts } from "../src/logic.js";
 import { BALANCE as B } from "../public/balance.js";
-import { partLayoutFor, zoneLayoutFor } from "../public/terrain-shared.js";
+import { partLayoutFor, zoneLayoutFor } from "../public/terrain.js";
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log("ok  " + name); };

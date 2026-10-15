@@ -6,10 +6,9 @@
 // The Warden is NOT in creatures[] / guards[]: those lists are one-hit-killable. It is in ctx.radar only while it is awake.
 // The cache is pushed into the game's ammoBoxes list, so pickup, prompt, minimap icon and the +ammo reward all use the existing
 // "pickup_ammo" action. All timing uses performance.now() timestamps checked in update (no setTimeout / setInterval to leak).
-import { BALANCE } from "/balance.js";
+import { BALANCE, wardenStageFor } from "/balance.js";
 import { ZN, solidAtPoint, solidBetween } from "/zones.js";
-import { CAVE } from "/caves.js";
-import { isWardenFree, emergeSpot, cliffsEntrance } from "/warden-story.js";
+import { CAVE, doorInfo, shakeDoor, setDoorGlow, breakDoor, caveDust } from "/caves.js";
 
 const W = BALANCE.warden;
 // states: PATROL (roams the land along a waypoint loop, spots the player by sight / hearing), ALERT (spotted, grace period),
@@ -351,7 +350,7 @@ function buildWaypoints(T) {
 }
 function trySpawn() {
   if (!C.player) return false;
-  const sp = S.forceT ? null : emergeSpot(); // freed: it walks out of the cliffs cave (warden-story.js owns the escape scene)
+  const sp = S.forceT ? null : emergeSpot(); // freed: it walks out of the cliffs cave (this file owns the escape scene)
   const T = S.forceT || (sp ? { cx: sp.x, cz: sp.z } : findTerritory());
   if (!T) return false; // no safe land found: no Warden, rather than a guess
   const THREE = C.THREE, R = makeResources(THREE), H = C.islandHeight;
@@ -745,7 +744,7 @@ export function updateWarden(dt) {
 
   const spdBase = W.hunt.speed * D.stalk * K.speed;
   switch (S.state) {
-    case EMERGE: { // walking out of the cave mouth (the roar and dust were played by warden-story.js)
+    case EMERGE: { // walking out of the cave mouth (the roar and dust were played by warden.js)
       step(S.cx, S.cz, W.move.emergeSpeed * K.speed, dt); faceX = S.cx - rp.x; faceZ = S.cz - rp.z;
       if (Math.hypot(S.cx - rp.x, S.cz - rp.z) < 1.5 || now > S.emergeUntil) { S.emerging = false; S.roamT = null; if (seen) enter(ALERT, now); else { S.known = { x: px, z: pz, t: now }; S.seenAt = now - 1500; enter(STALK, now); } } // it knows you are out there
       break;
@@ -886,3 +885,413 @@ export function debugPlaceWarden(x, z) {
   if (S.built) { S.root.position.set(x, C.islandHeight(x, z) + 0.02, z); S.cx = x; S.cz = z; if (S.state === DEAD) return; S.emerging = false; S.roamT = null; enter(PATROL, performance.now()); }
 }
 export function wardenDebug() { return { built: S.built, state: S.state, hunting: S.hunting, red: +S.red.toFixed(2), eye: +S.eye.toFixed(2), hp: S.hp, yaw: +S.yaw.toFixed(2), enraged: S.enraged, known: S.known && { x: Math.round(S.known.x), z: Math.round(S.known.z), heard: !!S.known.heard }, suspect: S.suspect, check: S.checkSpot && S.checkSpot.id, pound: S.poundSpot && { id: S.poundSpot.id, hits: S.poundHits, secs: +((performance.now() - S.poundStart) / 1000).toFixed(1) }, guard: S.guardSpot && { x: Math.round(S.guardSpot.x), z: Math.round(S.guardSpot.z) }, slow: performance.now() < S.slowUntil, blind: performance.now() < S.blindUntil, lure: !!S.lure, flares: S.flares.length, pos: S.root && [+S.root.position.x.toFixed(1), +S.root.position.z.toFixed(1)], speedNow: +S.curSpeed.toFixed(2), heartStage: S.heartStage, heartCount: S.heartCount, heartIn: Math.round(S.nextHeartAt - performance.now()), dust: S.dust ? Array.from(S.dust.age).filter((a) => a < W.dust.life).length : -1 }; } // ?debug=1 only
+
+
+// ── The Hollow Warden's story before it walks the island ────────────────────────────────────────────────────
+// The Warden is sealed behind the stone door in the Ancient Cave (cave 3). The SERVER owns the story stage (src/logic.js: wardenStage =
+// trapped | stirring | escaped, saved in the game state, so a refresh never resets it). This file only shows it:
+//   trapped  (days 1-3)  growls and scratching near the caves, the stone door shaking, dust falling, claw marks, a red glow in the door's cracks
+//   stirring (days 4-6)  huge footprints, broken branches and fences, dead animals, distant roars at night, birds going silent, eyes in the dark
+//   escaped              a dramatic escape scene (shake, stone breaking, roar, music, banner), then warden.js lets the Warden walk out of the cave
+// All numbers are in BALANCE.warden (atmosphere / escape). Timers run on a dt clock, so they stop while the game is paused.
+const A = W.atmosphere, E = W.escape, CT = BALANCE.caves.text;
+
+let SC = null; // ctx from client.js (the story's own ctx, see initWardenStory)
+let SS = blankStory();
+
+function blankStory() {
+  return {
+    clock: 0, stage: null, lastStage: null, free: false, cine: null, doorConfirm: 0, built: false, props: [], res: { geo: [], mat: [], tex: [] }, root: null,
+    shownDay: 0, nextDoorShake: 0, nextDust: 0, nextScratch: 0, nextGrowl: 0, nextIsleGrowl: 0, nextIsleScratch: 0, nextRoar: 0,
+    nextBird: 0, silentUntil: 0, nextSilence: 0, nextEyes: 0, eyes: null, lookT: 0, flash: null, banner: null, noise: null, noiseCtx: null,
+  };
+}
+const mkRand = (seed) => () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+const rnd = (a, b) => a + Math.random() * (b - a);
+const rr = (pair) => rnd(pair[0], pair[1]);
+
+export function initWardenStory(ctx) { SC = ctx; }
+
+export function resetWardenStory() {
+  if (SC && SS.root) { SC.scene.remove(SS.root); if (SS.eyes) SC.scene.remove(SS.eyes.grp); }
+  for (const g of SS.res.geo) g.dispose();
+  for (const m of SS.res.mat) m.dispose();
+  for (const t of SS.res.tex) t.dispose();
+  if (SS.flash) SS.flash.remove();
+  if (SS.banner) SS.banner.remove();
+  SS = blankStory();
+}
+
+// ── stage helpers (the stage itself comes from the server view) ───────────────────────────────────────────
+function stageNow() {
+  const v = SC && SC.G.view; if (!v) return null;
+  return v.wardenStage || wardenStageFor(v.day, false);
+}
+export function isWardenFree() { return SS.stage === "escaped" && !SS.cine; } // true once the escape scene is over (warden.js builds the Warden now)
+export function wardenStageNow() { return SS.stage; }
+export function cliffsEntrance() { return ZN.entrances.find((e) => e.key === "cliffs") || null; }
+export function emergeSpot() { // where the Warden walks out of the cave
+  const en = cliffsEntrance(); if (!en) return null;
+  return { x: en.x + en.outX * 5, z: en.z + en.outZ * 5, outX: en.outX, outZ: en.outZ };
+}
+
+// ── audio toolkit: positional (distance + pan + muffling) one-shots built straight on the game's audio graph ──
+function noiseBuf(a) {
+  if (SS.noiseCtx === a) return SS.noise;
+  const n = a.sampleRate * 4, b = a.createBuffer(1, n, a.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  SS.noise = b; SS.noiseCtx = a; return b;
+}
+function nz(a, out, t, { type = "bandpass", freq = 800, q = 1, dur = 0.2, gain = 0.2, attack = 0.01, freqTo }) {
+  const src = a.createBufferSource(); src.buffer = noiseBuf(a);
+  const f = a.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t); if (freqTo) f.frequency.linearRampToValueAtTime(freqTo, t + dur); f.Q.value = q;
+  const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+  src.connect(f).connect(g).connect(out); src.start(t, Math.random() * 1.5, dur + 0.05);
+}
+function tn(a, out, t, { type = "sine", freq = 80, to, dur = 0.5, gain = 0.2, attack = 0.02, vib = 0 }) {
+  const o = a.createOscillator(); o.type = type; o.frequency.setValueAtTime(freq, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  if (vib) { const l = a.createOscillator(), lg = a.createGain(); l.frequency.value = 6.5; lg.gain.value = vib; l.connect(lg).connect(o.frequency); l.start(t); l.stop(t + dur + 0.05); }
+  const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+  o.connect(g).connect(out); o.start(t); o.stop(t + dur + 0.05);
+}
+// play fn(a, out, t) as if it came from (x, z): quieter and duller the further away, panned to where it is. range = metres where it fades out.
+function emit(x, z, range, gain, fn, secs = 3) {
+  const au = SC.getAudio(); if (!au.actx || !au.master || !SC.player) return;
+  const a = au.actx, p = SC.player.position, dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
+  if (d >= range) return;
+  const vol = Math.pow(1 - d / range, 1.4) * gain;
+  const out = a.createGain(); out.gain.value = vol;
+  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 500 + 5500 * Math.pow(1 - d / range, 1.5); lp.Q.value = 0.3;
+  const yaw = SC.G.yaw, pn = a.createStereoPanner(); pn.pan.value = d < 1.5 ? 0 : Math.max(-1, Math.min(1, Math.sin(Math.atan2(dx * Math.cos(yaw) - dz * Math.sin(yaw), dx * Math.sin(yaw) + dz * Math.cos(yaw))) * 0.9));
+  out.connect(lp).connect(pn).connect(au.creatures || au.master);
+  fn(a, out, a.currentTime + 0.005);
+  setTimeout(() => { try { out.disconnect(); } catch { /* gone */ } }, secs * 1000 + 300);
+}
+function sGrowl(a, out, t, k = 1) {
+  tn(a, out, t, { type: "sawtooth", freq: 78, to: 52, dur: 1.1, gain: 0.3 * k, attack: 0.15, vib: 7 });
+  tn(a, out, t, { type: "square", freq: 118, to: 70, dur: 0.9, gain: 0.08 * k, attack: 0.12, vib: 9 });
+  nz(a, out, t, { type: "lowpass", freq: 320, q: 0.6, dur: 1.1, gain: 0.3 * k, attack: 0.2 });
+}
+function sRoar(a, out, t, k = 1) {
+  tn(a, out, t, { type: "sawtooth", freq: 60, to: 140, dur: 0.8, gain: 0.4 * k, attack: 0.08, vib: 10 });
+  tn(a, out, t + 0.7, { type: "sawtooth", freq: 140, to: 44, dur: 1.5, gain: 0.4 * k, attack: 0.02, vib: 12 });
+  tn(a, out, t, { type: "square", freq: 90, to: 200, dur: 0.9, gain: 0.1 * k, attack: 0.1, vib: 14 });
+  nz(a, out, t, { type: "bandpass", freq: 300, freqTo: 1000, q: 0.7, dur: 0.9, gain: 0.4 * k, attack: 0.08 });
+  nz(a, out, t + 0.8, { type: "lowpass", freq: 700, freqTo: 220, q: 0.5, dur: 1.5, gain: 0.35 * k, attack: 0.02 });
+  tn(a, out, t, { type: "sine", freq: 36, to: 28, dur: 2.2, gain: 0.5 * k, attack: 0.1 });
+}
+function sScratch(a, out, t, k = 1) { // claws dragged across stone: a few short, dry scrapes
+  const n = 3 + Math.floor(Math.random() * 4);
+  for (let i = 0; i < n; i++) nz(a, out, t + i * rnd(0.09, 0.2), { type: "bandpass", freq: rnd(2200, 4200), q: 2.5, dur: rnd(0.08, 0.16), gain: 0.22 * k, attack: 0.01 });
+}
+function sThump(a, out, t, k = 1) { tn(a, out, t, { freq: 72, to: 34, dur: 0.45, gain: 0.55 * k, attack: 0.004 }); nz(a, out, t, { type: "lowpass", freq: 260, q: 0.5, dur: 0.35, gain: 0.35 * k, attack: 0.004 }); }
+function sCrack(a, out, t, k = 1) { nz(a, out, t, { type: "bandpass", freq: rnd(500, 1700), q: 1.4, dur: rnd(0.08, 0.3), gain: 0.5 * k, attack: 0.003 }); nz(a, out, t + 0.03, { type: "highpass", freq: 2500, q: 0.7, dur: 0.12, gain: 0.2 * k, attack: 0.003 }); }
+function sBird(a, out, t, k = 1) {
+  const notes = 1 + Math.floor(Math.random() * 3), base = rnd(2300, 3800);
+  for (let i = 0; i < notes; i++) tn(a, out, t + i * 0.13, { freq: base * rnd(0.9, 1.15), to: base * rnd(1.15, 1.5), dur: 0.09, gain: 0.5 * k, attack: 0.008 });
+}
+const camShake = (mag, ms) => { const now = performance.now(); if (mag >= (SC.G.shakeMag || 0) || now >= (SC.G.shakeUntil || 0)) { SC.G.shakeW = false; SC.G.shakeMag = mag; SC.G.shakeUntil = now + ms; } };
+
+// ── the world props for days 4-6 (built once per world; shown as the days pass) ───────────────────────────────
+function printTexture(THREE) {
+  const c = document.createElement("canvas"); c.width = 64; c.height = 128; const g = c.getContext("2d"); g.fillStyle = "#fff";
+  g.beginPath(); g.ellipse(32, 92, 20, 26, 0, 0, Math.PI * 2); g.fill();                            // heel / sole
+  for (const [x, w] of [[14, 8], [32, 9], [50, 8]]) { g.beginPath(); g.ellipse(x, 40, w, 17, 0, 0, Math.PI * 2); g.fill(); g.beginPath(); g.moveTo(x - 4, 26); g.lineTo(x, 2); g.lineTo(x + 4, 26); g.fill(); } // three toes with claws
+  const t = new THREE.CanvasTexture(c); SS.res.tex.push(t); return t;
+}
+export function buildStoryWorld(mapId) {
+  const THREE = SC.THREE, H = SC.islandHeight, R = mkRand(4242 + (mapId === "ruins" ? 17 : 0));
+  SS.built = true; SS.root = new THREE.Group(); SC.scene.add(SS.root);
+  const Gm = (g) => { SS.res.geo.push(g); return g; }, M = (m) => { SS.res.mat.push(m); return m; };
+  const land = (x, z) => H(x, z) >= 0.9;
+  const en = cliffsEntrance(), spawn = { x: 10, z: 18 };
+  const add = (obj, minDay, kind, extra) => { SS.root.add(obj); SS.props.push(Object.assign({ obj, minDay, kind }, extra || {})); return obj; };
+  const slope = (x, z, q, up) => { const e = 0.4; const nx = H(x - e, z) - H(x + e, z), nz = H(x, z - e) - H(x, z + e), l = Math.hypot(nx, 2 * e, nz); q.setFromUnitVectors(up, new THREE.Vector3(nx / l, 2 * e / l, nz / l)); };
+  const up = new THREE.Vector3(0, 1, 0), qa = new THREE.Quaternion(), qy = new THREE.Quaternion();
+
+  // 1. huge footprints: a trail from the cave to the player's side of the island that creeps closer every day, plus prints beside the landmarks
+  const printGeo = Gm(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), printMat = M(new THREE.MeshBasicMaterial({ map: printTexture(THREE), color: 0x120d08, transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+  const fp = A.island.footprints, size = fp.size;
+  const printAt = (x, z, yaw, minDay) => {
+    if (!land(x, z)) return false;
+    const m = new THREE.Mesh(printGeo, printMat); m.scale.set(size * 0.62, 1, size * 1.4); slope(x, z, qa, up); qy.setFromAxisAngle(up, yaw); m.quaternion.copy(qa).multiply(qy);
+    m.position.set(x, H(x, z) + 0.04, z); m.renderOrder = 1; m.raycast = () => { }; add(m, minDay, "print"); return true;
+  };
+  if (en) {
+    const sx = en.x + en.outX * 5, sz = en.z + en.outZ * 5, ex = spawn.x - 12 * Math.sign(spawn.x - sx), ez = spawn.z - 14 * Math.sign(spawn.z - sz);
+    const len = Math.hypot(ex - sx, ez - sz), dirx = (ex - sx) / len, dirz = (ez - sz) / len, perpx = -dirz, perpz = dirx, yaw = Math.atan2(dirx, dirz);
+    const stride = 2.7, steps = Math.floor(len / stride), per = fp.perDay;
+    for (let i = 0; i < steps; i++) {
+      const t = i / steps, day = 4 + Math.min(2, Math.floor(t * 3)), side = i % 2 ? 1 : -1, wob = Math.sin(i * 0.7) * 1.8;
+      printAt(sx + dirx * i * stride + perpx * (side * 0.55 + wob), sz + dirz * i * stride + perpz * (side * 0.55 + wob), yaw + (R() - 0.5) * 0.3, day);
+    }
+    void per;
+  }
+  for (const key of ["camp", "settlement", "wreckage"]) { // prints right beside the old camps: closer and closer
+    const an = ZN.anchors[key]; if (!an) continue;
+    for (let i = 0; i < 3; i++) { const a = R() * 6.28, d = 7 + R() * 5; printAt(an.x + Math.cos(a) * d, an.z + Math.sin(a) * d, a + Math.PI * (R() - 0.5), key === "camp" ? 5 : 6); }
+  }
+
+  // 2. broken branches and gouged trunks around some trees
+  const stickG = Gm(new THREE.CylinderGeometry(0.035, 0.05, 1, 5)), tipG = Gm(new THREE.ConeGeometry(0.05, 0.22, 5)), slashG = Gm(new THREE.BoxGeometry(0.05, 0.9, 0.03));
+  const stickM = M(new THREE.MeshStandardMaterial({ color: 0x5a4126, roughness: 1 })), tipM = M(new THREE.MeshStandardMaterial({ color: 0xcdb98a, roughness: 0.9 })), slashM = M(new THREE.MeshStandardMaterial({ color: 0xcdb98a, roughness: 1 }));
+  const trees = SC.nodes.filter((n) => n.type === "wood").map((n) => n.pos).concat(SC.decor.map((d) => d.position)).filter((p) => land(p.x, p.z));
+  for (let k = 0; k < A.island.branches.perDay * 3 && trees.length; k++) {
+    const n = trees.splice(Math.floor(R() * trees.length), 1)[0], g = new THREE.Group(), minDay = 4 + (k % 3);
+    g.position.set(n.x, H(n.x, n.z), n.z);
+    for (let i = 0; i < 3; i++) { const l = 0.7 + R() * 0.9, s = new THREE.Mesh(stickG, stickM), a = R() * 6.28, d = 0.9 + R() * 1.5; s.scale.set(1, l, 1); s.rotation.set(Math.PI / 2, 0, a); s.position.set(Math.cos(a) * d, 0.06, Math.sin(a) * d); g.add(s); const tip = new THREE.Mesh(tipG, tipM); tip.rotation.set(Math.PI / 2, 0, a); tip.position.set(s.position.x + Math.sin(a) * l / 2, 0.06, s.position.z - Math.cos(a) * l / 2); g.add(tip); }
+    const a = R() * 6.28; for (let i = 0; i < 3; i++) { const sl = new THREE.Mesh(slashG, slashM); sl.position.set(Math.cos(a) * 0.4 + (i - 1) * 0.11 * Math.sin(a), 1.4, Math.sin(a) * 0.4 - (i - 1) * 0.11 * Math.cos(a)); sl.rotation.y = -a + Math.PI / 2; sl.rotation.z = 0.25; g.add(sl); } // gouges on the trunk
+    add(g, minDay, "branches");
+  }
+
+  // 3. fences near the old landmarks: whole at first, smashed from day 4
+  const postG = Gm(new THREE.CylinderGeometry(0.06, 0.08, 1.15, 6)), railG = Gm(new THREE.BoxGeometry(1.6, 0.07, 0.05));
+  const woodM = M(new THREE.MeshStandardMaterial({ color: ZN.map === "ruins" ? 0xb59a72 : 0x6b4a2b, roughness: 0.95 }));
+  let placed = 0;
+  for (const key of ["camp", "settlement", "wreckage", "circle"]) {
+    if (placed >= A.island.fences.count) break;
+    const an = ZN.anchors[key]; if (!an) continue;
+    for (let tries = 0; tries < 12; tries++) {
+      const a = R() * 6.28, d = 11 + R() * 4, cx = an.x + Math.cos(a) * d, cz = an.z + Math.sin(a) * d; if (!land(cx, cz)) continue;
+      const yaw = R() * 3, dx = Math.cos(yaw), dz = Math.sin(yaw), n = 5;
+      let ok = true; for (let i = 0; i < n; i++) if (!land(cx + dx * (i - 2) * 1.6, cz + dz * (i - 2) * 1.6)) ok = false; if (!ok) continue;
+      const whole = new THREE.Group(), broken = new THREE.Group();
+      for (let i = 0; i < n; i++) {
+        const x = cx + dx * (i - 2) * 1.6, z = cz + dz * (i - 2) * 1.6, h = H(x, z);
+        const p1 = new THREE.Mesh(postG, woodM); p1.position.set(x, h + 0.55, z); whole.add(p1);
+        const p2 = new THREE.Mesh(postG, woodM); p2.position.set(x, h + 0.55, z);
+        if (i === 1 || i === 3) { p2.scale.y = 0.45; p2.position.y = h + 0.25; p2.rotation.set((R() - 0.5) * 0.6, 0, (R() - 0.5) * 0.6); }           // snapped posts
+        else p2.rotation.set((R() - 0.5) * 0.25, 0, (R() - 0.5) * 0.25);
+        broken.add(p2);
+        if (i < n - 1) {
+          const mx = x + dx * 0.8, mz = z + dz * 0.8, rh = H(mx, mz);
+          for (const y of [0.45, 0.85]) { const r1 = new THREE.Mesh(railG, woodM); r1.position.set(mx, rh + y, mz); r1.rotation.y = -yaw; whole.add(r1); }
+          if (i === 0 || i === 3) { const r2 = new THREE.Mesh(railG, woodM); r2.position.set(mx, rh + 0.45, mz); r2.rotation.y = -yaw; broken.add(r2); }                       // one rail left
+          else { const r2 = new THREE.Mesh(railG, woodM); r2.position.set(mx + (R() - 0.5), rh + 0.05, mz + (R() - 0.5)); r2.rotation.set(0, R() * 3, (R() - 0.5) * 0.3); broken.add(r2); } // rails lying in the grass
+        }
+      }
+      add(whole, 1, "fence-whole", { maxDay: 3 }); add(broken, 4, "fence-broken"); placed++; break;
+    }
+  }
+
+  // 4. dead animals: a boar-like carcass for each of the days 4, 5 and 6
+  const bodyG = Gm(new THREE.IcosahedronGeometry(1, 1)), legG = Gm(new THREE.CylinderGeometry(0.05, 0.035, 1, 5)), ribG = Gm(new THREE.TorusGeometry(0.3, 0.018, 4, 10, Math.PI)), bloodG = Gm(new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2));
+  const furM = M(new THREE.MeshStandardMaterial({ color: ZN.map === "ruins" ? 0x6a5a44 : 0x4a3d2e, roughness: 1, flatShading: true })), boneM = M(new THREE.MeshStandardMaterial({ color: 0xd8d0b8, roughness: 0.9 })), bloodM = M(new THREE.MeshBasicMaterial({ color: 0x3a0707, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+  const carcass = (x, z, minDay) => {
+    const g = new THREE.Group(), h = H(x, z); g.position.set(x, h, z); g.rotation.y = R() * 6.28;
+    const bl = new THREE.Mesh(bloodG, bloodM); bl.scale.set(1.5, 1, 1.1); bl.position.y = 0.04; g.add(bl);
+    const b = new THREE.Mesh(bodyG, furM); b.scale.set(0.8, 0.34, 0.4); b.position.y = 0.3; g.add(b);
+    const hd = new THREE.Mesh(bodyG, furM); hd.scale.set(0.28, 0.2, 0.22); hd.position.set(0.95, 0.22, 0.1); g.add(hd);
+    for (const [lx, lz, a] of [[0.45, 0.25, 1.1], [0.45, -0.25, -0.9], [-0.45, 0.28, 1.4], [-0.45, -0.3, -1.2]]) { const l = new THREE.Mesh(legG, furM); l.scale.set(1, 0.6, 1); l.position.set(lx, 0.24, lz); l.rotation.set(a, 0, 0.5 * (lx > 0 ? 1 : -1)); g.add(l); }
+    for (let i = 0; i < 3; i++) { const rb = new THREE.Mesh(ribG, boneM); rb.position.set(-0.2 + i * 0.25, 0.42, 0.0); rb.rotation.set(0, Math.PI / 2, 0); g.add(rb); } // exposed ribs
+    add(g, minDay, "carcass");
+  };
+  if (en) {
+    const sx = en.x + en.outX * 6, sz = en.z + en.outZ * 6;
+    for (let i = 0; i < 3; i++) for (let tries = 0; tries < 20; tries++) {
+      const t = 0.18 + i * 0.22, x = sx + (spawn.x - sx) * t + (R() - 0.5) * 22, z = sz + (spawn.z - sz) * t + (R() - 0.5) * 22; if (!land(x, z)) continue;
+      carcass(x, z, 4 + i); break;
+    }
+  }
+  SS.shownDay = -1;
+}
+function showProps(day, escaped) { // clues appear day by day (and stay once the Warden is out)
+  const d = escaped ? 99 : day;
+  if (d === SS.shownDay) return; SS.shownDay = d;
+  for (const p of SS.props) p.obj.visible = d >= p.minDay && (p.maxDay === undefined || (!escaped && d <= p.maxDay));
+}
+
+// ── glimpses of eyes in the dark (two small glowing dots, gone almost at once) ───────────────────────────────
+function ensureEyes() {
+  if (SS.eyes) return SS.eyes;
+  const THREE = SC.THREE, grp = new THREE.Group(), geo = new THREE.SphereGeometry(0.05, 8, 6), mat = new THREE.MeshBasicMaterial({ color: 0xff5a1a, fog: false, transparent: true, opacity: 0 });
+  const cv = document.createElement("canvas"); cv.width = cv.height = 32; const x = cv.getContext("2d"), q = x.createRadialGradient(16, 16, 0, 16, 16, 16); q.addColorStop(0, "rgba(255,255,255,1)"); q.addColorStop(1, "rgba(255,255,255,0)"); x.fillStyle = q; x.fillRect(0, 0, 32, 32);
+  const tex = new THREE.CanvasTexture(cv), sm = new THREE.SpriteMaterial({ map: tex, color: 0xff3a10, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  SS.res.geo.push(geo); SS.res.mat.push(mat, sm); SS.res.tex.push(tex);
+  const sprites = [];
+  for (const sx of [-1, 1]) { const m = new THREE.Mesh(geo, mat); m.position.x = sx * 0.13; m.raycast = () => { }; grp.add(m); const s = new THREE.Sprite(sm); s.scale.setScalar(0.5); s.position.x = sx * 0.13; s.raycast = () => { }; grp.add(s); sprites.push(s); }
+  grp.visible = false; SC.scene.add(grp);
+  return (SS.eyes = { grp, mat, sm, until: 0, born: 0, show: 0, lookT: 0 });
+}
+function updateEyes(dt, v) {
+  const e = SS.eyes, G = SC.G, pl = SC.player;
+  if (e && e.grp.visible) {
+    const age = SS.clock - e.born, left = e.until - SS.clock;
+    const o = Math.min(1, age / 0.12, Math.max(0, left / 0.18)); e.mat.opacity = o; e.sm.opacity = o * 0.9;
+    const dx = e.grp.position.x - pl.position.x, dz = e.grp.position.z - pl.position.z, d = Math.hypot(dx, dz), look = (dx * Math.sin(G.yaw) + dz * Math.cos(G.yaw)) / (d || 1);
+    e.lookT = look > 0.96 ? e.lookT + dt : 0; // staring straight at it makes it vanish
+    if (left <= 0 || d < 12 || e.lookT > 0.5) { e.grp.visible = false; e.mat.opacity = 0; e.sm.opacity = 0; }
+    return;
+  }
+  const dark = v.isNight || G.inCave;
+  if (G.inCave || !dark || SS.stage !== "stirring" || v.day < A.island.eyes.fromDay || SS.clock < SS.nextEyes) return;
+  SS.nextEyes = SS.clock + rr(A.island.eyes.everySecs);
+  const ey = ensureEyes();
+  for (let tries = 0; tries < 14; tries++) {
+    const a = G.yaw + (Math.random() - 0.5) * 1.7, d = rr(A.island.eyes.range), x = pl.position.x + Math.sin(a) * d, z = pl.position.z + Math.cos(a) * d, h = SC.islandHeight(x, z);
+    if (h < 0.9) continue;
+    ey.grp.position.set(x, h + 1.3 + Math.random() * 0.5, z); ey.grp.visible = true; ey.born = SS.clock; ey.until = SS.clock + rr(A.island.eyes.showSecs); ey.lookT = 0; return;
+  }
+}
+
+// ── cinematic: the escape ────────────────────────────────────────────────────────────────────────────────
+function overlay() {
+  if (SS.flash) return;
+  SS.flash = document.createElement("div"); SS.flash.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:68;opacity:0;background:radial-gradient(ellipse at center,rgba(255,60,20,0.55) 0%,rgba(120,0,0,0.75) 100%);transition:opacity .08s ease-out";
+  SS.banner = document.createElement("div"); SS.banner.style.cssText = "position:fixed;left:0;right:0;top:20%;text-align:center;pointer-events:none;z-index:69;opacity:0;transition:opacity .6s ease;color:#ff4a2a;font:800 clamp(26px,4.4vw,56px)/1.15 ui-sans-serif,system-ui,sans-serif;letter-spacing:.14em;text-shadow:0 0 22px #ff1a00,0 0 60px #7a0000,0 3px 0 #000;padding:0 16px";
+  document.body.append(SS.flash, SS.banner);
+}
+function music(a, master) { // a low, rising drone with a dissonant tremolo and three heavy hits
+  const t = a.currentTime + 0.05, out = a.createGain(); out.gain.value = 0.9; const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.setValueAtTime(240, t); lp.frequency.linearRampToValueAtTime(900, t + 5.5); out.connect(lp).connect(master);
+  for (const f of [55, 82.4, 116.5, 123.5]) tn(a, out, t, { type: "sawtooth", freq: f, to: f * 0.97, dur: 7, gain: 0.11, attack: 3.2 });
+  for (const f of [466, 493]) tn(a, out, t + 0.6, { type: "sawtooth", freq: f, to: f * 0.92, dur: 5.2, gain: 0.025, attack: 2.2, vib: 8 });
+  for (const dt of [2.5, 3.5, 4.5]) { tn(a, out, t + dt, { freq: 95, to: 30, dur: 1.2, gain: 0.7, attack: 0.004 }); nz(a, out, t + dt, { type: "lowpass", freq: 300, q: 0.5, dur: 0.9, gain: 0.35, attack: 0.004 }); }
+  setTimeout(() => { try { out.disconnect(); lp.disconnect(); } catch { /* gone */ } }, 9000);
+}
+function startCine(reason) {
+  const en = cliffsEntrance(), di = doorInfo(), G = SC.G;
+  SS.cine = { t: 0, reason, roared: 0, cracks: 0, broke: false, banner: false, music: false, flashed: false, en, di };
+  overlay();
+  if (!(di && di.inside)) breakDoor(false); // not in the cave: the door simply breaks while you are away
+  SC.pushToast(E.text.banner, true);
+  void G;
+}
+function updateCine(dt) {
+  const c = SS.cine, G = SC.G, T = E.cine, au = SC.getAudio(), pl = SC.player; c.t += dt;
+  const t = c.t, ramp = clamp01(t / 1.2) * (1 - clamp01((t - T.totalSecs + 2.5) / 2.5));
+  camShake(T.shakeMag * ramp, 420);
+  const inCave3 = G.inCave === "cave3", src = inCave3 && c.di ? { x: c.di.x, z: c.di.z } : c.en ? { x: c.en.x, z: c.en.z } : { x: pl.position.x, z: pl.position.z + 30 };
+  if (!c.flashed) { c.flashed = true; SS.flash.style.opacity = "1"; setTimeout(() => { if (SS.flash) { SS.flash.style.transition = "opacity 1.2s ease-out"; SS.flash.style.opacity = "0"; } }, T.flashMs * 0.25); emit(pl.position.x, pl.position.z, 5, 1, (a, o, tt) => { sThump(a, o, tt, 1.6); sCrack(a, o, tt, 1.2); }, 2); }
+  if (!c.music && au.actx && au.master) { c.music = true; music(au.actx, au.music || au.master); }
+  if (t > 0.1 && t < T.totalSecs - 1.5 && t > c.cracks * 0.2) { c.cracks++; emit(src.x, src.z, 140, 1.0, (a, o, tt) => { sCrack(a, o, tt, 1); if (Math.random() < 0.4) sThump(a, o, tt + 0.05, 0.8); }, 1); }
+  if (!c.broke && t > 1.0) {
+    c.broke = true;
+    if (c.di && c.di.inside) breakDoor(true); // the door flies apart in front of you
+    if (G.inCave) caveDust(120, pl.position.x, pl.position.z, 7);
+    emit(src.x, src.z, 160, 1.3, (a, o, tt) => { for (let i = 0; i < 6; i++) sCrack(a, o, tt + i * 0.05, 1.3); sThump(a, o, tt, 2); }, 2);
+  }
+  if (G.inCave && Math.random() < dt * 5) caveDust(6, pl.position.x, pl.position.z, 6);
+  if (c.roared < T.roarAtSecs.length && t >= T.roarAtSecs[c.roared]) { const big = c.roared === 0; c.roared++; emit(src.x, src.z, 220, big ? 2 : 1.5, (a, o, tt) => sRoar(a, o, tt, 1.2), 4); }
+  if (!c.banner && t > 0.5) {
+    c.banner = true; const sub = E.text.sub[c.reason] || E.text.sub.debug;
+    SS.banner.innerHTML = E.text.banner + '<div style="font:600 clamp(14px,1.7vw,22px)/1.4 ui-sans-serif,system-ui,sans-serif;letter-spacing:.06em;color:#ffd0c0;text-shadow:0 2px 6px #000;margin-top:14px">' + sub + "<br>" + E.text.where + "</div>"; SS.banner.style.opacity = "1";
+  }
+  if (c.banner && t > T.bannerSecs && SS.banner.style.opacity === "1") SS.banner.style.opacity = "0";
+  if (t >= E.emergeDelaySecs) { // the Warden walks out of the cave now: warden.js builds it (isWardenFree), here is the sound and dust at the cave mouth
+    SS.cine = null; const sp = emergeSpot();
+    if (sp) { emit(sp.x, sp.z, 200, 1.8, (a, o, tt) => sRoar(a, o, tt, 1), 4); SC.burst(sp.x, SC.islandHeight(sp.x, sp.z) + 1, sp.z, 0x7a6548, 40); }
+  }
+}
+
+// ── the stone door ───────────────────────────────────────────────────────────────────────────────────────
+export function doorLabel() {
+  if (SS.stage === "escaped") return E.text.doorBroken;
+  if (!E.rules.onDoor) return CT.door;
+  return SS.doorConfirm > SS.clock ? E.text.doorForce : E.text.doorLabel;
+}
+export function doorInteract() {
+  const G = SC.G;
+  if (SS.stage === "escaped") { SC.pushToast(E.text.doorBroken, true); return; }
+  if (!E.rules.onDoor) { SC.pushToast(CT.doorText, true); SC.playTone({ freq: 120, type: "square", duration: 0.2, gain: 0.12, slideTo: 90 }); return; }
+  if (SS.doorConfirm > SS.clock) { // second press: force it
+    SS.doorConfirm = 0; G.dbgReason = "door";
+    SC.send({ type: "action", action: { type: "warden_door" } });
+    shakeDoor(1.2, 0.12); SC.playNoiseBurst({ duration: 0.4, filterType: "lowpass", freq: 300, q: 0.5, gain: 0.3 });
+    return;
+  }
+  SS.doorConfirm = SS.clock + E.doorConfirmSecs; SC.pushToast(E.text.doorWarn, true);
+  shakeDoor(1.0, 0.07); setDoorGlow(0.9); emit(SC.player.position.x, SC.player.position.z, 5, 1, (a, o, t) => { sGrowl(a, o, t, 1.2); sThump(a, o, t, 1.1); }, 2);
+  camShake(0.12, 500);
+}
+
+// ── per frame ────────────────────────────────────────────────────────────────────────────────────────────
+export function updateWardenStory(dt) {
+  if (!SC) return;
+  const G = SC.G, v = G.view;
+  if (!v) return; // no state from the server yet
+  if (v.gameOver || v.win || G.menuMode) { if (SS.built || SS.cine || SS.flash) resetWardenStory(); return; }
+  if (G.paused || G.escaping) return;
+  if (dt > 0.1) dt = 0.1;
+  SS.clock += dt;
+  const stage = stageNow(), pl = SC.player; if (!pl) return;
+  // stage changes: the escape scene plays only when the stage turns to "escaped" while you are playing (never on a refresh / new game)
+  if (stage !== SS.stage) {
+    const prev = SS.stage; SS.lastStage = prev; SS.stage = stage;
+    if (stage === "escaped" && prev && prev !== "escaped" && !SS.noCine) startCine(v.wardenEscapeReason || G.dbgReason || "debug");
+    else if (stage === "escaped") breakDoor(false);
+    if (stage !== "escaped") { SS.noCine = false; SS.cine = null; if (SS.flash) SS.flash.style.opacity = "0"; if (SS.banner) SS.banner.style.opacity = "0"; }
+  }
+  if (SS.built) showProps(v.day, SS.stage === "escaped");
+  if (SS.cine) updateCine(dt);
+  if (SS.stage === "escaped") { if (SS.eyes && SS.eyes.grp.visible) SS.eyes.grp.visible = false; return; } // the Warden itself (warden.js) takes over
+  updateCaveSigns(dt, v);
+  if (!G.inCave) updateIsland(dt, v);
+  updateEyes(dt, v);
+}
+
+function dayK(v) { return 1 + 0.3 * (Math.min(v.day, 6) - 1); } // everything gets more frequent and louder as the days pass
+function updateCaveSigns(dt, v) {
+  const G = SC.G, pl = SC.player, CA = A.cave, di = doorInfo(), k = dayK(v), px = pl.position.x, pz = pl.position.z;
+  if (di && !di.broken) setDoorGlow(Math.min(0.85, CA.redGlow.base + CA.redGlow.strengthPerDay * (v.day - 1)));
+  if (G.inCave) {
+    const at3 = G.inCave === "cave3", dd = di && at3 ? Math.hypot(di.x - px, di.z - pz) : 999;
+    if (at3 && di && !di.broken) {
+      if (SS.clock >= SS.nextDoorShake) { // the door shakes, dust falls, something thumps behind it
+        SS.nextDoorShake = SS.clock + rr(CA.doorShakeEverySecs) / k;
+        shakeDoor(CA.doorShakeSecs, CA.doorShakeMag * (0.8 + 0.25 * v.day));
+        emit(di.x, di.z, 70, 0.9, (a, o, t) => { sThump(a, o, t, 1); if (Math.random() < 0.5) sThump(a, o, t + 0.42, 0.7); }, 2);
+        if (dd < 40) { camShake(0.07 * clamp01(1 - dd / 40) + 0.015, 450); caveDust(CA.dustCount, px, pz, 5); }
+      }
+      if (SS.clock >= SS.nextScratch) { SS.nextScratch = SS.clock + rr(CA.scratchEverySecs) / k; emit(di.x, di.z, 60, 0.7, (a, o, t) => sScratch(a, o, t, 1), 2); }
+      if (SS.clock >= SS.nextGrowl) { SS.nextGrowl = SS.clock + rr(CA.growlEverySecs) / k; emit(di.x, di.z, 80, 0.8 + 0.1 * v.day, (a, o, t) => sGrowl(a, o, t, 1), 3); }
+    } else if (G.inCave === "cave2") { // the deep cave: far-off knocking and scratching, now and then a little dust
+      if (SS.clock >= SS.nextScratch) { SS.nextScratch = SS.clock + rr(CA.scratchEverySecs) * 1.4 / k; emit(px + 20, pz, 60, 0.55, (a, o, t) => { sScratch(a, o, t, 1); }, 2); }
+      if (SS.clock >= SS.nextDust) { SS.nextDust = SS.clock + rr(CA.dustEverySecs) / k; caveDust(Math.floor(CA.dustCount * 0.6), px, pz, 5); emit(px, pz, 30, 0.35, (a, o, t) => sThump(a, o, t, 0.6), 1); }
+    }
+  } else {
+    // on the island near a cave mouth: growls and scratching drifting out of the rock
+    for (const en of ZN.entrances) {
+      const d = Math.hypot(en.x - px, en.z - pz); if (d > CA.island.range) continue;
+      const cliffs = en.key === "cliffs";
+      if (cliffs && SS.clock >= SS.nextIsleGrowl) { SS.nextIsleGrowl = SS.clock + rr(CA.island.growlEverySecs) / k; emit(en.x, en.z, CA.island.range, 0.75 + 0.08 * v.day, (a, o, t) => sGrowl(a, o, t, 0.9), 3); }
+      if (SS.clock >= SS.nextIsleScratch) { SS.nextIsleScratch = SS.clock + rr(CA.island.scratchEverySecs) / k; emit(en.x, en.z, CA.island.range * 0.7, 0.5, (a, o, t) => sScratch(a, o, t, 0.8), 2); }
+    }
+  }
+}
+function updateIsland(dt, v) {
+  const pl = SC.player, I = A.island, G = SC.G, en = cliffsEntrance();
+  // distant roars on the stirring nights
+  if (SS.stage === "stirring" && v.isNight && en && SS.clock >= SS.nextRoar) {
+    SS.nextRoar = SS.clock + rr(I.roars.everySecs) / (1 + 0.1 * (v.day - 4));
+    if (SS.clock > 8) emit(en.x, en.z, 240, I.roars.gain * (0.8 + 0.1 * (v.day - 4)), (a, o, t) => sRoar(a, o, t, 0.8), 4);
+  }
+  // birdsong by day; from day 4 it dies away suddenly, now and then
+  const daylight = !v.isNight && v.weather !== "storm";
+  if (SS.nextSilence === 0) SS.nextSilence = SS.clock + rr(I.birds.silentEverySecs);
+  if (SS.stage === "stirring" && v.day >= I.birds.silentAfterDay && SS.clock >= SS.nextSilence && SS.clock >= SS.silentUntil) {
+    SS.silentUntil = SS.clock + rr(I.birds.silentSecs); SS.nextSilence = SS.silentUntil + rr(I.birds.silentEverySecs);
+    if (daylight) emit(pl.position.x, pl.position.z, 5, 0.6, (a, o, t) => { for (let i = 0; i < 7; i++) nz(a, o, t + i * 0.07, { type: "highpass", freq: 1800, q: 0.7, dur: 0.12, gain: 0.25, attack: 0.01 }); }, 1); // a flurry of wings, then nothing
+  }
+  if (daylight && SS.clock >= SS.silentUntil && SS.clock >= SS.nextBird) {
+    SS.nextBird = SS.clock + rr(I.birds.everySecs);
+    const a = Math.random() * 6.28, d = rnd(12, 40);
+    emit(pl.position.x + Math.cos(a) * d, pl.position.z + Math.sin(a) * d, 60, 1, (au, o, t) => sBird(au, o, t, I.birds.gain / 0.05 * 0.35), 1);
+  }
+  void dt; void G;
+}
+
+export function skipCine() { // ?debug=1 only: no escape scene for the next escape (and end the one that is playing)
+  SS.noCine = true; SS.cine = null; if (SS.flash) SS.flash.style.opacity = "0"; if (SS.banner) SS.banner.style.opacity = "0";
+}
+export function storyDebug() {
+  return { stage: SS.stage, free: isWardenFree(), cine: SS.cine ? +SS.cine.t.toFixed(1) : null, props: SS.props.length, visible: SS.props.filter((p) => p.obj.visible).length, byKind: SS.props.reduce((o, p) => { o[p.kind] = (o[p.kind] || 0) + (p.obj.visible ? 1 : 0); return o; }, {}), silentLeft: Math.max(0, +(SS.silentUntil - SS.clock).toFixed(1)), eyes: !!(SS.eyes && SS.eyes.grp.visible) };
+}
+export function debugStoryTrigger(what) { // ?debug=1 only
+  const v = SC.G.view, en = cliffsEntrance(), pl = SC.player;
+  if (what === "roar" && en) emit(en.x, en.z, 400, 2, (a, o, t) => sRoar(a, o, t, 1.2), 4);
+  else if (what === "growl" && en) emit(pl.position.x + 4, pl.position.z, 100, 1.5, (a, o, t) => sGrowl(a, o, t, 1.2), 3);
+  else if (what === "eyes") { SS.nextEyes = 0; const keep = SS.stage; SS.stage = "stirring"; const day = v.day; v.day = Math.max(day, 5); const nt = v.isNight; v.isNight = true; updateEyes(0.016, v); v.isNight = nt; v.day = day; SS.stage = keep; }
+  else if (what === "silence") { SS.silentUntil = SS.clock + 30; }
+  else if (what === "shake") shakeDoor(1.5, 0.1);
+  return storyDebug();
+}

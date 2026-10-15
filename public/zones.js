@@ -10,7 +10,7 @@
 //   cliffClamp(pos, prevX, prevZ)   stops the player from walking up a cliff face (only the long ramp is walkable).
 // Pickups reuse the game's ammoBoxes list ({ mesh, pos, taken, hidden, label, onTake }); onTake returning false = "looked, nothing taken".
 import { BALANCE } from "/balance.js";
-import { shuffleZoneSlots, applyZoneLayout } from "/terrain-shared.js";
+import { shuffleZoneSlots, applyZoneLayout } from "/terrain.js";
 
 const Z = BALANCE.zones;
 const D2R = Math.PI / 180;

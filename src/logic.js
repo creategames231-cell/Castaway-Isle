@@ -1,5 +1,5 @@
 import { BALANCE as B, wardenStageFor } from "../public/balance.js";
-import { zoneLayoutFor, partLayoutFor } from "../public/terrain-shared.js";
+import { zoneLayoutFor, partLayoutFor } from "../public/terrain.js";
 import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock } from "../public/backpack.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
