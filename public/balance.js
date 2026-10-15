@@ -10,15 +10,16 @@ export const BALANCE = {
     shelterSpots: 6,         // shelter build spots around the island (was 4 on the smaller islands)
     minimapRange: 84,        // metres shown on the minimap (was 60 on the small map)
   },
-  parts: [                   // the 8 vehicle parts (same on both islands; the vehicle is a boat on the forest island and a car on the ruins). Index = the "part-N" id the server stores. hint: shown in the parts list (index >= 3: only after the matching clue note was read, see zones.notes)
-    { name: "Battery", short: "battery", ring: [10, 26], hint: "In the abandoned expedition camp." },
-    { name: "Engine part", short: "engine", ring: [24, 40], hint: "In the wrecked vehicle out in the wild." },
-    { name: "Wheel", short: "wheel", ring: [34, 50], hint: "On the cart in the old settlement." },
-    { name: "Fuel component", short: "fuel", ring: [46, 60], hint: "Far from the start; you will need to explore." },
-    { name: "Starter / alternator", short: "starter", ring: [54, 64], ringRuins: [3, 10], hint: "The hardest one. Look in the oldest ruins." }, // ruins: hidden on the ancient central plaza
-    { name: "Spark plugs", short: "plugs", ring: [30, 60], hint: "Left somewhere out in the wild." },
-    { name: "Steering wheel / rudder", short: "steering", ring: [30, 60], hint: "Kept somewhere under a roof." },
-    { name: "Toolkit", short: "toolkit", ring: [30, 60], hint: "Locked away. You will need a code." },
+  // boat: what the part is on a map whose vehicle is a boat (vehicle.boatMaps): a rowing boat, so oars, oarlocks, planks... The internal name stays.
+  parts: [                   // the 8 vehicle parts (same on both islands; the vehicle is a car on the Whispering Forest island and a boat on the Lost Civilization: see vehicle.boatMaps). Index = the "part-N" id the server stores. hint: shown in the parts list (index >= 3: only after the matching clue note was read, see zones.notes)
+    { name: "Battery", boat: { name: "Left oar", short: "oarL" }, short: "battery", ring: [10, 26], hint: "In the abandoned expedition camp." },
+    { name: "Engine part", boat: { name: "Right oar", short: "oarR" }, short: "engine", ring: [24, 40], hint: "In the wrecked vehicle out in the wild." },
+    { name: "Wheel", boat: { name: "Oarlocks", short: "oarlocks" }, short: "wheel", ring: [34, 50], hint: "On the cart in the old settlement." },
+    { name: "Fuel component", boat: { name: "Hull planks", short: "planks" }, short: "fuel", ring: [46, 60], hint: "Far from the start; you will need to explore." },
+    { name: "Starter / alternator", boat: { name: "Keel beam", short: "keel" }, short: "starter", ring: [54, 64], ringRuins: [3, 10], hint: "The hardest one. Look in the oldest ruins." }, // ruins: hidden on the ancient central plaza
+    { name: "Spark plugs", boat: { name: "Mooring rope", short: "rope" }, short: "plugs", ring: [30, 60], hint: "Left somewhere out in the wild." },
+    { name: "Steering wheel / rudder", boat: { name: "Seat plank", short: "thwart" }, short: "steering", ring: [30, 60], hint: "Kept somewhere under a roof." },
+    { name: "Toolkit", boat: { name: "Caulking kit", short: "caulk" }, short: "toolkit", ring: [30, 60], hint: "Locked away. You will need a code." },
   ],
   time: {
     startTime: 0.3,          // time of day when a run starts (0..1)
@@ -57,15 +58,19 @@ export const BALANCE = {
     shrinkPerGather: 0.86,   // tree mesh shrinks a little after every gather so you can see it depleting
   },
   // Backpack carrying limits: the ONE place to tune them. Read by src/logic.js (server, authoritative) and by the HUD (public/backpack.js).
-  // `medicine` is the medkit count. `stone` has no source in the game yet; its limit is ready for when it gets one. Levels 2-4 are for future
-  // UC upgrades: there is no UC currency yet, so state.backpackLevel stays at startLevel (a debug action can set it for testing).
+  // `medicine` is the medkit count. `stone` has no source in the game yet; its limit is ready for when it gets one.
+  // Level 1 is what everyone starts with. Level 2 is the Unlimited Backpack, bought with UC (BALANCE.uc): no limit on food / water / wood / stone /
+  // medicine and none on weapons (Infinity). `weapons` = how many of the flare gun, spear and Warden's Bane you can carry. `lights` = how many of the
+  // torch and the flashlight you can carry (one: either, not both; the backpack does not change that). state.backpackLevel is the server's record.
   backpack: {
     startLevel: 1,
     levels: {
-      1: { food: 20, water: 20, wood: 30, stone: 20, medicine: 10 },
-      2: { food: 30, water: 30, wood: 40, stone: 30, medicine: 15 },
-      3: { food: 40, water: 40, wood: 50, stone: 40, medicine: 20 },
-      4: { food: 50, water: 50, wood: 60, stone: 50, medicine: 25 },
+      1: { food: 20, water: 20, wood: 30, stone: 20, medicine: 10, weapons: 2, lights: 1 },
+      2: { food: Infinity, water: Infinity, wood: Infinity, stone: Infinity, medicine: Infinity, weapons: Infinity, lights: 1 },
+    },
+    carryText: {             // shown when a pickup is refused because of the weapon / light limits
+      weapons: "You can only carry 2 weapons. Buy the Unlimited Backpack to carry more.",
+      lights: "You can carry a torch or a flashlight, not both.",
     },
     fullText: {
       food: "Food storage is full! Upgrade your backpack to carry more.",
@@ -83,15 +88,13 @@ export const BALANCE = {
     name: "UC",
     enabled: false,          // false until a payment provider is connected: UC cannot be bought or earned, balances stay 0
     startBalance: 0,
-    backpackUpgradeCost: { 2: 60, 3: 150, 4: 300 }, // UC to go from the previous backpack level TO this level (level 1 is free)
-    // The shop (key U / the cart button). kind "backpack": the next backpack level, price from backpackUpgradeCost. kind "resource": qty units
+    backpackUpgradeCost: { 2: 150 }, // UC to buy the Unlimited Backpack (level 2); level 1 is free
+    // Food, water and wood are no longer sold: you gather them, and the backpack is what lets you carry more.
+    // The shop (key U / the cart button). kind "backpack": the Unlimited Backpack, price from backpackUpgradeCost. kind "resource": qty units
     // of `resource` (a limit name from BALANCE.backpack.levels) for `price` UC; it is only sold if all of it fits in the backpack. Placeholder prices.
     shop: [
-      { id: "backpack", kind: "backpack", name: "Backpack upgrade", icon: "\u{1F392}" },
+      { id: "backpack", kind: "backpack", name: "Unlimited Backpack", desc: "No limit on food, water, wood and medicine, and carry as many weapons as you find.", icon: "\u{1F392}" },
       { id: "medkit", kind: "resource", resource: "medicine", qty: 1, price: 25, name: "Medkit", icon: "\u{1FA79}" },
-      { id: "food", kind: "resource", resource: "food", qty: 5, price: 10, name: "Food x5", icon: "\u{1F34E}" },
-      { id: "water", kind: "resource", resource: "water", qty: 5, price: 10, name: "Water x5", icon: "\u{1F4A7}" },
-      { id: "wood", kind: "resource", resource: "wood", qty: 10, price: 10, name: "Wood x10", icon: "\u{1FAB5}" },
     ],
     packs: [],               // future UC packs for sale, e.g. { id: "uc_60", uc: 60, priceUsd: 0.99 }: filled in when payments are set up
   },
@@ -288,11 +291,11 @@ export const BALANCE = {
           "n-station": { part: [3, 4], text: "Research notes: \"The fuel component is in the Deep cave, the big entrance in the cliffs. The starter is in the Ancient cave, down the stairs at its far end. The Keeper warned us about the stone door.\"", hints: { 3: "The fuel component is in the Deep cave (the big entrance in the cliffs).", 4: "The starter is in the Ancient cave, down the stairs at the far end of the Deep cave." } },
         },
         ruins: {
-          "n-quarry": { part: 5, text: "Quarry foreman: \"The spark plugs went with the wagon train. Look {where}.\"", hints: { 5: "The spark plugs are {where}." } },
-          "n-riverbed": { part: 7, text: "Carved in a dry river stone: \"First number: {d}. The library lies buried in the sand. Its door wants three numbers.\"", hints: { 7: "The toolkit is in the buried library. Its door wants three numbers: riverbed, watchtower, hidden cave." } },
-          "n-watchtower": { part: 6, text: "Lookout's note: \"Second number: {d}. The steering wheel lies in the collapsed temple near the mesa. Something paces there at night.\"", hints: { 6: "The steering wheel is in the collapsed temple, near the mesa." } },
-          "n-cave": { part: [], text: "Scratched on the wall: \"Third number: {d}. The can of fuel is in this cave. The deeper cave is under the mesa.\"", hints: {} },
-          "n-library": { part: [3, 4], text: "Dusty page: \"The fuel component is in the Deep cave, under the mesa. The starter is in the Ancient cave, down the stairs at its far end. Those who guard the heart of the island were not always monsters.\"", hints: { 3: "The fuel component is in the Deep cave (the big entrance under the mesa).", 4: "The starter is in the Ancient cave, down the stairs at the far end of the Deep cave." } },
+          "n-quarry": { part: 5, text: "Quarry foreman: \"The mooring rope went with the wagon train. Look {where}.\"", hints: { 5: "The mooring rope is {where}." } },
+          "n-riverbed": { part: 7, text: "Carved in a dry river stone: \"First number: {d}. The library lies buried in the sand. Its door wants three numbers.\"", hints: { 7: "The caulking kit is in the buried library. Its door wants three numbers: riverbed, watchtower, hidden cave." } },
+          "n-watchtower": { part: 6, text: "Lookout's note: \"Second number: {d}. The seat plank lies in the collapsed temple near the mesa. Something paces there at night.\"", hints: { 6: "The seat plank is in the collapsed temple, near the mesa." } },
+          "n-cave": { part: [], text: "Scratched on the wall: \"Third number: {d}. The can of pitch is in this cave. The deeper cave is under the mesa.\"", hints: {} },
+          "n-library": { part: [3, 4], text: "Dusty page: \"The hull planks are in the Deep cave, under the mesa. The keel beam is in the Ancient cave, down the stairs at its far end. Those who guard the heart of the island were not always monsters.\"", hints: { 3: "The hull planks are in the Deep cave (the big entrance under the mesa).", 4: "The keel beam is in the Ancient cave, down the stairs at the far end of the Deep cave." } },
         },
       },
       codeSlots: { forest: ["n-waterfall", "n-tower", "n-cave"], ruins: ["n-riverbed", "n-watchtower", "n-cave"] }, // which note holds digit 1, 2 and 3 of the keypad code. The code itself is random every run (server, src/logic.js)
@@ -363,6 +366,28 @@ export const BALANCE = {
     wallBefore: 80,          // metres before the end of the causeway: a stone barrier stands across the road
     breakSpeed: 9,           // m/s: the car breaks through the barrier at this speed or more; slower and it stops against it
     landRadius: 42,          // the safe island at the end of the causeway where the car comes to rest and the game ends
+    // The Lost Civilization (ruins) has a BOAT instead of the car: no causeway. When the 8 parts are in and the boat is built you sail it over open
+    // water to another land (a snowy lighthouse island, nothing like the forest island's palms) and moor at its pier.
+    boatMaps: ["ruins"],
+    sea: {
+      distance: 240,         // metres from the boat to the far island's centre, straight out to sea
+      landRadius: 36,        // the far island
+      maxSpeed: 8, accel: 2.4, brake: 4, turn: 0.8, // m/s, m/s^2, m/s^2, rad/s at full speed (rowing)
+      half: 140,             // metres either side of the route you can sail before the sea turns you back
+      launchSecs: 1.4,       // the boat slides off the beach into the water
+      mooredAt: 7,           // metres from the end of the pier: the boat is moored and the game ends
+    },
+    boatText: {
+      name: "boat",
+      drive: "Hold W to row, A / D to turn. Head out to sea \u2014 the lighthouse on the far island shows the way.",
+      land: "That is land \u2014 steer away and sail out to sea.",
+      island: "Rocks! Go round the island and moor at its pier.",
+      sea: "The open sea is too wild out there \u2014 turn back toward the lighthouse.",
+      escapedSub: "Land at last \u2014 a new shore.",
+      needFuel: "The boat needs a can of pitch to seal the hull \u2014 find it first.", needParts: "Need all the boat parts before you can build it",
+      press: "[E] Get in the boat and row out", pressTouch: "Tap E to get in the boat and row out",
+      fuelWord: "Pitch", fuelcan: "[E] Take the can of pitch", fuelcanTaken: "A can of pitch! The boat's hull needs sealing.",
+    },
     text: { drive: "Hold W to drive, A / D to steer. Follow the causeway \u2014 and smash through the wall!", wall: "Too slow! Back up and drive faster to break through the wall.", crash: "CRASH! The wall breaks \u2014 keep going!", escaped: "You escaped the island!", escapedSub: "Safe at last.", back: "The storm wrecks the car on the causeway and drags you back to shore…", needFuel: "The car needs fuel \u2014 find a can of fuel first.", needParts: "Need all parts before you can build the car" },
   },
   huts: {                    // 3 small huts: storm shelter, supply hut (food + water), cache hut (ammo + a note that marks the spade). public/terrain.js
@@ -403,6 +428,11 @@ export const BALANCE = {
 };
 
 // The Hollow Warden's story stage for a given day: shared by the server rules (src/logic.js) and the client (public/warden.js).
+// The part's name as the player sees it on this map (the Lost Civilization builds a rowing boat, so its parts are oars, planks and so on).
+export function partNameFor(map, i) {
+  const p = BALANCE.parts[i]; if (!p) return "Part";
+  return BALANCE.vehicle.boatMaps.includes(map) && p.boat ? p.boat.name : p.name;
+}
 export function wardenStageFor(day, escaped) {
   if (escaped) return "escaped";
   return day >= BALANCE.warden.stage.stirringFromDay ? "stirring" : "trapped";

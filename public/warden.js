@@ -259,11 +259,14 @@ function spawnBane() {
   const R = buildBane(C.THREE), h = C.islandHeight(site.x, site.z);
   R.group.position.set(site.x, h, site.z); C.scene.add(R.group);
   S.baneRes = R;
-  S.bane = { mesh: R.group, pos: new C.THREE.Vector3(site.x, h, site.z), taken: false, hidden: true, isBane: true, label: W.bane.label, onTake: takeBane };
+  S.bane = { mesh: R.group, pos: new C.THREE.Vector3(site.x, h, site.z), taken: false, hidden: true, isBane: true, carry: "weapon", carryKey: "bane", label: W.bane.label, onTake: takeBane };
   C.ammoBoxes.push(S.bane); // existing pickup / prompt code handles it; hidden:true keeps it off the minimap until the hunt starts
+  if (C.G.view && C.G.view.hasBane) { // after a refresh the server still says you carry it: it is not lying out there again
+    S.bane.taken = true; C.softHide(R.group); (C.G.carried || (C.G.carried = {})).bane = { mesh: R.group, dy: 0, item: S.bane };
+  }
 }
 function takeBane() {
-  C.G.hasBane = true; C.G.weapon = "bane";
+  C.send({ type: "action", action: { type: "take_gear", item: "bane" } }); C.G.weapon = "bane"; // the server keeps it (hasBane); the client mirrors it every frame
   C.playTone({ freq: 330, type: "triangle", duration: 0.5, gain: 0.3, slideTo: 880 });
   C.pushToast(W.bane.tookText, true);
 }

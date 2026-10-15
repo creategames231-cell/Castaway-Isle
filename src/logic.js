@@ -1,6 +1,6 @@
-import { BALANCE as B, wardenStageFor } from "../public/balance.js";
+import { BALANCE as B, wardenStageFor, partNameFor } from "../public/balance.js";
 import { zoneLayoutFor, partLayoutFor } from "../public/terrain.js";
-import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock } from "../public/backpack.js";
+import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock, GEAR, weaponsHeld, lightsHeld, weaponCapOf, lightCapOf } from "../public/backpack.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
 
@@ -28,8 +28,8 @@ const LEVELS = {
   3: { name: "Storm's Fury", maxHit: 45, firstStorm: 30, stormInterval: 15, warnLen: 5, stormLen: 75 },
 };
 const MAPS = {
-  forest: { name: "Whispering Forest", artifactsTotal: B.parts.length, partWord: "boat part" }, // one part per entry of BALANCE.parts
-  ruins: { name: "Lost Civilization", artifactsTotal: B.parts.length, partWord: "car part" },
+  forest: { name: "Whispering Forest", artifactsTotal: B.parts.length, partWord: "car part" }, // one part per entry of BALANCE.parts
+  ruins: { name: "Lost Civilization", artifactsTotal: B.parts.length, partWord: "boat part" },
 };
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -71,7 +71,7 @@ export function setup(players) {
     playerId: players[0],
     day: 1, time: B.time.startTime, isNight: false, nightIn: nightInSecs(1, B.time.startTime),
     health: 100, stamina: 100, hunger: 100, thirst: 100,
-    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, hasSpear: false, boatBuilt: false, hasFuel: false, ammo: 0,
+    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, gunAmmoGiven: false, hasSpear: false, hasTorch: false, hasFlashlight: false, hasBane: false, hasShovel: false, boatBuilt: false, hasFuel: false, ammo: 0,
     clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], medkits: 0,
     uc: B.uc.startBalance, ucReceipts: [], // UC wallet: credited only by creditUc() (server side), spent by upgrade_backpack
     backpackLevel: B.backpack.startLevel, lootLeft: {}, gatherSeq: 0, lastGather: null, // carrying limits: BALANCE.backpack
@@ -128,6 +128,27 @@ export function validateAction(state, playerId, action) {
     }
     case "pickup_gun":
       if (state.hasGun) return { ok: false, error: "already have gun" };
+      if (weaponsHeld(state) >= weaponCapOf(state)) return { ok: false, error: "weapon limit" };
+      return { ok: true };
+    case "take_gear": { // the torch, flashlight, Warden's Bane or shovel: the server keeps them (and the weapon / light limits) so a refresh does not lose them
+      const g = typeof action.item === "string" && Object.hasOwn(GEAR, action.item) ? GEAR[action.item] : null;
+      if (!g) return { ok: false, error: "unknown item" };
+      if (state[g.key]) return { ok: false, error: "already have it" };
+      if (g.kind === "weapon" && weaponsHeld(state) >= weaponCapOf(state)) return { ok: false, error: "weapon limit" };
+      if (g.kind === "light" && lightsHeld(state) >= lightCapOf(state)) return { ok: false, error: "light limit" };
+      return { ok: true };
+    }
+    case "drop_gear": { // swapping: the torch, flashlight or Bane goes back on the ground (the client puts it there)
+      const g = typeof action.item === "string" && Object.hasOwn(GEAR, action.item) ? GEAR[action.item] : null;
+      if (!g || g.kind === null) return { ok: false, error: "cannot drop that" };
+      if (!state[g.key]) return { ok: false, error: "do not have it" };
+      return { ok: true };
+    }
+    case "drop_gun": // swapping weapons: the gun goes back on the ground (the client puts it there); the rounds stay with you
+      if (!state.hasGun) return { ok: false, error: "no gun" };
+      return { ok: true };
+    case "drop_spear": // swapping weapons: the spear is left behind (a new one costs wood again)
+      if (!state.hasSpear) return { ok: false, error: "no spear" };
       return { ok: true };
     case "fire_gun":
       if (!state.hasGun) return { ok: false, error: "no gun" };
@@ -142,6 +163,7 @@ export function validateAction(state, playerId, action) {
     case "craft_spear":
       if (state.hasSpear) return { ok: false, error: "already have spear" };
       if (state.wood < SPEAR_WOOD_COST) return { ok: false, error: "not enough wood" };
+      if (weaponsHeld(state) >= weaponCapOf(state)) return { ok: false, error: "weapon limit" };
       return { ok: true };
     case "hut_supplies":
       if (typeof action.id !== "string" || !/^[a-z0-9-]{1,24}$/.test(action.id)) return { ok: false, error: "id required" }; // hut-N, and the crates / dig spots of the landmarks and caves (loc-lumber, cave1-crate, ...)
@@ -365,10 +387,11 @@ export function applyAction(state, playerId, action) {
     const nmap = MAPS[s.map] || MAPS.forest;
     s.foundArtifactIds = [...s.foundArtifactIds, action.id];
     s.artifactsFound = s.foundArtifactIds.length;
-    const part = B.parts[parseInt(String(action.id).split("-")[1], 10)]; // part-0..4: Battery, Engine part, Wheel, Fuel component, Starter / alternator
-    const what = part ? "the " + part.name : "a " + nmap.partWord;
+    const pidx = parseInt(String(action.id).split("-")[1], 10), part = B.parts[pidx]; // part-0..7: Battery, Engine part, Wheel, ... (on a boat map: the oars, oarlocks, planks...)
+    const what = part ? "the " + partNameFor(s.map, pidx) : "a " + nmap.partWord;
+    const boatMap = B.vehicle.boatMaps.includes(s.map), veh = boatMap ? "boat" : "car", fuelWord = boatMap ? "can of pitch" : "can of fuel";
     if (s.artifactsFound >= s.artifactsTotal) {
-      s.message = "Found " + what + ". All parts found!" + (s.hasFuel ? " Get to the car on the beach and build it." : " You still need a can of fuel.");
+      s.message = "Found " + what + ". All parts found!" + (s.hasFuel ? " Get to the " + veh + " on the beach and build it." : " You still need a " + fuelWord + ".");
     } else {
       s.message = "Found " + what + " (" + s.artifactsFound + "/" + s.artifactsTotal + ").";
     }
@@ -377,10 +400,14 @@ export function applyAction(state, playerId, action) {
   }
   if (action.type === "pickup_gun") {
     s.hasGun = true;
-    s.ammo = 10;
-    s.message = "Picked up a flare gun with 10 rounds. Find more ammo out there.";
+    if (!s.gunAmmoGiven) { s.gunAmmoGiven = true; s.ammo = 10; s.message = "Picked up a flare gun with 10 rounds. Find more ammo out there."; } // the 10 rounds come with the FIRST pickup only: dropping and re-taking the gun must not refill it
+    else s.message = "Picked up the flare gun (" + s.ammo + " rounds).";
     return s;
   }
+  if (action.type === "take_gear") { s[GEAR[action.item].key] = true; return s; }
+  if (action.type === "drop_gear") { s[GEAR[action.item].key] = false; return s; }
+  if (action.type === "drop_gun") { s.hasGun = false; s.message = "You put the flare gun down."; return s; }
+  if (action.type === "drop_spear") { s.hasSpear = false; s.message = "You left the spear behind."; return s; }
   if (action.type === "fire_gun") {
     s.ammo = Math.max(0, s.ammo - 1);
     return s;
@@ -408,7 +435,8 @@ export function applyAction(state, playerId, action) {
     return s;
   }
   if (action.type === "find_fuel") {
-    s.hasFuel = true; s.message = s.artifactsFound >= s.artifactsTotal ? "A can of fuel! You have everything: build the car at the beach." : "A can of fuel! The car will need it.";
+    const bm = B.vehicle.boatMaps.includes(s.map), cn = bm ? "can of pitch" : "can of fuel", vh = bm ? "boat" : "car";
+    s.hasFuel = true; s.message = s.artifactsFound >= s.artifactsTotal ? "A " + cn + "! You have everything: build the " + vh + " at the beach." : "A " + cn + "! The " + vh + " will need it.";
     return s;
   }
   if (action.type === "use_medkit") {
@@ -443,13 +471,13 @@ export function applyAction(state, playerId, action) {
     const cost = upgradeCostOf(s), next = nextLevelOf(s);
     s.uc = (s.uc || 0) - cost;
     s.backpackLevel = next;
-    s.message = "Backpack upgraded to level " + next + " (" + cost + " " + B.uc.name + ").";
+    s.message = "You bought the Unlimited Backpack (" + cost + " " + B.uc.name + ").";
     return s;
   }
   if (action.type === "buy_item") {
     const item = shopItem(action.itemId), price = shopPrice(s, item);
     s.uc = (s.uc || 0) - price;
-    if (item.kind === "backpack") { s.backpackLevel = nextLevelOf(s); s.message = "Backpack upgraded to level " + s.backpackLevel + " (" + price + " " + B.uc.name + ")."; }
+    if (item.kind === "backpack") { s.backpackLevel = nextLevelOf(s); s.message = "You bought the Unlimited Backpack (" + price + " " + B.uc.name + ")."; }
     else { const k = stateKeyOf(item.resource); s[k] = (s[k] || 0) + item.qty; s.message = "Bought " + item.name + " (" + price + " " + B.uc.name + ")."; }
     return s;
   }
@@ -458,6 +486,7 @@ export function applyAction(state, playerId, action) {
     if (typeof action.day === "number") { s.day = clamp(Math.floor(action.day), 1, 9); s.time = typeof action.time === "number" ? clamp(action.time, 0, 0.999) : s.time; s.isNight = s.time >= 0.75 || s.time < 0.18; s.nightIn = nightInSecs(s.day, s.time); }
     if (typeof action.parts === "number") { const n = clamp(Math.floor(action.parts), 0, s.artifactsTotal); s.foundArtifactIds = Array.from({ length: n }, (_, i) => "part-" + i); s.artifactsFound = n; }
     if (action.fuel) s.hasFuel = true;
+    if (action.gear && typeof action.gear === "object") for (const k of Object.keys(GEAR)) if (typeof action.gear[k] === "boolean") s[GEAR[k].key] = action.gear[k]; // tests only
     if (typeof action.wood === "number") s.wood = Math.max(0, Math.floor(action.wood));
     if (typeof action.backpackLevel === "number" && B.backpack.levels[action.backpackLevel]) s.backpackLevel = action.backpackLevel; // stands in for a future UC upgrade, tests only
     if (action.resetWarden) { s.wardenStage = "trapped"; s.wardenEscapeReason = null; s.wardenEscapedAt = null; s.wardenHp = B.warden.health; s.wardenDead = false; }

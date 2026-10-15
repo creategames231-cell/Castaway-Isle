@@ -194,7 +194,11 @@ function buildShipwreck(K, P, s) {
   const fp = worldAt(s, cx, cz); fl.position.set(fp.x, s.h + 0.82, fp.z); fl.rotation.y = 0.5;
   placeGroup(g, s); TL.scene.add(fl); ZN.groups.push(fl);
   TL.addPickupBeam(fl, 0x7dd9ff, true);
-  TL.ammoBoxes.push({ mesh: fl, pos: new THREE.Vector3(fp.x, s.h + 0.8, fp.z), taken: false, hidden: true, label: Z.text.flashlightLabel, onTake: () => { TL.G.hasFlashlight = true; TL.pushToast(Z.text.flashlight, true); TL.playTone({ freq: 520, type: "triangle", duration: 0.25, gain: 0.25, slideTo: 880 }); } });
+  const flItem = { mesh: fl, pos: new THREE.Vector3(fp.x, s.h + 0.8, fp.z), taken: false, hidden: true, label: Z.text.flashlightLabel, carry: "light", carryKey: "flashlight", onTake: () => { TL.send({ type: "action", action: { type: "take_gear", item: "flashlight" } }); TL.pushToast(Z.text.flashlight, true); TL.playTone({ freq: 520, type: "triangle", duration: 0.25, gain: 0.25, slideTo: 880 }); } };
+  TL.ammoBoxes.push(flItem);
+  if (TL.G.view && TL.G.view.hasFlashlight) { // after a refresh the server still says you carry it: it is not lying in the crate again
+    flItem.taken = true; TL.softHide(fl); (TL.G.carried || (TL.G.carried = {})).flashlight = { mesh: fl, dy: fl.position.y - TL.islandHeight(fp.x, fp.z), item: flItem };
+  }
 }
 
 // an abandoned expedition camp: two tents, a collapsed one, a cold fire, a table with papers (the Battery), crates, a tattered flag
@@ -524,10 +528,21 @@ function buildWatchtower(K, P, s) { // ancient watchtower: climb to the lookout 
   const H = 13; for (let i = 0; i < 13; i++) box(g, 3.4 - i * 0.07, 1, 3.4 - i * 0.07, i % 2 ? st : sd, 0, 0.5 + i, 0);
   box(g, 4.4, 0.5, 4.4, sd, 0, H + 0.25, 0); for (const [x, z] of [[-1.9, -1.9], [1.9, -1.9], [-1.9, 1.9], [1.9, 1.9], [0, -1.9], [0, 1.9], [-1.9, 0], [1.9, 0]]) box(g, 0.6, 0.7, 0.6, st, x, H + 0.85, z);
   box(g, 1.1, 2.2, 0.3, K.basic(0x080808), 0, 1.1, 1.75); // door (dark)
+  // the way up: a wooden ladder on the door side, standing past the lip of the platform. The climb itself (client.js startClimb) follows it:
+  // x = where it stands, zClimb = where the climber's body is, zFoot = where the prompt is, zStep = where they step in over the lip.
+  const LAD = { x: 0.95, zRail: 2.35, zClimb: 2.62, zFoot: 3.05, zStep: 1.5 }, wd = K.mat(P.wood, 0.9), LH = H + 1.2;
+  box(g, 0.09, LH, 0.09, wd, LAD.x - 0.28, LH / 2, LAD.zRail); box(g, 0.09, LH, 0.09, wd, LAD.x + 0.28, LH / 2, LAD.zRail);
+  for (let y = 0.35; y < LH - 0.3; y += 0.42) box(g, 0.56, 0.06, 0.07, wd, LAD.x, y, LAD.zRail);
+  box(g, 0.1, 0.1, 0.55, wd, LAD.x - 0.28, H + 0.05, LAD.zRail - 0.2); box(g, 0.1, 0.1, 0.55, wd, LAD.x + 0.28, H + 0.05, LAD.zRail - 0.2); // brackets onto the platform
+  box(g, 0.7, 0.55, 0.5, sd, 2.8, 0.275, 2.8); box(g, 0.5, 0.03, 0.36, K.basic(0xf1e4bd), 2.8, 0.58, 2.8, -0.25, 0.3, 0); // the lookout's note: a sheet on a stone slab at the foot (it used to be an invisible spot)
   placeGroup(g, s);
   solidAt(s, 0, 0, 3.4, 3.4);
-  ZN.lookoutTop = { s, h: H + 0.6 };
-  entryAt(s, 0, 2.8, 1.0, () => (TL.G.lookout ? LT.lookoutDown : LT.lookoutUp), () => { const up = !TL.G.lookout; TL.lookout(); if (up && !ZN.lookoutSeen) { ZN.lookoutSeen = true; revealAllPlaces(); setTimeout(() => TL.pushToast(LT.lookoutMap, true), 1200); } return false; });
+  ZN.lookoutTop = { s, h: H + 0.6, ladder: LAD, at: (lx, lz) => worldAt(s, lx, lz), // onTop: called when the climber reaches the top for the first time
+    onTop: () => { // the first time up: the places appear on the map, and the lookout's note (the second lock digit) is read, so it is not missed at the foot
+      if (!ZN.lookoutSeen) { ZN.lookoutSeen = true; revealAllPlaces(); setTimeout(() => TL.pushToast(LT.lookoutMap, true), 1200); }
+      if (!hasItem("n-watchtower")) setTimeout(() => readNote("n-watchtower"), 3200);
+    } };
+  entryAt(s, LAD.x, LAD.zFoot, 1.0, () => (TL.G.lookout ? LT.lookoutDown : LT.lookoutUp), () => { TL.lookout(); return false; });
   noteEntry(s, 2.8, 2.8, 0.9, "n-watchtower");
 }
 function buildRiverbed(K, P, s) { // dry riverbed: cracked mud, bones, a stranded boat; a buried stash under the sand and a carved note

@@ -2019,9 +2019,16 @@ function placeTorchItems() {
     const e = Object.assign({ mesh: g, pos: new THREE.Vector3(site.x, h, site.z), taken: false, hidden: true }, entry);
     TL.ammoBoxes.push(e); return e;
   };
-  TS.shovel = add("shovel", sites.shovel, { label: TC.text.shovelLabel, onTake: () => { TL.G.hasShovel = true; if (TS.mound && !TS.mound.taken) { TS.mound.hidden = false; TS.mound.mapKind = "torch"; } // the buried torch now shows as a flame icon (named "Torch") on the map
+  TS.shovel = add("shovel", sites.shovel, { label: TC.text.shovelLabel, onTake: () => { TL.send({ type: "action", action: { type: "take_gear", item: "shovel" } }); if (TS.mound && !TS.mound.taken) { TS.mound.hidden = false; TS.mound.mapKind = "torch"; } // the buried torch now shows as a flame icon (named "Torch") on the map
        TL.playTone({ freq: 400, type: "triangle", duration: 0.3, gain: 0.3, slideTo: 800 }); TL.pushToast(TC.text.shovel, true); } });
   TS.mound = add("mound", sites.mound, { label: () => (TS.dig ? TC.text.digging : TL.G.hasShovel ? TC.text.digLabel : TC.text.needShovel), onTake: startDig });
+  const own = TL.G.view || {}; // after a refresh the server still says what you carry: those things are not lying in the world again
+  if (own.hasShovel && TS.shovel) { TS.shovel.taken = true; TS.shovel.mesh.visible = false; if (TS.mound) { TS.mound.hidden = false; TS.mound.mapKind = "torch"; } }
+  if (own.hasTorch && TS.mound) {
+    TS.mound.taken = true; TS.mound.mesh.userData.hump.scale.y = 0.06; // dug flat
+    const it = makeTorchItem(TS.mound.pos); it.taken = true; TL.softHide(it.mesh); // kept out of sight, but remembered so that it can be put down again
+    (TL.G.carried || (TL.G.carried = {})).torch = { mesh: it.mesh, dy: 0, item: it };
+  }
 }
 function startDig() {
   const G = TL.G;
@@ -2032,12 +2039,16 @@ function startDig() {
   return false; // the pickup is completed by updateTorch() when the digging is done
 }
 function finishDig() {
-  const THREE = TL.THREE, m = TS.mound;
+  const m = TS.mound;
   TS.dig = null; m.taken = true; m.mesh.userData.hump.scale.y = 0.06; // the mound is dug flat
-  const g = tbuild(THREE, "torch"); g.position.copy(m.pos); TL.scene.add(g);
-  TS.torchItem = { mesh: g, pos: m.pos.clone(), taken: false, hidden: true, label: TC.text.torchLabel, onTake: () => { TL.G.hasTorch = true; TL.playTone({ freq: 300, type: "triangle", duration: 0.5, gain: 0.3, slideTo: 900 }); TL.pushToast(TC.text.torch, true); } };
-  TL.ammoBoxes.push(TS.torchItem);
+  makeTorchItem(m.pos);
   TL.pushToast(TC.text.dugUp, true);
+}
+function makeTorchItem(pos) { // the dug-up torch lying on the ground (a taken one is put back here when it is put down)
+  const g = tbuild(TL.THREE, "torch"); g.position.copy(pos); TL.scene.add(g);
+  TS.torchItem = { mesh: g, pos: pos.clone(), taken: false, hidden: true, label: TC.text.torchLabel, carry: "light", carryKey: "torch", onTake: () => { TL.send({ type: "action", action: { type: "take_gear", item: "torch" } }); TL.playTone({ freq: 300, type: "triangle", duration: 0.5, gain: 0.3, slideTo: 900 }); TL.pushToast(TC.text.torch, true); } };
+  TL.ammoBoxes.push(TS.torchItem);
+  return TS.torchItem;
 }
 
 export function updateTorch(dt) {

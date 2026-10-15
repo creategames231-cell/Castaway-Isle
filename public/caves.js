@@ -10,6 +10,7 @@ import { BALANCE } from "/balance.js";
 import { makeKit } from "/zones.js";
 
 const CV = BALANCE.caves;
+const BOAT = () => !!(TL && TL.G && BALANCE.vehicle.boatMaps.includes(TL.G.map)); // the Lost Civilization builds a boat: the can is a can of pitch there
 export const CAVE = { water: [], list: {}, current: null, groups: [], res: { geo: [], mat: [] }, anchors: {}, lamps: {}, busy: false, ret: null, mapId: "forest", door: null, debris: [], dust: null };
 let TL = null, spot = null, spotTarget = null, fadeEl = null, nextDrip = 0, nextRumble = 0, lampLights = [];
 
@@ -492,7 +493,7 @@ function buildProps(K, def, mapId, R) {
     else if (mk.t === "medkit") { box(g, 0.44, 0.26, 0.32, K.mat(0xe9e6dc, 0.7), 0, 0.14, 0); box(g, 0.26, 0.012, 0.07, K.basic(0xc23a2a), 0, 0.282, 0); box(g, 0.07, 0.012, 0.26, K.basic(0xc23a2a), 0, 0.282, 0); box(g, 0.46, 0.04, 0.34, K.mat(0x9aa0a6, 0.5, 0.5), 0, 0.27, 0); root.add(g); loot(g, "medkit", CV.text.medkit, CV.text.medkitTaken); }
     else if (mk.t === "fuelcan") { // the can of fuel the escape car needs
       box(g, 0.4, 0.5, 0.18, K.mat(0xb33a2a, 0.55), 0, 0.28, 0); box(g, 0.22, 0.05, 0.19, K.mat(0x8f2b1f, 0.6), 0, 0.55, 0); cyl(g, 0.04, 0.04, 0.08, K.mat(0xe3c13a, 0.5, 0.3), -0.1, 0.62, 0, 0, 0, 0, 8); torus(g, 0.09, 0.016, K.mat(0x2b2b2d, 0.6), 0.07, 0.6, 0, 0, 0, 0, Math.PI); root.add(g);
-      addEntry({ mesh: g, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.fuelcan, onTake: () => { TL.send({ type: "action", action: { type: "find_fuel" } }); TL.pushToast(CV.text.fuelcanTaken, true); TL.playTone({ freq: 300, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 600 }); } });
+      addEntry({ mesh: g, pos: new THREE.Vector3(p.x, 0, p.z), label: BOAT() ? BALANCE.vehicle.boatText.fuelcan : CV.text.fuelcan, onTake: () => { TL.send({ type: "action", action: { type: "find_fuel" } }); TL.pushToast(BOAT() ? BALANCE.vehicle.boatText.fuelcanTaken : CV.text.fuelcanTaken, true); TL.playTone({ freq: 300, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 600 }); } });
     }
     else if (mk.t === "wood") { for (let i = 0; i < 5; i++) box(g, 1.1, 0.08, 0.14, i % 2 ? wood : dk, (R() - 0.5) * 0.1, 0.06 + Math.floor(i / 2) * 0.09, (i % 2 - 0.5) * 0.18, 0, (R() - 0.5) * 0.2, 0); torus(g, 0.12, 0.02, K.mat(0xb08a4c, 1), 0.2, 0.14, 0, 0, Math.PI / 2, 0); root.add(g); loot(g, "wood", CV.text.wood, CV.text.woodTaken); }
     else if (mk.t === "ammo") { box(g, 0.42, 0.22, 0.28, K.mat(0x5c6b3a, 0.8), 0, 0.12, 0); box(g, 0.43, 0.05, 0.29, K.mat(0xe3c13a, 0.7), 0, 0.2, 0); box(g, 0.1, 0.05, 0.04, steel, 0.15, 0.25, 0); root.add(g); loot(g, "ammo", CV.text.ammo, CV.text.ammoTaken); }

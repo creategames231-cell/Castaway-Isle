@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { setup, validateAction, applyAction, viewFor, creditUc, rerollParts } from "../src/logic.js";
 import { BALANCE as B } from "../public/balance.js";
+import { weaponCapOf, lightCapOf } from "../public/backpack.js";
 import { partLayoutFor, zoneLayoutFor } from "../public/terrain.js";
 
 let n = 0;
@@ -10,8 +11,9 @@ const fresh = (over = {}) => ({ ...setup(["p"]), ...over });
 const act = (s, a) => { const v = validateAction(s, "p", a); return v.ok ? { ok: true, s: applyAction(s, "p", a) } : v; };
 
 t("default limits are food 20 / water 20 / wood 30 / medicine 10", () => {
-  assert.deepEqual(B.backpack.levels[1], { food: 20, water: 20, wood: 30, stone: 20, medicine: 10 });
-  assert.deepEqual(B.backpack.levels[4], { food: 50, water: 50, wood: 60, stone: 50, medicine: 25 });
+  assert.deepEqual(B.backpack.levels[1], { food: 20, water: 20, wood: 30, stone: 20, medicine: 10, weapons: 2, lights: 1 });
+  assert.deepEqual(B.backpack.levels[2], { food: Infinity, water: Infinity, wood: Infinity, stone: Infinity, medicine: Infinity, weapons: Infinity, lights: 1 });
+  assert.deepEqual(Object.keys(B.backpack.levels), ["1", "2"]);
 });
 t("gather below the limit adds the full amount", () => {
   const r = act(fresh({ food: 15 }), { type: "gather", resource: "food" });
@@ -65,10 +67,47 @@ t("ammo is not limited", () => {
   const r = act(fresh({ ammo: 100 }), { type: "cave_loot", id: "c3", kind: "ammo" });
   assert.equal(r.s.ammo, 100 + B.caves.loot.ammo);
 });
-t("backpack level 2 raises the limits", () => {
+t("the Unlimited Backpack (level 2) removes every carry limit", () => {
   const s = applyAction(fresh({ debugEnabled: true }), "p", { type: "debug", backpackLevel: 2 });
   assert.equal(act({ ...s, food: 25 }, { type: "gather", resource: "food" }).s.food, 28);
-  assert.equal(act({ ...s, food: 30 }, { type: "gather", resource: "food" }).ok, false);
+  assert.equal(act({ ...s, food: 500 }, { type: "gather", resource: "food" }).s.food, 503);
+  assert.equal(act({ ...s, wood: 999 }, { type: "gather", resource: "wood" }).ok, true);
+});
+t("weapon / light limits: 2 weapons, one light, the Unlimited Backpack lifts only the weapon limit", () => {
+  assert.equal(weaponCapOf(fresh()), 2); assert.equal(lightCapOf(fresh()), 1);
+  assert.equal(weaponCapOf({ ...fresh(), backpackLevel: 2 }), Infinity); assert.equal(lightCapOf({ ...fresh(), backpackLevel: 2 }), 1);
+});
+t("swap: drop_gun / drop_spear free the slot, and re-taking the gun does not refill its rounds", () => {
+  assert.equal(act(fresh(), { type: "drop_gun" }).error, "no gun"); assert.equal(act(fresh(), { type: "drop_spear" }).error, "no spear");
+  let r = act(fresh(), { type: "pickup_gun" }); assert.equal(r.s.hasGun, true); assert.equal(r.s.ammo, 10);
+  r = act({ ...r.s, ammo: 3 }, { type: "drop_gun" }); assert.equal(r.s.hasGun, false); assert.equal(r.s.ammo, 3); // the rounds stay with you
+  assert.equal(act(r.s, { type: "fire_gun" }).error, "no gun");
+  r = act(r.s, { type: "pickup_gun" }); assert.equal(r.s.hasGun, true); assert.equal(r.s.ammo, 3); // not 10 again: no free ammo by dropping and re-taking
+  r = act(fresh({ wood: 20 }), { type: "craft_spear" }); assert.equal(r.s.hasSpear, true);
+  r = act(r.s, { type: "drop_spear" }); assert.equal(r.s.hasSpear, false);
+  assert.equal(act(r.s, { type: "craft_spear" }).error, "not enough wood"); assert.equal(act({ ...r.s, wood: 15 }, { type: "craft_spear" }).ok, true); // crafting it again costs wood again
+});
+t("gear: the server keeps the torch, flashlight, Bane and shovel and enforces the weapon / light limits", () => {
+  const take = (s, item) => act(s, { type: "take_gear", item });
+  assert.equal(take(fresh(), "nope").error, "unknown item"); assert.equal(take(fresh(), "toString").error, "unknown item"); assert.equal(take(fresh(), "__proto__").error, "unknown item");
+  let s = take(fresh(), "torch").s; assert.equal(s.hasTorch, true); assert.equal(take(s, "torch").error, "already have it");
+  assert.equal(take(s, "flashlight").error, "light limit"); // one light only, with or without the backpack
+  assert.equal(take({ ...s, backpackLevel: 2 }, "flashlight").error, "light limit");
+  assert.equal(take(s, "shovel").ok, true); // the shovel is not limited
+  s = act(s, { type: "drop_gear", item: "torch" }).s; assert.equal(s.hasTorch, false); assert.equal(take(s, "flashlight").ok, true);
+  assert.equal(act(s, { type: "drop_gear", item: "torch" }).error, "do not have it"); assert.equal(act(s, { type: "drop_gear", item: "shovel" }).error, "cannot drop that");
+  // weapons: gun + spear + Bane share the limit of 2, on the server too
+  let w = act(fresh({ wood: 40 }), { type: "pickup_gun" }).s; w = act(w, { type: "craft_spear" }).s;
+  assert.equal(take(w, "bane").error, "weapon limit"); assert.equal(act({ ...w, hasSpear: false }, { type: "craft_spear" }).error, undefined);
+  w = act(w, { type: "drop_spear" }).s; w = take(w, "bane").s; assert.equal(w.hasBane, true);
+  assert.equal(act({ ...w, hasSpear: false }, { type: "craft_spear" }).error, "weapon limit"); // gun + Bane: no 3rd weapon
+  assert.equal(act({ ...fresh(), hasBane: true, hasSpear: true }, { type: "pickup_gun" }).error, "weapon limit");
+  assert.equal(take({ ...w, backpackLevel: 2 }, "torch").ok, true); assert.equal(act({ ...w, backpackLevel: 2, wood: 40, hasGun: false }, { type: "craft_spear" }).ok, true);
+  assert.equal(viewFor(take(s, "shovel").s, "p").hasShovel, true); // the client gets them in the view (and so gets them back after a refresh)
+});
+t("old saved state without the gear fields still works", () => {
+  const { hasTorch, hasFlashlight, hasBane, hasShovel, ...old } = fresh();
+  assert.equal(act(old, { type: "take_gear", item: "torch" }).ok, true); assert.equal(act(old, { type: "pickup_gun" }).ok, true);
 });
 t("old saved state without backpackLevel/lootLeft still works", () => {
   const { backpackLevel, lootLeft, lastGather, gatherSeq, ...old } = fresh({ food: 19 });
@@ -79,17 +118,15 @@ t("the view exposes level and leftovers to the client", () => {
   const v = viewFor(fresh(), "p");
   assert.equal(v.backpackLevel, 1); assert.deepEqual(v.lootLeft, {});
 });
-t("UC: upgrade needs UC, charges the price, raises the level, stops at level 4", () => {
+t("UC: the Unlimited Backpack needs UC, charges the price, and there is nothing above it", () => {
   const s0 = fresh();
   assert.equal(s0.uc, 0);
   assert.equal(act(s0, { type: "upgrade_backpack" }).error, "not enough UC");
   let s = { ...s0, uc: 600 };
-  for (const [lvl, cost] of [[2, 60], [3, 150], [4, 300]]) {
-    const before = s.uc; s = act(s, { type: "upgrade_backpack" }).s;
-    assert.equal(s.backpackLevel, lvl); assert.equal(s.uc, before - cost);
-  }
+  const before = s.uc; s = act(s, { type: "upgrade_backpack" }).s;
+  assert.equal(s.backpackLevel, 2); assert.equal(s.uc, before - B.uc.backpackUpgradeCost[2]);
   assert.equal(act(s, { type: "upgrade_backpack" }).ok, false);
-  assert.equal(act({ ...s, food: 49 }, { type: "gather", resource: "food" }).s.food, 50);
+  assert.equal(act({ ...s, food: 49 }, { type: "gather", resource: "food" }).s.food, 52);
 });
 t("UC: only the server's creditUc adds UC, and a receipt counts once; credit_uc is closed unless debug", () => {
   assert.equal(act(fresh(), { type: "credit_uc", amount: 100 }).ok, false);
@@ -100,16 +137,15 @@ t("UC: only the server's creditUc adds UC, and a receipt counts once; credit_uc 
 });
 t("shop: buy_item charges UC, adds the goods, and the server refuses what cannot be bought", () => {
   assert.equal(act(fresh({ uc: 1000 }), { type: "buy_item", itemId: "nope" }).error, "unknown item");
-  assert.equal(act(fresh({ uc: 5 }), { type: "buy_item", itemId: "food" }).error, "Not enough UC");
-  let r = act(fresh({ uc: 50, food: 3 }), { type: "buy_item", itemId: "food" });
-  assert.equal(r.s.food, 8); assert.equal(r.s.uc, 40);
-  assert.equal(act(fresh({ uc: 50, food: 18 }), { type: "buy_item", itemId: "food" }).error, "Backpack full"); // 5 do not fit: nothing is charged
-  r = act(fresh({ uc: 100, medkits: 0 }), { type: "buy_item", itemId: "medkit" });
+  for (const id of ["food", "water", "wood"]) assert.equal(act(fresh({ uc: 1000 }), { type: "buy_item", itemId: id }).error, "unknown item"); // not sold any more
+  assert.equal(act(fresh({ uc: 5 }), { type: "buy_item", itemId: "medkit" }).error, "Not enough UC");
+  let r = act(fresh({ uc: 100, medkits: 0 }), { type: "buy_item", itemId: "medkit" });
   assert.equal(r.s.medkits, 1); assert.equal(r.s.uc, 75);
   assert.equal(act(fresh({ uc: 100, medkits: 10 }), { type: "buy_item", itemId: "medkit" }).error, "Backpack full");
-  r = act(fresh({ uc: 100 }), { type: "buy_item", itemId: "backpack" });
-  assert.equal(r.s.backpackLevel, 2); assert.equal(r.s.uc, 40);
-  assert.equal(act({ ...fresh({ uc: 999 }), backpackLevel: 4 }, { type: "buy_item", itemId: "backpack" }).error, "Max level");
+  r = act(fresh({ uc: 200 }), { type: "buy_item", itemId: "backpack" });
+  assert.equal(r.s.backpackLevel, 2); assert.equal(r.s.uc, 200 - B.uc.backpackUpgradeCost[2]);
+  assert.equal(act(fresh({ uc: 100 }), { type: "buy_item", itemId: "backpack" }).error, "Not enough UC");
+  assert.equal(act({ ...fresh({ uc: 999 }), backpackLevel: 2 }, { type: "buy_item", itemId: "backpack" }).error, "Max level");
 });
 t("areas stay fixed, parts are shuffled per game and differ between games", () => {
   for (const map of ["forest", "ruins"]) {
@@ -152,7 +188,7 @@ t("fuzz: 20000 random actions never break a limit, go negative or produce NaN", 
       () => ({ type: "cave_loot", id: pick(["c1", "c2", "c3", "c4", "c5"]), kind: pick(["medkit", "wood", "ammo", "supplies"]) }),
       () => ({ type: "consume", resource: pick(["food", "water"]) }),
       () => ({ type: "use_medkit" }),
-      () => ({ type: "buy_item", itemId: pick(["backpack", "medkit", "food", "water", "wood"]) }),
+      () => ({ type: "buy_item", itemId: pick(["backpack", "medkit", "food", "water", "wood"]) /* food / water / wood are no longer sold: must be refused */ }),
       () => ({ type: "credit_uc", amount: 1 + Math.floor(rnd() * 80) }),
       () => ({ type: "build_shelter", spotId: Math.floor(rnd() * 6) }),
       () => ({ type: "tick", dt: 0.5 + rnd() * 2 }),
@@ -166,7 +202,7 @@ t("fuzz: 20000 random actions never break a limit, go negative or produce NaN", 
       if (a.type !== "debug") assert.ok(s[k] <= cap, k + " " + s[k] + " > " + cap + " after " + JSON.stringify(a));
     }
     assert.ok(Number.isFinite(s.uc) && s.uc >= 0, "uc " + s.uc + " after " + JSON.stringify(a));
-    assert.ok(s.backpackLevel >= 1 && s.backpackLevel <= 4);
+    assert.ok(s.backpackLevel >= 1 && s.backpackLevel <= 2);
   }
 });
 console.log("\n" + n + " passed");

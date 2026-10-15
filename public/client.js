@@ -13,7 +13,7 @@ import { setOutdoorsVisible, syncMapScale, enhanceTerrain, makeFootsteps, shoreL
 import { forestHeight } from "/terrain.js";
 import { initWarden, updateWarden, resetWarden, hitWarden, flareShot, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/warden.js";
 import { wardenStageFor } from "/balance.js";
-import { capacityOf, roomFor, lootContents, planLoot, levelOf, nextLevelOf, stateKeyOf, shopPrice, shopBlock } from "/backpack.js";
+import { capacityOf, roomFor, lootContents, planLoot, nextLevelOf, stateKeyOf, shopPrice, shopBlock, weaponCapOf, lightCapOf } from "/backpack.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
 const LEVEL_COUNT = { 1: 2, 2: 3, 3: 6 };
@@ -191,7 +191,12 @@ function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 
 function softHide(obj) {
   if (obj.userData.softHidden) return;
   obj.userData.softHidden = true;
-  obj.traverse((o) => { if (o.isLight) o.intensity = 0; else if (o.isMesh) o.visible = false; });
+  obj.traverse((o) => { if (o.isLight) { o.userData.hiddenIntensity = o.intensity; o.intensity = 0; } else if (o.isMesh) { o.userData.hiddenVisible = o.visible; o.visible = false; } });
+}
+function softShow(obj) { // undoes softHide (a dropped pickup lies on the ground again)
+  if (!obj.userData.softHidden) return;
+  obj.userData.softHidden = false;
+  obj.traverse((o) => { if (o.isLight) o.intensity = o.userData.hiddenIntensity || 0; else if (o.isMesh) o.visible = o.userData.hiddenVisible !== false; });
 }
 // A soft additive halo for pickups. It used to be a PointLight: the whole scene then carried ~38 point lights (every lit pixel pays for
 // every light, so weak GPUs crawled) and showing / hiding a part behind a lock (the research station locker) changed the light count, which
@@ -759,9 +764,17 @@ function applyJumpPose(tpl, dt) {
   }
   const R_ = rig;
   // angles in radians about the model's left-right axis: thighs swing forward (negative), knees bend so the heel goes back (positive), toes up (positive)
-  const thighL = 0.8 * crouch + 1.05 * tuck - 0.25 * reach;
-  const thighR = 0.8 * crouch + 0.7 * tuck - 0.25 * reach;
-  const kneeL = 1.3 * crouch + 1.55 * tuck + 0.1 * point, kneeR = 1.3 * crouch + 1.1 * tuck + 0.1 * point;
+  // rowing (G.rowPose): seated, leaning back and forward with the stroke, the arms reaching for the catch and pulling in
+  const rp = G.rowPose && G.rowPose.amt > 0.01 ? G.rowPose : null;
+  if (rp) { const cph = Math.cos(rp.phase); crouch += rp.amt * 1.0; lean += rp.amt * (0.18 + 0.2 * (0.5 - 0.5 * cph)); armsUp += rp.amt * (0.55 - 0.45 * cph); }
+  let thighL = 0.8 * crouch + 1.05 * tuck - 0.25 * reach;
+  let thighR = 0.8 * crouch + 0.7 * tuck - 0.25 * reach;
+  let kneeL = 1.3 * crouch + 1.55 * tuck + 0.1 * point, kneeR = 1.3 * crouch + 1.1 * tuck + 0.1 * point;
+  // climbing a ladder (G.climbPose): the legs lift one after the other, the opposite arm reaches up, the body leans in
+  const cp = G.climbPose && G.climbPose.amt > 0.01 ? G.climbPose : null, sn = cp ? Math.sin(cp.phase) : 0;
+  const stepL = cp ? cp.amt * Math.max(0, sn) : 0, stepR = cp ? cp.amt * Math.max(0, -sn) : 0;
+  const reachL = cp ? cp.amt * (0.5 - 0.5 * sn) : 0, reachR = cp ? cp.amt * (0.5 + 0.5 * sn) : 0; // left arm reaches while the right leg steps
+  if (cp) { thighL += 1.15 * stepL; thighR += 1.15 * stepR; kneeL += 1.35 * stepL; kneeR += 1.35 * stepR; lean += 0.3 * cp.amt; }
   const ankle = (0.45 * crouch - 0.6 * point + 0.35 * tuck + 0.45 * reach + 0.25 * brace);
   const pitch = (k, a) => { if (jb[k]) setBoneQ(jb[k], a ? boneAxisQ(_jqA, jb[k], "x", a) : null); };
   pitch("uL", -thighL); pitch("uR", -thighR);
@@ -772,14 +785,14 @@ function applyJumpPose(tpl, dt) {
   holdPoseStep(dt);
   const hp = gear.pose;
   const side = R_.armSide * 0.55 * armsOut;               // arms open outwards a little at the top of the jump
-  const arm = (k, sgn, hpa) => { // pitch about the left-right axis, abduct about the forward axis, then the hold-pose offset (gun / torch arm)
+  const arm = (k, sgn, hpa, climbUp) => { // pitch about the left-right axis, abduct about the forward axis, then the hold-pose offset (gun / torch arm)
     const b = jb[k]; if (!b) return;
-    const q = boneAxisQ(_jqA, b, "x", -armX).multiply(boneAxisQ(_jqB, b, "z", sgn * side)).multiply(_jqC.setFromEuler(_jqE.set(hpa[0], hpa[1], hpa[2])));
+    const q = boneAxisQ(_jqA, b, "x", -(armX + R_.arm * 2.1 * climbUp)).multiply(boneAxisQ(_jqB, b, "z", sgn * side)).multiply(_jqC.setFromEuler(_jqE.set(hpa[0], hpa[1], hpa[2])));
     setBoneQ(b, q);
   };
-  arm("aL", 1, hp.l); arm("aR", -1, hp.r);                // left arm opens towards +X (the character's left), right towards -X
-  const elbow = (k, hpf) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch)).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
-  elbow("eL", hp.lf); elbow("eR", hp.rf);
+  arm("aL", 1, hp.l, reachL); arm("aR", -1, hp.r, reachR);                // left arm opens towards +X (the character's left), right towards -X
+  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp)).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
+  elbow("eL", hp.lf, reachL); elbow("eR", hp.rf, reachR);
   tpl.scene.position.y = tpl.baseY - 0.28 * crouch;       // the hips sink with the crouch
 }
 let pendingCharacterKey = null;
@@ -1157,8 +1170,34 @@ function createVehiclePart(idx) {
   const M = (c, r = 0.6, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
   const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); g.add(o); return o; };
   let gem;
-  const kind = B.parts[idx] ? B.parts[idx].short : "battery";
-  if (kind === "battery") { // dark box, two terminals, a yellow label
+  const kind = B.parts[idx] ? (isBoatMap() && B.parts[idx].boat ? B.parts[idx].boat.short : B.parts[idx].short) : "battery";
+  const wd = M(0x7a5a3a, 0.85), wdD = M(0x4a321c, 0.9), wdL = M(0x9a7a50, 0.85), fe = M(0x3a3d42, 0.5, 0.7);
+  if (kind === "oarL" || kind === "oarR") { // an oar: a long shaft, a flat blade, a thicker grip
+    const sg = kind === "oarL" ? 1 : -1;
+    gem = add(new THREE.CylinderGeometry(0.03, 0.03, 1.5, 8), wd, 0, 0.24, 0, 0, 0, Math.PI / 2);
+    add(new THREE.BoxGeometry(0.42, 0.035, 0.17), wdL, 0.7 * sg, 0.24, 0); add(new THREE.CylinderGeometry(0.045, 0.045, 0.2, 8), wdD, -0.68 * sg, 0.24, 0, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.04, 0.04, 0.06, 8), fe, 0.2 * sg, 0.24, 0, 0, 0, Math.PI / 2);
+  } else if (kind === "oarlocks") { // two U-shaped iron oarlocks on their pins
+    for (const x of [-0.14, 0.14]) { add(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 6), fe, x, 0.2, 0); gem = add(new THREE.TorusGeometry(0.07, 0.014, 6, 12, Math.PI), fe, x, 0.32, 0, 0, 0, 0); add(new THREE.BoxGeometry(0.09, 0.02, 0.06), fe, x, 0.12, 0); }
+  } else if (kind === "planks") { // a stack of hull planks
+    for (let i = 0; i < 4; i++) { const p = add(new THREE.BoxGeometry(0.95, 0.045, 0.17), i % 2 ? wd : wdL, 0.02 * i, 0.14 + i * 0.05, (i - 1.5) * 0.02, 0, 0.07 * (i - 1.5), 0); if (i === 3) gem = p; }
+    add(new THREE.BoxGeometry(0.05, 0.03, 0.2), wdD, 0.3, 0.37, 0);
+  } else if (kind === "keel") { // the keel beam: one heavy oak timber with notches
+    gem = add(new THREE.BoxGeometry(1.25, 0.11, 0.14), wdD, 0, 0.2, 0);
+    for (const x of [-0.35, 0, 0.35]) add(new THREE.BoxGeometry(0.05, 0.05, 0.16), wd, x, 0.27, 0);
+    add(new THREE.BoxGeometry(0.3, 0.11, 0.1), wd, 0.55, 0.2, 0.0);
+  } else if (kind === "rope") { // a coil of mooring rope
+    for (let i = 0; i < 3; i++) { const t = add(new THREE.TorusGeometry(0.17 - i * 0.012, 0.035, 6, 16), M(0xb59a68, 0.95), 0, 0.1 + i * 0.07, 0, Math.PI / 2, 0, 0); if (i === 1) gem = t; }
+    add(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 6), M(0xb59a68, 0.95), 0.22, 0.12, 0.06, 0, 0, Math.PI / 2.4);
+  } else if (kind === "thwart") { // a seat plank (thwart) with two knees
+    gem = add(new THREE.BoxGeometry(0.85, 0.05, 0.3), wdL, 0, 0.3, 0);
+    for (const x of [-0.34, 0.34]) add(new THREE.BoxGeometry(0.06, 0.2, 0.06), wd, x, 0.2, 0);
+  } else if (kind === "caulk") { // a mallet, a wad of oakum and a pot of tar
+    gem = add(new THREE.CylinderGeometry(0.12, 0.1, 0.17, 12), M(0x1a1612, 0.6), -0.12, 0.2, 0);
+    add(new THREE.TorusGeometry(0.115, 0.012, 5, 12), fe, -0.12, 0.29, 0, Math.PI / 2, 0, 0);
+    add(new THREE.CylinderGeometry(0.02, 0.02, 0.4, 6), wd, 0.16, 0.15, 0, 0, 0, Math.PI / 2.8); add(new THREE.BoxGeometry(0.1, 0.1, 0.08), wdD, 0.3, 0.3, 0, 0, 0, Math.PI / 2.8);
+    add(new THREE.IcosahedronGeometry(0.07, 0), M(0xc9b88a, 1), 0.05, 0.1, 0.14);
+  } else if (kind === "battery") { // dark box, two terminals, a yellow label
     gem = add(new THREE.BoxGeometry(0.42, 0.26, 0.24), M(0x23272b, 0.7), 0, 0.3, 0);
     add(new THREE.BoxGeometry(0.43, 0.06, 0.25), M(0x3a4046, 0.7), 0, 0.2, 0);
     add(new THREE.BoxGeometry(0.2, 0.02, 0.1), M(0xe3c13a, 0.8), 0, 0.434, 0);
@@ -1204,7 +1243,8 @@ function createVehiclePart(idx) {
   g.scale.setScalar(1.35); // a little bigger so a part is easy to spot on the ground
   return g;
 }
-const partName = (id) => { const i = parseInt(String(id).split("-")[1], 10); return B.parts[i] ? B.parts[i].name : "Part"; };
+const partName = (id) => { const i = parseInt(String(id).split("-")[1], 10); return B.parts[i] ? partLabel(i) : "Part"; };
+const partLabel = (i) => (isBoatMap() && B.parts[i].boat ? B.parts[i].boat.name : B.parts[i].name); // the Lost Civilization builds a rowing boat: oars, planks...
 function createTentFlag() {
   const g = new THREE.Group();
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2, 6), new THREE.MeshStandardMaterial({ color: 0x8a8a8a }));
@@ -1543,7 +1583,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   resetTorch();
   resetHuts();
   resetZones();
-  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none"; G.shopOpen = false; if (shopEl) shopEl.style.display = "none";
+  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none"; G.shopOpen = false; if (shopEl) shopEl.style.display = "none"; G.lookout = null; G.climb = null; G.climbPose = null; G.rowPose = null; G.carried = {}; G.dropping = {}; closeSwap();
   scars.length = 0;
   if (island) scene.remove(island);
   if (player) scene.remove(player);
@@ -1695,7 +1735,8 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   }
   const bh = bFound ? islandHeight(bx, bz) : Math.max(islandHeight(bx, bz), 0.3);
   const bPos = new THREE.Vector3(bx, bh, bz);
-  const frameFactory = createCarFrame, vehicleFactory = createCar; // the escape vehicle is a car on both islands
+  const sea = B.vehicle.boatMaps.includes(mapId); // the Lost Civilization has a boat that sails to another land; the forest island keeps the car on the causeway
+  const frameFactory = sea ? () => buildEscapeBoat(false) : createCarFrame, vehicleFactory = sea ? () => buildEscapeBoat(true) : createCar;
   const bFrame = frameFactory(); bFrame.position.copy(bPos); scene.add(shadowify(bFrame));
   const bBoat = vehicleFactory(); bBoat.position.copy(bPos); bBoat.visible = false; scene.add(shadowify(bBoat));
   const bBeacon = createBoatBeacon();
@@ -1704,7 +1745,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   scene.add(bBeacon);
   const bPillar = createExitPillar(); bPillar.position.copy(bPos); scene.add(bPillar);
   boatSpot = { pos: bPos, frame: bFrame, boat: bBoat, beacon: bBeacon, pillar: bPillar };
-  boatSpot.bridge = buildCauseway(bPos); // the road out of the island
+  boatSpot.bridge = sea ? buildSeaRoute(bPos) : buildCauseway(bPos); // the road out of the island, or the open water and the far island
   await stage("vehicle");
   buildScatter(mapId);
   await stage("rocks and grass");
@@ -1883,12 +1924,12 @@ function updateGuards(dt) {
 // Getters because player / boatSpot / gunPickup are re-assigned on every world rebuild.
 const radarExtra = [];
 initTorch({ // buried torch + hidden spade (terrain.js)
-  THREE, scene, G, islandHeight, campSpots, ammoBoxes, artifacts, creatures, guards, radarExtra, nodes, decor, scatter, send, zoneCentres,
+  THREE, scene, G, islandHeight, campSpots, ammoBoxes, artifacts, creatures, guards, radarExtra, nodes, decor, scatter, send, zoneCentres, softHide,
   get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
   pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n), lootGate,
 });
 initZones({ // fixed areas (zones.js)
-  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, lootGate, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
+  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, lootGate, softHide, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
   get player() { return player; },
 });
 initCaves({ // the three caves (caves.js)
@@ -1898,7 +1939,7 @@ initCaves({ // the three caves (caves.js)
   get player() { return player; },
 });
 initWarden({
-  THREE, scene, G, SAFE_RADIUS, islandHeight, campSpots, ammoBoxes, artifacts, radar: radarExtra,
+  THREE, scene, G, SAFE_RADIUS, islandHeight, campSpots, ammoBoxes, artifacts, radar: radarExtra, softHide,
   get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
   sendDamage, sfxGrowlAt, playTone: (o) => playTone(Object.assign({ destination: creatureBus }, o)), playNoiseBurst: (o) => playNoiseBurst(Object.assign({ destination: creatureBus }, o)), pushToast, isInShelter: isNearAnyShelter, send, burst, nodes, decor,
   threat: (d) => { nearestThreatDist = Math.min(nearestThreatDist, d); },
@@ -2082,6 +2123,7 @@ function updateFacing(dt, vel) {
 function updateMovement(dt) {
   if (G.keys["q"]) G.yaw += B.camera.keyTurnRate * dt; // keyboard look fallback
   if (G.keys["r"]) G.yaw -= B.camera.keyTurnRate * dt;
+  if (G.climb) return stepClimb(dt); // climbing the watchtower ladder (up or down)
   if (G.lookout) { // standing on top of the watchtower: frozen, looking around; E climbs down
     player.position.set(G.lookout.x, G.lookout.y, G.lookout.z); if (G.vel) G.vel.x = G.vel.z = 0; updateFacing(dt, { x: 0, z: 0 });
     return { sprinting: false, resting: true, sitting: false };
@@ -2263,6 +2305,8 @@ function updateInteraction() {
 
   const promptEl = document.getElementById("prompt");
   if (G.view && G.view.gameOver) { promptEl.style.display = "none"; return; }
+  if (G.climb) { promptEl.style.display = "none"; return; }
+  if (G.lookout) { promptEl.textContent = isTouch ? "Tap E to climb down" : B.zones.text.lookoutDown; promptEl.style.display = "block"; return; } // on top of the watchtower: the pickup list is out of reach
   if (G.nearArtifact) {
     const found = G.view ? G.view.artifactsFound : 0, total = G.view ? G.view.artifactsTotal : B.parts.length;
     promptEl.textContent = "[E] Take the " + partName(G.nearArtifact.id) + " (" + found + "/" + total + ")";
@@ -2274,7 +2318,7 @@ function updateInteraction() {
     promptEl.textContent = G.nearAmmo.label ? (typeof G.nearAmmo.label === "function" ? G.nearAmmo.label() : G.nearAmmo.label) : G.nearAmmo.isWardenCache ? "[E] Open Warden's Cache (+" + G.nearAmmo.amount + ")" : "[E] Pick Up Ammo (+5)";
     promptEl.style.display = "block";
   } else if (G.nearBoat) {
-    promptEl.textContent = isTouch ? "Tap E to get in and drive out" : "[E] Get in and drive out";
+    promptEl.textContent = isBoatMap() ? (isTouch ? B.vehicle.boatText.pressTouch : B.vehicle.boatText.press) : isTouch ? "Tap E to get in and drive out" : "[E] Get in and drive out";
     promptEl.style.display = "block";
   } else if (G.nearNode) {
     const label = { wood: "Gather Wood", food: "Gather Food", water: "Collect Water" }[G.nearNode.type];
@@ -2288,7 +2332,8 @@ function updateInteraction() {
     const found = G.view.artifactsFound, total = G.view.artifactsTotal;
     const ready = found >= total && G.view.hasFuel;
     const key = isTouch ? "Tap E" : "[E]";
-    promptEl.textContent = ready ? key + " Build the car \u2014 everything is here!" : "The car needs: parts " + found + "/" + total + ", fuel " + (G.view.hasFuel ? 1 : 0) + "/1";
+    const veh = isBoatMap() ? "boat" : "car", fuelWord = isBoatMap() ? "pitch" : "fuel";
+    promptEl.textContent = ready ? key + " Build the " + veh + " \u2014 everything is here!" : "The " + veh + " needs: parts " + found + "/" + total + ", " + fuelWord + " " + (G.view.hasFuel ? 1 : 0) + "/1";
     promptEl.style.display = "block";
   } else {
     promptEl.style.display = "none";
@@ -2298,7 +2343,8 @@ function updateInteraction() {
 let lastDamageSent = 0;
 function sendDamage(kind, from, fixedAmount) {
   const now = performance.now();
-  if (G.lookout) toggleLookout(); // hit while standing on the watchtower: you are brought back down
+  if (G.climb) cancelClimb(); // hit while climbing: you drop off the ladder
+  else if (G.lookout) startClimb(false); // hit while standing on the watchtower: you climb back down
   if (now < (G.dodgeSafeUntil || 0)) { floatText("Dodged!", "#9be7ff"); return; }
   if (now - lastDamageSent < 2000) return;
   lastDamageSent = now;
@@ -2901,15 +2947,13 @@ function renderShop(v, force) {
   const sig = [v.uc, v.backpackLevel, v.food, v.water, v.wood, v.medkits, v.debugEnabled].join("|");
   if (!force && sig === shopSig) return;
   shopSig = sig;
-  const lv = levelOf(v), nx = nextLevelOf(v);
+  const nx = nextLevelOf(v);
   const rows = B.uc.shop.map((item) => {
     const price = shopPrice(v, item), why = shopBlock(v, item);
     let desc;
-    if (item.kind === "backpack") {
-      if (nx === null) desc = "Level " + lv + " — the biggest backpack";
-      else { const c = B.backpack.levels[nx]; desc = "Level " + lv + " → " + nx + ": food " + c.food + ", water " + c.water + ", wood " + c.wood + ", medicine " + c.medicine; }
-    } else desc = "You have " + (v[stateKeyOf(item.resource)] || 0) + " (limit " + capacityOf(v, item.resource) + ")";
-    const label = why === "Max level" ? "Max" : (price === null || price === undefined ? "—" : price + " " + B.uc.name);
+    if (item.kind === "backpack") desc = nx === null ? "You own it: nothing is limited any more" : item.desc;
+    else { const cap = capacityOf(v, item.resource); desc = "You have " + (v[stateKeyOf(item.resource)] || 0) + (cap === Infinity ? "" : " (limit " + cap + ")"); }
+    const label = why === "Max level" ? "Owned" : (price === null || price === undefined ? "—" : price + " " + B.uc.name);
     return '<div class="shop-item"><div class="shop-icon">' + item.icon + '</div><div class="shop-info"><b>' + item.name + "</b><small>" + desc + (why && why !== "Max level" ? " · " + why : "") + '</small></div>' +
       '<button data-buy="' + item.id + '"' + (why ? " disabled" : "") + ">" + label + "</button></div>";
   }).join("");
@@ -2931,7 +2975,72 @@ shopEl.addEventListener("click", (e) => {
   if (b.dataset.buy && !b.disabled) { send({ type: "action", action: { type: "buy_item", itemId: b.dataset.buy } }); sfxPickup(); }
 });
 { const sb = document.getElementById("shopBtn"); if (sb) sb.addEventListener("click", (e) => { e.stopPropagation(); toggleShop(); }); }
+// Weapon / light carrying limits (BALANCE.backpack): returns why a pickup of this kind is refused right now, or null. "weapon" = flare gun, spear,
+// Warden's Bane; "light" = torch, flashlight. The Unlimited Backpack lifts the weapon limit; you can only ever carry one light.
+const CARRY_DEFS = {
+  gun: { kind: "weapon", name: "Flare gun", has: (v) => !!v.hasGun },
+  spear: { kind: "weapon", name: "Spear", note: "you can craft it again with wood", has: (v) => !!v.hasSpear },
+  bane: { kind: "weapon", name: "Warden's Bane", has: (v) => !!v.hasBane },
+  torch: { kind: "light", name: "Torch", has: (v) => !!v.hasTorch },
+  flashlight: { kind: "light", name: "Flashlight", has: (v) => !!v.hasFlashlight },
+};
+// What you carry of this kind right now. A gun / spear that was just dropped still shows in the server view for a moment: it no longer counts.
+function heldKeys(kind) {
+  const v = G.view, now = performance.now(), dr = G.dropping || {};
+  return v ? Object.keys(CARRY_DEFS).filter((k) => CARRY_DEFS[k].kind === kind && CARRY_DEFS[k].has(v) && !(now - (dr[k] || -1e9) < 3000)) : [];
+}
+function carryBlock(kind) {
+  const v = G.view; if (!v) return null;
+  return heldKeys(kind).length >= (kind === "weapon" ? weaponCapOf(v) : lightCapOf(v)) ? B.backpack.carryText[kind === "weapon" ? "weapons" : "lights"] : null;
+}
+// Swapping: when your hands are full the pickup asks which carried item to put down; it goes back on the ground next to you (the spear is just left
+// behind), and the new one is taken straight away.
+function rememberCarried(key, mesh, item) { // called when a pickup is taken, so that it can be put back on the ground later (item = its ammoBoxes entry, null for the gun)
+  const m = G.carried || (G.carried = {});
+  if (!m[key]) m[key] = { mesh, dy: mesh.position.y - islandHeight(mesh.position.x, mesh.position.z), item }; // dy: how high it lies above the ground (kept from the first time)
+  m[key].item = item;
+  if (G.dropping) delete G.dropping[key];
+}
+function dropCarried(key) {
+  const def = CARRY_DEFS[key]; if (!def || !player) return;
+  const c = (G.carried || {})[key], x = player.position.x + 0.8, z = player.position.z, ground = player.position.y - (G.jumpY || 0);
+  (G.dropping || (G.dropping = {}))[key] = performance.now();
+  if (key === "gun" || key === "spear") send({ type: "action", action: { type: key === "gun" ? "drop_gun" : "drop_spear" } });
+  else send({ type: "action", action: { type: "drop_gear", item: key } }); // bane / torch / flashlight
+  if (c && key === "gun") { c.mesh.position.set(x, ground, z); scene.add(c.mesh); gunPickup = { mesh: c.mesh, pos: new THREE.Vector3(x, ground, z) }; }
+  else if (c && c.item) { c.mesh.position.set(x, ground + c.dy, z); c.item.pos.set(x, ground + c.dy, z); softShow(c.mesh); c.item.taken = false; }
+  playTone({ freq: 360, type: "triangle", duration: 0.12, gain: 0.2, slideTo: 220 });
+  showHint(def.name + " put down");
+}
+var swapEl = document.createElement("div"); // var: the world reset may run before this line
+swapEl.id = "swap";
+document.getElementById("app").appendChild(swapEl);
+let swapNext = null;
+function closeSwap() { G.swapOpen = false; swapNext = null; if (swapEl) swapEl.style.display = "none"; }
+function openSwap(kind, newName, takeNew) {
+  if (!G.view || !player || G.paused || G.escaping || G.view.gameOver) return;
+  swapNext = takeNew; G.swapOpen = true;
+  const rows = heldKeys(kind).map((k) => '<div class="shop-item"><div class="shop-info"><b>' + CARRY_DEFS[k].name + "</b>" + (CARRY_DEFS[k].note ? "<small>" + CARRY_DEFS[k].note + "</small>" : "") + '</div><button data-drop="' + k + '">Put down</button></div>').join("");
+  swapEl.innerHTML = '<div class="shop-box"><h3><span>Hands full</span></h3><div class="shop-note">' + B.backpack.carryText[kind === "weapon" ? "weapons" : "lights"] + " Put one down to take the " + newName + ".</div>" + rows +
+    '<div class="shop-foot"><span></span><button data-close="1">Cancel</button></div></div>';
+  swapEl.style.display = "flex"; if (document.exitPointerLock) document.exitPointerLock();
+}
+swapEl.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) { if (e.target === swapEl) closeSwap(); return; }
+  if (b.dataset.close) return closeSwap();
+  if (b.dataset.drop) { const next = swapNext; dropCarried(b.dataset.drop); closeSwap(); if (next) next(); }
+});
+// The torch, flashlight, Bane and shovel are kept by the server (state.hasTorch ...): the client mirrors them every frame, so a refresh or a
+// reconnect gives them back. The on / off switches (flashlight lit, torch put away) stay on the client.
+function syncGear() {
+  const v = G.view; if (!v) return;
+  const live = !(G.menuMode || v.gameOver || v.win); // on the menu and on the end screens you carry nothing (as before)
+  G.hasTorch = live && !!v.hasTorch; G.hasFlashlight = live && !!v.hasFlashlight; G.hasBane = live && !!v.hasBane; G.hasShovel = live && !!v.hasShovel;
+  if (!G.hasFlashlight) G.flashOn = false;
+  if (!G.hasTorch) G.torchStowed = false;
+}
 function updateBackpackHud(v) {
+  if (G.swapOpen && (v.gameOver || G.paused || G.escaping)) closeSwap();
   if (G.shopOpen && (v.gameOver || G.paused || G.escaping)) toggleShop(false); // never leave the shop on top of the end screen / pause menu
   if (G.shopOpen) renderShop(v);
   for (const [id, key, res] of [["inv-wood", "wood", "wood"], ["inv-food", "food", "food"], ["inv-water", "water", "water"], ["inv-medkit", "medkits", "medicine"]]) {
@@ -3550,7 +3659,7 @@ function updatePartsPanel() {
     const got = found.includes("part-" + i);
     let hint = "";
     if (!got) { if (i < 3) hint = partVagueHint(p.name) || p.hint; for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i].replace("{where}", partWhere(p.name)); } }
-    html += '<div style="opacity:' + (got ? 1 : 0.85) + '">' + (got ? '<span style="color:#7dff6b">\u2713</span> ' + p.name : '<span style="opacity:.6">\u25A1</span> ' + (hint ? p.name : "???")) + (hint ? '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">' + hint + "</div>" : "") + "</div>";
+    html += '<div style="opacity:' + (got ? 1 : 0.85) + '">' + (got ? '<span style="color:#7dff6b">\u2713</span> ' + partLabel(i) : '<span style="opacity:.6">\u25A1</span> ' + (hint ? partLabel(i) : "???")) + (hint ? '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">' + hint + "</div>" : "") + "</div>";
   });
   { // the lock code: the digits you have found so far (a new random code every run)
     const slots = B.zones.text.codeSlots[G.map] || [], nd = v.noteDigits || {};
@@ -3601,9 +3710,79 @@ function openCode(title, check, onOk, onBad) {
 }
 // the watchtower lookout: E climbs up (you stand on the top, frozen), E again climbs down
 function toggleLookout() {
-  const L = ZN.lookoutTop; if (!L || !player) return;
-  if (G.lookout) { player.position.set(G.lookout.downX, islandHeight(G.lookout.downX, G.lookout.downZ), G.lookout.downZ); G.lookout = null; return; }
-  G.lookout = { x: L.s.x, z: L.s.z, y: L.s.h + L.h, downX: player.position.x, downZ: player.position.z };
+  if (!ZN.lookoutTop || !player || G.climb) return;
+  startClimb(!G.lookout);
+}
+// The climb: you walk to the foot of the ladder, climb it rung by rung (arms and legs alternate, the camera swings behind you), step in over the
+// lip of the platform and walk to the middle; coming down is the same the other way round (you turn around at the lip and climb down facing the
+// ladder). It is a timeline of straight segments: { a, b } points, how long it takes, which pose, and which way the body faces.
+const CLIMB_UP = 2.4, CLIMB_DOWN = 3.0, CLIMB_RUNG = 0.42; // m/s going up, m/s going down, metres per step
+function startClimb(up) {
+  const L = ZN.lookoutTop; if (!L || !player || G.climb) return;
+  const A = L.ladder, p = (lx, lz, y) => { const w = L.at(lx, lz); return { x: w.x, z: w.z, y }; };
+  const base = L.at(A.x, A.zClimb), y0 = islandHeight(base.x, base.z), yT = y0 + L.h;
+  const foot = p(A.x, A.zFoot, y0), on = p(A.x, A.zClimb, y0), onTop = p(A.x, A.zClimb, yT), inn = p(A.x, A.zStep, yT), ctr = p(0, 0, yT);
+  const wall = Math.atan2(inn.x - onTop.x, inn.z - onTop.z); // facing the ladder / the tower
+  const dist = (a, b) => Math.hypot(b.x - a.x, b.z - a.z, b.y - a.y);
+  const walk = (a, b, h1, h0 = null) => ({ a, b, pose: "walk", h0, h1, secs: Math.max(0.35, dist(a, b) / 1.7) });
+  const climb = (a, b, speed) => ({ a, b, pose: "climb", h0: wall, h1: wall, secs: dist(a, b) / speed });
+  let segs;
+  if (up) {
+    const here = { x: player.position.x, z: player.position.z, y: player.position.y - (G.jumpY || 0) };
+    segs = [walk(here, foot, wall), walk(foot, on, wall, wall), climb(on, onTop, CLIMB_UP), walk(onTop, inn, wall, wall), walk(inn, ctr, wall, wall)];
+  } else {
+    segs = [walk(ctr, inn, null), walk(inn, onTop, wall), climb(onTop, on, CLIMB_DOWN)];
+    G.lookout = null;
+  }
+  G.climb = { up, segs, i: 0, t: 0, head: player.rotation.y, y0, yT, lastRung: -1 };
+  if (G.vel) G.vel.x = G.vel.z = 0;
+}
+function cancelClimb() { // hit on the ladder: you let go and are on the ground at the foot of the tower
+  const c = G.climb, L = ZN.lookoutTop; if (!c) return;
+  const w = L && L.at(L.ladder.x, L.ladder.zFoot);
+  if (w) player.position.set(w.x, islandHeight(w.x, w.z), w.z);
+  G.climb = null; G.climbPose = null; G.lookout = null;
+}
+function stepClimb(dt) {
+  const c = G.climb, L = ZN.lookoutTop;
+  if (!c || !L) { G.climb = null; return { sprinting: false, resting: true, sitting: false }; }
+  let seg = c.segs[c.i];
+  c.t += dt;
+  while (seg && c.t >= seg.secs) { c.t -= seg.secs; c.i++; seg = c.segs[c.i]; }
+  if (!seg) { // arrived
+    const last = c.segs[c.segs.length - 1].b;
+    player.position.set(last.x, last.y, last.z);
+    if (c.up) { G.lookout = { x: last.x, y: last.y, z: last.z }; if (L.onTop) L.onTop(); }
+    G.climb = null; G.climbPose = null;
+    return { sprinting: false, resting: true, sitting: false };
+  }
+  const u = Math.min(1, c.t / seg.secs), e = seg.pose === "climb" ? u : u * u * (3 - 2 * u); // steady on the ladder, eased when walking
+  const x = seg.a.x + (seg.b.x - seg.a.x) * e, y = seg.a.y + (seg.b.y - seg.a.y) * e, z = seg.a.z + (seg.b.z - seg.a.z) * e;
+  player.position.set(x, y, z);
+  const move = Math.hypot(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
+  const hMove = move > 0.05 ? Math.atan2(seg.b.x - seg.a.x, seg.b.z - seg.a.z) : c.head;
+  const h0 = seg.h0 === null ? hMove : seg.h0, h1 = seg.h1 === null ? hMove : seg.h1;
+  c.head = h0 + wrapPi(h1 - h0) * Math.min(1, u * 1.6); // turns in the first part of the segment
+  G.relYaw = wrapPi(c.head - G.yaw);
+  const onLadder = seg.pose === "climb";
+  if (onLadder) G.yaw += wrapPi(c.head - G.yaw) * (1 - Math.exp(-2.5 * dt)); // the camera swings behind you, looking at the ladder
+  const phase = (y - c.y0) / CLIMB_RUNG * Math.PI; // one limb per rung
+  const cp = G.climbPose || (G.climbPose = { phase: 0, amt: 0 });
+  cp.phase = phase; cp.amt += ((onLadder ? 1 : 0) - cp.amt) * (1 - Math.exp(-12 * dt));
+  if (onLadder) { const r = Math.floor(phase / Math.PI); if (r !== c.lastRung) { c.lastRung = r; playNoiseBurst({ duration: 0.07, filterType: "bandpass", freq: 600 + Math.random() * 200, q: 1.2, gain: 0.07 }); } } // a hand / foot taps the wood
+  const curTpl = characterTemplates[attachedCharacterKey];
+  if (playerMixer && curTpl && curTpl.acts) {
+    setLocomotion(curTpl, onLadder ? "idle" : "walk", onLadder ? 0 : 1.7);
+    playerMixer.update(dt);
+    updateLocomotionFx(curTpl, dt);
+    applyJumpPose(curTpl, dt);
+  } else if (playerMixer) {
+    playerMixer.update(dt);
+  } else if (player.userData.legL) { // the plain stand-in character: legs and arms swing
+    const sw = Math.sin(phase) * (onLadder ? 0.9 : 0.5);
+    player.userData.legL.rotation.x = sw; player.userData.legR.rotation.x = -sw; player.userData.armL.rotation.x = -sw; player.userData.armR.rotation.x = sw;
+  }
+  return { sprinting: false, resting: false, sitting: false };
 }
 // Weapon panel: current weapon + rounds, red at 0, craft hint when unarmed, and a 4s "how to attack" line on pickup.
 const wpnPanel = document.getElementById("gunIndicator");
@@ -3662,7 +3841,7 @@ function updateHud() {
     const ex = boatSpot.pos.x - player.position.x, ez = boatSpot.pos.z - player.position.z;
     exitLine = "  \u00b7  \u{1F6A9} Exit: " + Math.round(Math.hypot(ex, ez)) + " m " + EX_SECTORS[sectorOf(bearingOf(ex, ez))];
   }
-  document.getElementById("relics").textContent = "Parts " + v.artifactsFound + "/" + v.artifactsTotal + "  \u00b7  \u26FD Fuel " + (v.hasFuel ? "\u2713" : "0/1") + exitLine;
+  document.getElementById("relics").textContent = "Parts " + v.artifactsFound + "/" + v.artifactsTotal + "  \u00b7  " + (isBoatMap() ? "\u{1F6E2} " + B.vehicle.boatText.fuelWord + " " : "\u26FD Fuel ") + (v.hasFuel ? "\u2713" : "0/1") + exitLine;
   updateHeldWeapon(v);
   updateWeaponPanel(v);
   updatePartsPanel();
@@ -3991,26 +4170,40 @@ function isNearAnyShelter() {
   }
   return false;
 }
+function takeGun(gp) {
+  send({ type: "action", action: { type: "pickup_gun" } });
+  pickupFx(gp.pos.x, gp.pos.y, gp.pos.z, FX_COLORS.gun);
+  rememberCarried("gun", gp.mesh, null);
+  scene.remove(gp.mesh);
+  if (gunPickup === gp) gunPickup = null;
+  if (G.nearGun === gp) G.nearGun = null;
+  sfxPickup();
+}
+function takeAmmoItem(ab) {
+  if (ab.onTake && ab.onTake() === false) return; // hidden pickups (Bane, spade, torch) have their own action; false = not taken yet (e.g. still digging)
+  if (!ab.onTake) send({ type: "action", action: { type: "pickup_ammo", amount: ab.amount || 5 } });
+  pickupFx(ab.pos.x, ab.pos.y, ab.pos.z, FX_COLORS.ammo);
+  softHide(ab.mesh);
+  ab.taken = true;
+  if (ab.carryKey) rememberCarried(ab.carryKey, ab.mesh, ab);
+  if (G.nearAmmo === ab) G.nearAmmo = null;
+  sfxPickup();
+}
 function triggerInteract() {
+  if (G.climb) return; // busy climbing
+  if (G.lookout) { toggleLookout(); return; } // on top of the watchtower: E climbs down
   if (G.nearArtifact) {
     send({ type: "action", action: { type: "find_artifact", id: G.nearArtifact.id } });
     pickupFx(G.nearArtifact.pos.x, G.nearArtifact.pos.y, G.nearArtifact.pos.z, FX_COLORS.part);
     sfxPickup();
   } else if (G.nearGun) {
-    send({ type: "action", action: { type: "pickup_gun" } });
-    pickupFx(gunPickup.pos.x, gunPickup.pos.y, gunPickup.pos.z, FX_COLORS.gun);
-    scene.remove(gunPickup.mesh);
-    gunPickup = null;
-    G.nearGun = null;
-    sfxPickup();
+    const gp = G.nearGun;
+    if (carryBlock("weapon")) { openSwap("weapon", "flare gun", () => takeGun(gp)); sfxDenied(); return; } // already carrying the most weapons the backpack allows
+    takeGun(gp);
   } else if (G.nearAmmo) {
-    if (G.nearAmmo.onTake && G.nearAmmo.onTake() === false) return; // hidden pickups (Bane, spade, torch) have their own action; false = not taken yet (e.g. still digging)
-    if (!G.nearAmmo.onTake) send({ type: "action", action: { type: "pickup_ammo", amount: G.nearAmmo.amount || 5 } });
-    pickupFx(G.nearAmmo.pos.x, G.nearAmmo.pos.y, G.nearAmmo.pos.z, FX_COLORS.ammo);
-    softHide(G.nearAmmo.mesh);
-    G.nearAmmo.taken = true;
-    G.nearAmmo = null;
-    sfxPickup();
+    const ab = G.nearAmmo;
+    if (ab.carry && carryBlock(ab.carry)) { openSwap(ab.carry, CARRY_DEFS[ab.carryKey].name.toLowerCase(), () => takeAmmoItem(ab)); sfxDenied(); return; } // weapon / light limit: swap or leave it
+    takeAmmoItem(ab);
   } else if (G.nearBoat) {
     startDrive();
   } else if (G.nearBoatSpot) {
@@ -4053,8 +4246,8 @@ function triggerBuild() {
   }
   if (G.nearBoatSpot) {
     const total = G.view ? G.view.artifactsTotal : 5, found = G.view ? G.view.artifactsFound : 0;
-    if (found < total) { showHint(B.vehicle.text.needParts + " (" + found + "/" + total + ")."); sfxDenied(); return; }
-    if (!(G.view && G.view.hasFuel)) { showHint(B.vehicle.text.needFuel); sfxDenied(); return; }
+    if (found < total) { showHint(vehicleText("needParts") + " (" + found + "/" + total + ")."); sfxDenied(); return; }
+    if (!(G.view && G.view.hasFuel)) { showHint(vehicleText("needFuel")); sfxDenied(); return; }
     send({ type: "action", action: { type: "build_boat" } });
     sfxBuild();
   }
@@ -4169,16 +4362,225 @@ function buildSafeLand(g, zc, R) {
   add(new THREE.BoxGeometry(2.4, 1.3, 0.05), new THREE.MeshBasicMaterial({ color: 0x4bd0ff }), -R * 0.25 + 1.2, 6.4, zc + 5);
   add(new THREE.CylinderGeometry(0.06, 0.06, 7, 6), trunk, -R * 0.25, 3.5, zc + 5);
 }
+// ── The boat (Lost Civilization): the 8 parts go onto the hull, then you sail it over open water to another land ──────────────────────────
+const isBoatMap = () => B.vehicle.boatMaps.includes(G.map);
+const vehicleText = (key) => (isBoatMap() && B.vehicle.boatText[key]) || B.vehicle.text[key];
+// built = false: the bare hull on the beach (ribs and keel; the parts show up on it as you find them); true: the finished boat.
+// It has the same part groups as the car (battery, engine, wheels, spare, fuel, starter, can, plugs, steering, toolkit) so refreshCarParts() fills it.
+function buildEscapeBoat(built) {
+  const g = new THREE.Group(), U = { wheelSpin: [], groups: {}, oarL: null, oarR: null, seat: null };
+  const M = (c, r = 0.85, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+  const woodD = M(0x4a321c, 0.9), woodM = M(0x6e5133, 0.9), woodL = M(0x9a7a50, 0.85), iron = M(0x3a3d42, 0.5, 0.7), cord = M(0xb59a68, 0.95), tar = M(0x1a1612, 0.6);
+  const add = (geo, mat, x, y, z, parent) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; (parent || g).add(o); return o; };
+  const box = (w, h, d) => new THREE.BoxGeometry(w, h, d), cyl = (r, h, s) => new THREE.CylinderGeometry(r, r, h, s || 8);
+  // the hull: a clinker-style rowing boat, stern at z = -2.5 and a pointed bow at z = +2.9. t = 0 (stern) .. 1 (bow), v = 0 (keel) .. 1 (gunwale)
+  const LEN = 5.4, Z0 = -2.5, T = (t) => Z0 + t * LEN;
+  const half = (t) => 0.92 * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.8)), 0.55) + 0.36 * Math.pow(1 - t, 3);
+  const topY = (t) => 1.0 + 0.32 * Math.pow(t, 3) + 0.08 * Math.pow(1 - t, 2), keelY = (t) => 0.12 + 0.3 * Math.pow(t, 4);
+  const sec = (t, v) => { const h = half(t), yk = keelY(t), yt = topY(t); return { x: h * Math.sin(v * Math.PI / 2 * 0.98), y: yk + (yt - yk) * (1 - Math.cos(v * Math.PI / 2)) }; };
+  const NT = 20, NS = 6, tones = [0x7a5a3a, 0x6a4c30, 0x85653d, 0x5f4429, 0x7a5a3a, 0x6a4c30];
+  const hullGeo = (() => { // planks (strakes) as coloured strips, flat shaded
+    const pos = [], col = [], c = new THREE.Color();
+    for (const sd of [-1, 1]) for (let j = 0; j < NS; j++) for (let i = 0; i < NT; i++) {
+      const t0 = i / NT, t1 = (i + 1) / NT, v0 = j / NS, v1 = (j + 1) / NS;
+      const P = (t, v) => { const q = sec(t, v); return [sd * q.x, q.y, T(t)]; };
+      const a = P(t0, v0), b = P(t1, v0), d = P(t1, v1), e = P(t0, v1);
+      const tone = new THREE.Color(tones[j]).multiplyScalar(0.9 + ((i * 7 + j * 3) % 5) * 0.04);
+      for (const p of [a, b, d, a, d, e]) { pos.push(p[0], p[1], p[2]); c.copy(tone); col.push(c.r, c.g, c.b); }
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
+    return geo;
+  })();
+  const hullMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide, flatShading: true });
+  const hull = new THREE.Group(); // planks + transom + stem post
+  { const m = new THREE.Mesh(hullGeo, hullMat); m.castShadow = true; hull.add(m); }
+  add(box(0.8, topY(0) - keelY(0), 0.08), woodM, 0, (topY(0) + keelY(0)) / 2, Z0 - 0.02, hull);
+  add(box(0.1, topY(1) - keelY(1) + 0.25, 0.14), woodD, 0, (topY(1) + keelY(1)) / 2 + 0.1, T(1) - 0.03, hull).rotation.x = -0.12;
+  const railPts = (sd) => { const p = []; for (let i = 0; i <= 16; i++) { const t = i / 16; p.push(new THREE.Vector3(sd * half(t), topY(t) + 0.02, T(t))); } return p; };
+  for (const sd of [-1, 1]) { const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPts(sd)), 24, 0.045, 6), woodD); m.castShadow = true; hull.add(m); }
+  // the thwarts (seat planks): the middle one is a part (the rower sits on it)
+  const thwartAt = (t, parent) => { const w = 2 * half(t) - 0.02, y = topY(t) - 0.34, o = add(box(w, 0.05, 0.3), woodL, 0, y, T(t), parent); for (const sd of [-1, 1]) add(box(0.07, 0.24, 0.07), woodM, sd * (w / 2 - 0.1), y - 0.12, T(t), parent); return o; };
+  const T_ROW = 0.5;
+  if (built) { g.add(hull); thwartAt(0.26, g); thwartAt(0.74, g); } else {
+    // the bare frame on trestles: ribs only; the planks (part), the keel beam (part) and the rest appear as the parts are found
+    for (let i = 1; i < 10; i++) {
+      const t = i / 10, pts = [];
+      for (let k = -6; k <= 6; k++) { const q = sec(t, Math.abs(k) / 6); pts.push(new THREE.Vector3(Math.sign(k) * q.x, q.y, T(t))); }
+      const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 14, 0.032, 5), woodM); m.castShadow = true; g.add(m);
+    }
+    for (const t of [0.22, 0.74]) { add(box(1.7, 0.1, 0.16), woodD, 0, 0.02, T(t)); for (const sd of [-1, 1]) add(box(0.1, 0.55, 0.1), woodD, sd * 0.55, -0.22, T(t)).rotation.z = sd * 0.25; }
+  }
+  const G_ = (name) => { const gr = new THREE.Group(); g.add(gr); U.groups[name] = gr; return gr; };
+  // part 0 / 1: the oars, resting in their oarlocks; they swing while rowing (updateSail)
+  const lockT = T_ROW, lockY = topY(T_ROW) + 0.03, lockX = half(T_ROW) + 0.02;
+  const oar = (name, sg) => {
+    const gr = G_(name); gr.position.set(sg * lockX, lockY, T(lockT) + 0.05);
+    add(cyl(0.032, 2.9, 8), woodM, sg * 0.75, 0, 0, gr).rotation.z = Math.PI / 2;     // shaft from the grip (inboard) to the blade (outboard)
+    add(box(0.7, 0.035, 0.19), woodL, sg * 2.25, 0, 0, gr);                              // the blade
+    add(cyl(0.05, 0.28, 8), woodD, -sg * 0.55, 0, 0, gr).rotation.z = Math.PI / 2;      // the grip
+    add(cyl(0.045, 0.1, 8), cord, sg * 0.0, 0, 0, gr).rotation.z = Math.PI / 2;         // the leather where it rubs in the lock
+    return gr;
+  };
+  U.oarL = oar("battery", 1); U.oarR = oar("engine", -1);
+  // part 2: the two oarlocks (iron U on a pin, bolted to the gunwale)
+  for (const [name, sg] of [["wheels", 1], ["spare", -1]]) {
+    const gr = G_(name);
+    add(cyl(0.02, 0.2, 6), iron, sg * lockX, lockY + 0.02, T(lockT) + 0.05, gr);
+    add(new THREE.TorusGeometry(0.075, 0.015, 6, 12, Math.PI), iron, sg * lockX, lockY + 0.17, T(lockT) + 0.05, gr).rotation.y = Math.PI / 2;
+    add(box(0.1, 0.03, 0.14), iron, sg * lockX, lockY - 0.01, T(lockT) + 0.05, gr);
+  }
+  // part 3: the hull planks (the whole planking: until it is found you only see the ribs)
+  { const gr = G_("fuel"); if (!built) gr.add(hull); }
+  // part 4: the keel beam, along the bottom
+  { const gr = G_("starter"); if (!built) for (let i = 0; i < 8; i++) { const t0 = i / 8, t1 = (i + 1) / 8, a = T(t0), b = T(t1), y0 = keelY(t0) - 0.02, y1 = keelY(t1) - 0.02; const seg = add(box(0.14, 0.12, Math.hypot(b - a, y1 - y0) + 0.02), woodD, 0, (y0 + y1) / 2, (a + b) / 2, gr); seg.rotation.x = -Math.atan2(y1 - y0, b - a); } }
+  // part 5: the mooring rope: coiled on the floor at the bow, one end made fast to the stem
+  { const gr = G_("plugs"); for (let i = 0; i < 3; i++) add(new THREE.TorusGeometry(0.2 - i * 0.015, 0.04, 6, 16), cord, 0.15, keelY(0.85) + 0.18 + i * 0.07, T(0.85), gr).rotation.x = Math.PI / 2; add(cyl(0.025, 0.7, 6), cord, 0.15, keelY(0.9) + 0.45, T(0.96), gr).rotation.x = 0.6; }
+  // part 6: the seat plank (the rower's thwart)
+  { const gr = G_("steering"); thwartAt(T_ROW, gr); U.seat = { t: T_ROW, y: topY(T_ROW) - 0.34 + 0.05, z: T(T_ROW) }; }
+  // part 7: the caulking kit: a mallet and a wad of oakum at the stern
+  { const gr = G_("toolkit"); add(cyl(0.022, 0.4, 6), woodM, -0.25, keelY(0.15) + 0.12, T(0.15), gr).rotation.set(0, 0.5, Math.PI / 2.6); add(box(0.12, 0.12, 0.09), woodD, -0.42, keelY(0.15) + 0.22, T(0.15) + 0.04, gr); add(new THREE.IcosahedronGeometry(0.1, 0), M(0xc9b88a, 1), -0.05, keelY(0.15) + 0.12, T(0.12), gr); }
+  // the can of pitch (found in the cave): a tar bucket with a brush
+  { const gr = G_("can"); add(cyl(0.16, 0.26, 12), tar, 0.45, keelY(0.2) + 0.18, T(0.18), gr); add(new THREE.TorusGeometry(0.155, 0.014, 5, 12), iron, 0.45, keelY(0.2) + 0.32, T(0.18), gr).rotation.x = Math.PI / 2; add(cyl(0.012, 0.35, 5), woodM, 0.5, keelY(0.2) + 0.42, T(0.18), gr).rotation.z = 0.5; }
+  if (built) for (const k in U.groups) U.groups[k].visible = true; else for (const k in U.groups) U.groups[k].visible = false;
+  g.userData.car = U; // same slot as the car: refreshCarParts() and the drive code read it
+  g.rotation.order = "YXZ";
+  return g;
+}
+// the sea route: open water out to a different land. g sits at the world origin so its pieces use world coordinates.
+function buildSeaRoute(pos) {
+  const S = B.vehicle.sea, dir = new THREE.Vector3(pos.x, 0, pos.z);
+  if (dir.lengthSq() < 0.01) dir.set(0, 0, 1); else dir.normalize();
+  const g = new THREE.Group(), R = S.landRadius;
+  const center = new THREE.Vector3(pos.x + dir.x * S.distance, 0, pos.z + dir.z * S.distance);
+  // the ocean plane stops 350 m from the middle: more sea out beyond it (the far island is out there)
+  const ring = new THREE.Mesh(new THREE.RingGeometry(330, 1100, 72, 1), new THREE.MeshStandardMaterial({ color: 0x1c5c86, transparent: true, opacity: 0.88, roughness: 0.35 }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = -0.37; g.add(ring);
+  const pier = buildHarborIsland(g, center, R, dir);
+  scene.add(g);
+  return { group: g, sea: true, dir, start: pos.clone(), center, radius: R, length: S.distance, pierTip: pier.tip, land: pier.land };
+}
+// the far island: snow, dark rock, pines, a red and white lighthouse and a wooden pier on the side you arrive from. Nothing like the palm island.
+function buildHarborIsland(g, c, R, dir) {
+  const M = (col, r = 1) => new THREE.MeshStandardMaterial({ color: col, roughness: r, flatShading: true });
+  const snow = M(0xe9eff5), rockD = M(0x58636f), rockL = M(0x8793a0), pine = M(0x2a5a48), wood = M(0x6b4a2f), plank = M(0x8a6a44), red = M(0xc4372b), white = M(0xf1ede2), ice = M(0xbfe3f2, 0.4);
+  const add = (geo, mat, x, y, z, parent) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; (parent || g).add(o); return o; };
+  let sd = 4177; const rr = () => ((sd = (Math.imul(sd, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
+  const side = new THREE.Vector3(-dir.z, 0, dir.x); // across the route
+  add(new THREE.CylinderGeometry(R * 1.05, R * 1.3, 5, 36), rockD, c.x, -2.9, c.z);          // dark rock under the waterline
+  add(new THREE.CylinderGeometry(R * 0.9, R * 1.04, 2.4, 36), snow, c.x, 0.1, c.z);          // the snowy shore, top at y = 1.3
+  const hill = add(new THREE.ConeGeometry(R * 0.55, 11, 7), rockL, c.x + dir.x * R * 0.25, 6.5, c.z + dir.z * R * 0.25); hill.rotation.y = 0.4;
+  add(new THREE.ConeGeometry(R * 0.28, 4.2, 7), snow, c.x + dir.x * R * 0.25, 10.4, c.z + dir.z * R * 0.25).rotation.y = 0.4; // snow cap
+  for (let i = 0; i < 26; i++) { // pines with snow on top, everywhere except the landing side
+    const a = rr() * Math.PI * 2, rad = R * (0.25 + rr() * 0.62), x = c.x + Math.cos(a) * rad, z = c.z + Math.sin(a) * rad;
+    if ((x - c.x) * -dir.x + (z - c.z) * -dir.z > R * 0.45) continue; // keep the approach side open
+    const h = 3.2 + rr() * 2.6;
+    add(new THREE.CylinderGeometry(0.14, 0.2, 1.2, 6), wood, x, 1.9, z);
+    add(new THREE.ConeGeometry(1.25, h, 7), pine, x, 1.4 + h / 2 + 0.6, z);
+    add(new THREE.ConeGeometry(0.75, h * 0.45, 7), snow, x, 1.4 + h + 0.35, z);
+  }
+  for (let i = 0; i < 12; i++) { const a = rr() * Math.PI * 2, rad = R * (0.35 + rr() * 0.6); add(new THREE.IcosahedronGeometry(0.6 + rr() * 1.1, 0), i % 3 ? rockL : ice, c.x + Math.cos(a) * rad, 1.5, c.z + Math.sin(a) * rad).rotation.set(i, i * 2, 0); } // rocks and ice
+  // the lighthouse, on the left of the landing as you arrive
+  const lx = c.x + side.x * R * 0.42 - dir.x * R * 0.2, lz = c.z + side.z * R * 0.42 - dir.z * R * 0.2;
+  for (let i = 0; i < 6; i++) add(new THREE.CylinderGeometry(1.45 - i * 0.1, 1.55 - i * 0.1, 2.4, 14), i % 2 ? white : red, lx, 2.5 + i * 2.4, lz);
+  add(new THREE.CylinderGeometry(1.7, 1.55, 0.4, 14), rockD, lx, 2.5 + 6 * 2.4 - 0.9, lz);
+  const lamp = add(new THREE.SphereGeometry(0.9, 12, 10), new THREE.MeshBasicMaterial({ color: 0xfff1c0 }), lx, 2.5 + 6 * 2.4 + 0.4, lz);
+  add(new THREE.ConeGeometry(1.3, 1.2, 12), red, lx, 2.5 + 6 * 2.4 + 1.8, lz);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 80, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  beam.position.set(lx, 40, lz); g.add(beam); // a light you can see from the beach
+  // the pier: planks and posts reaching out to sea on the side the boat comes from
+  const land = new THREE.Vector3(c.x - dir.x * (R * 0.95), 0, c.z - dir.z * (R * 0.95)), tip = new THREE.Vector3(c.x - dir.x * (R + 14), 0, c.z - dir.z * (R + 14));
+  const len = land.distanceTo(tip) + 6, mid = land.clone().add(tip).multiplyScalar(0.5), yaw = Math.atan2(dir.x, dir.z);
+  const pierG = new THREE.Group(); pierG.position.set(mid.x, 0, mid.z); pierG.rotation.y = yaw; g.add(pierG);
+  add(new THREE.BoxGeometry(3.2, 0.25, len), plank, 0, 0.55, 0, pierG);
+  for (let z = -len / 2 + 1; z <= len / 2; z += 3.2) for (const s of [-1, 1]) {
+    add(new THREE.BoxGeometry(0.28, 3.4, 0.28), wood, s * 1.5, -0.6, z, pierG);
+    if (((z + len) | 0) % 2 === 0) { add(new THREE.BoxGeometry(0.1, 1.6, 0.1), wood, s * 1.5, 1.7, z, pierG); add(new THREE.SphereGeometry(0.18, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2a0 }), s * 1.5, 2.6, z, pierG); }
+  }
+  return { tip: new THREE.Vector3(tip.x, 0, tip.z), land };
+}
+// rowing: W / S pull forward / back on the oars, A / D turn. The boat is free on the water; the island's shore and the far island stop it.
+function startSail(br) {
+  const sp = boatSpot.pos;
+  let wx = sp.x, wz = sp.z; // the first point out in deep water, straight out from the boat
+  for (let i = 0; i < 90; i++) { wx = sp.x + br.dir.x * i; wz = sp.z + br.dir.z * i; if (islandHeight(wx, wz) < -0.65) break; }
+  Object.assign(DRV, { sail: true, x: sp.x, z: sp.z, h: Math.atan2(br.dir.x, br.dir.z), launchT: 0, launchFrom: { x: sp.x, z: sp.z }, launchTo: { x: wx, z: wz }, wake: 0, hintAt: 0, rollK: 0, row: 0, rowAmt: 0, lastCatch: 0 });
+  G.rowPose = { phase: 0, amt: 0 };
+  if (player) player.visible = true; // you sit on the middle seat and row
+  sfxBuild();
+}
+function updateSail(dt, br) {
+  const S = B.vehicle.sea, V = S, k = G.keys, boat = boatSpot.boat, U = boat.userData.car, tNow = performance.now() / 1000;
+  let fwd = k["w"] || k["arrowup"], back = k["s"] || k["arrowdown"], steer = (k["d"] || k["arrowright"] ? 1 : 0) - (k["a"] || k["arrowleft"] ? 1 : 0);
+  if (isTouch) { if (-joystickVec.y > 0.3) fwd = true; if (-joystickVec.y < -0.3) back = true; if (Math.abs(joystickVec.x) > 0.2) steer = Math.sign(joystickVec.x); }
+  const toTip = Math.hypot(br.pierTip.x - DRV.x, br.pierTip.z - DRV.z);
+  const launching = DRV.launchT < S.launchSecs;
+  const arriving = !DRV.done && !launching && toTip < 16; // close to the pier: you ship the oars and glide in
+  if (launching) { // the boat slides down the beach into the water
+    DRV.launchT += dt; const u = Math.min(1, DRV.launchT / S.launchSecs), e = u * u * (3 - 2 * u);
+    DRV.x = DRV.launchFrom.x + (DRV.launchTo.x - DRV.launchFrom.x) * e; DRV.z = DRV.launchFrom.z + (DRV.launchTo.z - DRV.launchFrom.z) * e; DRV.v = 1.5 + 2.5 * e;
+    if (u > 0.55 && DRV.launchT - dt <= S.launchSecs * 0.55) playNoiseBurst({ duration: 0.6, filterType: "lowpass", freq: 1400, q: 0.5, gain: 0.3 });
+  } else {
+    if (arriving) { fwd = false; back = false; steer = 0; DRV.v = Math.max(0, DRV.v - 1.6 * dt); }
+    if (fwd) DRV.v += V.accel * dt; else if (back) DRV.v -= V.brake * dt; else DRV.v -= Math.sign(DRV.v) * Math.min(Math.abs(DRV.v), 0.7 * dt); // the water drags a little
+    DRV.v = THREE.MathUtils.clamp(DRV.v, -2.2, V.maxSpeed);
+    DRV.h -= steer * V.turn * THREE.MathUtils.clamp(0.35 + Math.abs(DRV.v) / 3, 0, 1) * dt; // D = right = a smaller heading (+Z is forward, +X is to the left); you can turn on the spot with one oar
+    const px = DRV.x, pz = DRV.z;
+    DRV.x += Math.sin(DRV.h) * DRV.v * dt; DRV.z += Math.cos(DRV.h) * DRV.v * dt;
+    const now = performance.now(), say = (t) => { if (now > DRV.hintAt) { DRV.hintAt = now + 2600; showHint(t); sfxDenied(); } };
+    if (islandHeight(DRV.x, DRV.z) > -0.55) { DRV.x = px; DRV.z = pz; if (DRV.v > 2) DRV.shake = 0.3; DRV.v = -Math.abs(DRV.v) * 0.3; say(B.vehicle.boatText.land); } // the shore of the home island
+    const cx = DRV.x - br.center.x, cz = DRV.z - br.center.z, cd = Math.hypot(cx, cz), lim = br.radius + 3;
+    if (cd < lim && toTip > 7) { const nx = cx / (cd || 1), nz = cz / (cd || 1); DRV.x = br.center.x + nx * lim; DRV.z = br.center.z + nz * lim; if (DRV.v > 2) DRV.shake = 0.3; DRV.v *= 0.5; say(B.vehicle.boatText.island); } // the far island's rocks (the pier side stays open)
+    const ax = DRV.x - br.start.x, az = DRV.z - br.start.z, along = ax * br.dir.x + az * br.dir.z, side = ax * -br.dir.z + az * br.dir.x;
+    if (Math.abs(side) > V.half || along > br.length + br.radius + 90) { // the open sea beyond the route: you are turned back
+      const kx = Math.max(-V.half, Math.min(V.half, side)), ka = Math.min(along, br.length + br.radius + 90);
+      DRV.x = br.start.x + br.dir.x * ka + -br.dir.z * kx; DRV.z = br.start.z + br.dir.z * ka + br.dir.x * kx; DRV.v *= 0.6; say(B.vehicle.boatText.sea);
+    }
+  }
+  // the stroke: the phase runs while you pull (forwards for W, backwards for S); the oars rest raised otherwise
+  const pulling = !launching && !arriving && (fwd || back || Math.abs(steer) > 0);
+  DRV.rowAmt += ((pulling ? 1 : 0) - DRV.rowAmt) * Math.min(1, dt * 5);
+  if (pulling) DRV.row += dt * Math.PI * 2 * 0.75 * (back && !fwd ? -0.8 : 1);
+  const ph = DRV.row, th = 0.5 * Math.cos(ph) * DRV.rowAmt + 0.15 * (1 - DRV.rowAmt), al = (0.22 * Math.sin(ph)) * DRV.rowAmt + 0.14 * (1 - DRV.rowAmt);
+  if (U && U.oarL) { U.oarL.rotation.set(0, th, al); U.oarR.rotation.set(0, -th, -al); }
+  if (pulling) { const c = Math.floor((ph - Math.PI / 2) / (Math.PI * 2)); if (c !== DRV.lastCatch) { DRV.lastCatch = c; // the blades dip: a splash and a creak
+    playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 900, q: 0.5, gain: 0.14 });
+    const cs = Math.cos(DRV.h), sn = Math.sin(DRV.h); for (const sg of [1, -1]) burst(DRV.x + (-cs * sg) * 2.3 + sn * -0.3, -0.3, DRV.z + (sn * sg) * 2.3 + cs * -0.3, 0xdff6ff, 2); } }
+  const sink = -0.73, bob = Math.sin(tNow * 1.5) * 0.06 + Math.sin(tNow * 2.6 + 1) * 0.03;
+  const rollTo = launching ? 0 : -steer * 0.07 * THREE.MathUtils.clamp(0.4 + DRV.v / V.maxSpeed, 0, 1);
+  DRV.rollK += (rollTo - DRV.rollK) * Math.min(1, dt * 2.5);
+  const y = launching ? THREE.MathUtils.lerp(boatSpot.pos.y + 0.15, sink, THREE.MathUtils.clamp(DRV.launchT / S.launchSecs * 1.4, 0, 1)) + bob : sink + bob;
+  boat.visible = true; boatSpot.frame.visible = false;
+  boat.position.set(DRV.x, y, DRV.z);
+  boat.rotation.set(-THREE.MathUtils.clamp(DRV.v / V.maxSpeed, 0, 1) * 0.03 + Math.sin(tNow * 1.7) * 0.012, DRV.h, DRV.rollK + Math.sin(tNow * 1.2) * 0.025);
+  const fx_ = Math.sin(DRV.h), fz_ = Math.cos(DRV.h);
+  // you: sitting on the middle seat, facing the stern, pulling the oars
+  if (player && U && U.seat) {
+    const sx = 0, sz = U.seat.z + 0.02, c = Math.cos(DRV.h), s = Math.sin(DRV.h);
+    player.position.set(DRV.x + sx * c + sz * s, y + 0.5, DRV.z - sx * s + sz * c);
+    player.rotation.set(0, DRV.h + Math.PI, 0);
+    G.rowPose.phase = ph; G.rowPose.amt = DRV.rowAmt * 0.8 + 0.2;
+    const curTpl = characterTemplates[attachedCharacterKey];
+    if (playerMixer && curTpl && curTpl.acts) { setLocomotion(curTpl, "idle", 0); playerMixer.update(dt); updateLocomotionFx(curTpl, dt); applyJumpPose(curTpl, dt); }
+    else if (playerMixer) playerMixer.update(dt);
+  }
+  DRV.wake -= dt; if (DRV.wake <= 0 && Math.abs(DRV.v) > 1.0) { DRV.wake = 0.12; burst(DRV.x - fx_ * 2.9, -0.3, DRV.z - fz_ * 2.9, 0xdff6ff, 1); if (DRV.v > 4.5) burst(DRV.x + fx_ * 2.9, -0.3, DRV.z + fz_ * 2.9, 0xffffff, 1); } // the wake and a little bow spray
+  camera.position.set(DRV.x - fx_ * 9.5, y + 4.0, DRV.z - fz_ * 9.5); camera.lookAt(DRV.x + fx_ * 6, y + 1.2, DRV.z + fz_ * 6);
+  if (DRV.shake > 0) { DRV.shake = Math.max(0, DRV.shake - dt); const a = DRV.shake * 1.0; camera.position.x += (Math.random() - 0.5) * a; camera.position.y += (Math.random() - 0.5) * a; }
+  const fov = 62 + Math.abs(DRV.v) * 0.3; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
+  if (!DRV.done && !launching && toTip < S.mooredAt && DRV.v <= 0.5) finishEscape(); // tied up at the pier: you made it
+}
 // driving out: W / S accelerate and brake, A / D steer, along the causeway to the gate
 const DRV = { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: 62, shake: 0 };
 function startDrive() {
   if (!boatSpot || !boatSpot.bridge || G.escaping) return;
   G.escaping = true; G.driving = true; Object.assign(DRV, { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: camera.fov, shake: 0 });
   if (player) player.visible = false; if (boatSpot.pillar) boatSpot.pillar.visible = false; // the exit light would blind the camera
-  showHint(B.vehicle.text.drive); sfxBuild();
+  showHint(vehicleText("drive")); sfxBuild();
+  if (boatSpot.bridge.sea) startSail(boatSpot.bridge);
 }
 function updateDrive(dt) {
   const br = boatSpot && boatSpot.bridge; if (!br) { G.escaping = false; G.driving = false; return; }
+  if (br.sea) return updateSail(dt, br); // the boat: open water instead of the causeway
   const V = B.vehicle, k = G.keys, car = boatSpot.boat, d = br.dir;
   let fwd = k["w"] || k["arrowup"], back = k["s"] || k["arrowdown"], steer = (k["d"] || k["arrowright"] ? 1 : 0) - (k["a"] || k["arrowleft"] ? 1 : 0);
   if (isTouch) { if (-joystickVec.y > 0.3) fwd = true; if (-joystickVec.y < -0.3) back = true; if (Math.abs(joystickVec.x) > 0.2) steer = Math.sign(joystickVec.x); }
@@ -4236,6 +4638,7 @@ function finishEscape() {
   DRV.done = true; pulseHitFlash(0.35, 900); stopCarEngine(); sfxEscape();
   document.body.classList.add("ending"); // the HUD panels fade away behind the message
   const el = document.getElementById("escapeBanner"); if (el) el.classList.add("show");
+  { const sub = el && el.querySelector("p"); if (sub) sub.textContent = isBoatMap() ? B.vehicle.boatText.escapedSub : "Safe at last."; }
   setTimeout(() => {
     send({ type: "action", action: { type: "board_boat" } });
     setTimeout(() => { // the server did not end the game: try once more, then bring you back to the car (so the game can never hang on the road)
@@ -4251,8 +4654,9 @@ function finishEscape() {
   }, 2600);
 }
 function endDrive() {
-  G.escaping = false; G.driving = false; stopCarEngine(); camera.fov = DRV.fov; camera.updateProjectionMatrix();
-  if (boatSpot) { boatSpot.boat.position.copy(boatSpot.pos); boatSpot.boat.rotation.y = 0; if (player) player.position.set(boatSpot.pos.x + 3, islandHeight(boatSpot.pos.x + 3, boatSpot.pos.z), boatSpot.pos.z); }
+  G.escaping = false; G.driving = false; stopCarEngine(); camera.fov = DRV.fov; camera.updateProjectionMatrix(); G.rowPose = null; DRV.sail = false;
+  if (player) player.rotation.set(0, player.rotation.y, 0);
+  if (boatSpot) { boatSpot.boat.position.copy(boatSpot.pos); boatSpot.boat.rotation.set(0, 0, 0); if (player) player.position.set(boatSpot.pos.x + 3, islandHeight(boatSpot.pos.x + 3, boatSpot.pos.z), boatSpot.pos.z); }
   if (player) player.visible = true; if (boatSpot && boatSpot.pillar) boatSpot.pillar.visible = true;
 }
 const escapeWatchers = [];
@@ -4398,6 +4802,7 @@ function showHint(text) { pushToast(text, true); }
 function triggerCraftSpear() {
   if (!G.view) return;
   if (G.view.hasSpear) { showHint("You already have a spear."); return; }
+  if (G.view.wood >= 15 && carryBlock("weapon")) { openSwap("weapon", "spear (15 wood)", triggerCraftSpear); sfxDenied(); return; } // would be a 3rd weapon without the Unlimited Backpack: put one down first
   if (G.view.wood < 15) { showHint("Need 15 wood to craft a spear (" + G.view.wood + "/15)."); sfxDenied(); return; }
   send({ type: "action", action: { type: "craft_spear" } });
   sfxCraft();
@@ -4432,6 +4837,7 @@ function triggerAttack() {
 }
 window.addEventListener("keydown", (e) => {
   if (G.codeOpen) return;
+  if (G.swapOpen) { if (e.key === "Escape") { e.preventDefault(); closeSwap(); } return; } // the swap panel swallows the game keys too
   if (G.shopOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "u") { e.preventDefault(); toggleShop(false); } return; } // the shop swallows the game keys while it is open
   if (e.key.toLowerCase() === "u" && !e.repeat && started && !G.paused) { toggleShop(true); return; }
   G.keys[e.key.toLowerCase()] = true;
@@ -5063,6 +5469,7 @@ function animate() {
     composer.render();
     return;
   }
+  syncGear();
   const flags = updateMovement(dt);
   updateInteraction();
   nearestThreatDist = Infinity;
@@ -5138,7 +5545,7 @@ if (DEBUG) {
     height2: islandHeight,
     CAVE, vehicle: () => ({ driving: !!G.driving, s: DRV.s, v: DRV.v, done: DRV.done, pos: boatSpot && boatSpot.pos.toArray(), bridge: boatSpot && boatSpot.bridge && { dir: boatSpot.bridge.dir.toArray(), len: boatSpot.bridge.length } }),
     caves: () => ({ cave: G.inCave, flash: !!G.flashOn, has: !!G.hasFlashlight }),
-    enterCave, exitCave, giveFlashlight() { G.hasFlashlight = true; G.flashOn = true; },
+    enterCave, exitCave, giveFlashlight() { send({ type: "action", action: { type: "debug", gear: { flashlight: true } } }); G.flashOn = true; },
     async rebuild(map, wseed) { await buildWorld(map, wseed); return G.worldSeed; },
     indoor: () => ({ inside: !!(player && indoorAt(player.position.x, player.position.z, player.position.y)), blend: INDOOR.blend, cam: camera.position.toArray(), door: INDOOR.cur && INDOOR.cur.door, roofsHidden: INDOOR.shown ? INDOOR.shown.roofs.length : 0, exitHint: document.getElementById("exitHint").style.display, count: ZN.indoor.length }),
     setState(o) { send({ type: "action", action: Object.assign({ type: "debug" }, o) }); },
@@ -5160,14 +5567,14 @@ if (DEBUG) {
     escape(reason = "door") { send({ type: "action", action: reason === "door" ? { type: "warden_door" } : { type: "debug", parts: 3 } }); }, // frees the Warden through the real server rules
     collectParts(n = 5) { for (let i = 0; i < n; i++) send({ type: "action", action: { type: "find_artifact", id: "part-" + i } }); return n; },
     resetWardenStage() { send({ type: "action", action: { type: "debug", day: 1, time: 0.3, parts: 0, resetWarden: true } }); G.dbg = null; },
-    tpCave(n = 3) { if (!player) return false; G.hasFlashlight = true; G.flashOn = true; return debugGoto("cave" + n); },
+    tpCave(n = 3) { if (!player) return false; send({ type: "action", action: { type: "debug", gear: { flashlight: true } } }); G.hasFlashlight = true; G.flashOn = true; return debugGoto("cave" + n); },
     shelters: () => campSpots.map((s) => ({ id: s.id, x: +s.pos.x.toFixed(1), z: +s.pos.z.toFixed(1), built: !!(G.view && G.view.shelters.includes(s.id)) })),
     entrances: () => ZN.entrances.map((e) => ({ key: e.key, x: +e.x.toFixed(1), z: +e.z.toFixed(1), outX: +e.outX.toFixed(2), outZ: +e.outZ.toFixed(2) })),
     tpTo(x, z) { if (!player) return false; player.position.set(x, islandHeight(x, z), z); return true; },
     async giveAll() { // gun + ammo + spear + wood through real actions, plus the client-side items (spade, torch, Bane)
       send({ type: "action", action: { type: "pickup_gun" } }); send({ type: "action", action: { type: "pickup_ammo", amount: 40 } });
       for (let i = 0; i < 30 && (!G.view || G.view.wood < 40); i++) { if (G.view && G.view.stamina >= 12) send({ type: "action", action: { type: "gather", resource: "wood" } }); await sleep(450); if (G.view && G.view.wood >= 15 && !G.view.hasSpear) send({ type: "action", action: { type: "craft_spear" } }); }
-      G.hasShovel = true; G.hasTorch = true; G.hasBane = true; return G.view && { wood: G.view.wood, ammo: G.view.ammo, gun: G.view.hasGun, spear: G.view.hasSpear };
+      send({ type: "action", action: { type: "debug", gear: { shovel: true, torch: true, bane: true } } }); G.hasShovel = true; G.hasTorch = true; G.hasBane = true; return G.view && { wood: G.view.wood, ammo: G.view.ammo, gun: G.view.hasGun, spear: G.view.hasSpear };
     },
     spawnWarden(dist = 22) { // Day 7 + night, Warden home `dist` metres in front of the player (it patrols from there). No escape scene.
       this.skipToDay(7, true); skipCine();

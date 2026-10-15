@@ -85,6 +85,16 @@
       #shop button:disabled { opacity:.45; cursor:not-allowed; color:#e9e2cf; }
       #shop .shop-foot { display:flex; justify-content:space-between; gap:10px; margin-top:14px; }
       #app:not(.playing) #shop { display:none !important; }
+      #swap { position:absolute; inset:0; z-index:32; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); pointer-events:auto; }
+      #swap .shop-box { width:min(400px, 94vw); background:#14110c; border:1px solid #4a3f2c; border-radius:14px; padding:16px; color:#e9e2cf; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+      #swap h3 { margin:0; font-size:18px; }
+      #swap .shop-note { font-size:13px; opacity:.85; margin:6px 0 10px; line-height:1.4; }
+      #swap .shop-item { display:flex; align-items:center; gap:10px; padding:9px 10px; margin-top:8px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1); border-radius:10px; }
+      #swap .shop-info { flex:1; min-width:0; font-size:14px; line-height:1.35; }
+      #swap .shop-info small { display:block; opacity:.7; font-size:12px; }
+      #swap button { font:inherit; font-weight:700; border-radius:8px; border:1px solid #6b5a38; background:#3a2f1a; color:#ffd166; padding:8px 12px; cursor:pointer; white-space:nowrap; }
+      #swap .shop-foot { display:flex; justify-content:space-between; gap:10px; margin-top:14px; }
+      #app:not(.playing) #swap { display:none !important; }
       #daynight { top:44px; left:50%; transform:translateX(-50%); text-align:center; background:rgba(0,0,0,.35); padding:6px 16px; border-radius:10px; font-size:13px; }
       #relics { top:82px; left:50%; transform:translateX(-50%); text-align:center; background:rgba(0,0,0,.3); padding:4px 14px; border-radius:8px; font-size:12px; }
       #weatherBanner { top:140px; left:50%; transform:translateX(-50%); text-align:center; padding:6px 18px; border-radius:10px; font-size:13px; font-weight:600; display:none; }
