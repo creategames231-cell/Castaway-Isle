@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
+import * as SkeletonUtils from "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js";
 import { EffectComposer } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js";
@@ -2464,7 +2465,7 @@ function zombieKit() {
   });
   return ZOMBIE_GEO;
 }
-function createZombie(kindName, id) {
+function createZombiePrimitive(kindName, id) { // the simple figure, used only while the survivor model is not loaded
   const K = B.sealedCave.kinds[kindName] || B.sealedCave.kinds.walker, g = zombieKit();
   const skin = new THREE.MeshStandardMaterial({ color: K.tint, roughness: 0.95 }), cloth = new THREE.MeshStandardMaterial({ color: 0x4a4036, roughness: 1 }), pants = new THREE.MeshStandardMaterial({ color: 0x35363b, roughness: 1 });
   const eyeM = new THREE.MeshBasicMaterial({ color: 0xe8ff7a, fog: false });
@@ -2486,6 +2487,87 @@ function createZombie(kindName, id) {
   root.scale.setScalar(K.scale);
   root.userData = { isZombie: true, id, kind: kindName, health: K.health, maxHealth: K.health, speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, rig: { body, hips, torso, head, arms, legs }, eyeM, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
   return root;
+}
+// The zombies wear the survivor's own body (the castaway rig, cloned per zombie, so they walk with the same animation) but look like public/assets/zombie.png: pale grey-green skin,
+// a torn grey-beige shirt, dark ragged jeans, dried blood and grime, pale cloudy eyes, hunched with the arms reaching out. The look is made once, from the survivor's colour map:
+// the three colour families of that map (blue shirt, tan trousers, orange skin) are recoloured and blood / dirt are added from noise (zombieSkinTexture).
+let zombieSkinTex = null, zombieMats = {};
+function zombieSkinTexture(srcMap) {
+  const N = 1024, cv = document.createElement("canvas"); cv.width = cv.height = N; const cx = cv.getContext("2d", { willReadFrequently: true });
+  cx.drawImage(srcMap.image, 0, 0, N, N);
+  const im = cx.getImageData(0, 0, N, N), d = im.data;
+  const hash = (i, j, s) => { const h = Math.sin(i * 127.1 + j * 311.7 + s * 74.7) * 43758.5453; return h - Math.floor(h); };
+  const vn = (x, y, cell, s) => { const gx = x / cell, gy = y / cell, i = Math.floor(gx), j = Math.floor(gy), fx = gx - i, fy = gy - j, ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy); return (hash(i, j, s) * (1 - ux) + hash(i + 1, j, s) * ux) * (1 - uy) + (hash(i, j + 1, s) * (1 - ux) + hash(i + 1, j + 1, s) * ux) * uy; };
+  const ss = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let p = 0, k = 0; p < d.length; p += 4, k++) {
+    const x = k % N, y = (k / N) | 0, r = d[p] / 255, g = d[p + 1] / 255, b = d[p + 2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), lum = 0.3 * r + 0.59 * g + 0.11 * b;
+    if (mx < 0.03) continue; // the black gutters between the pieces
+    let R, G, B;
+    if (b > r * 1.02 && b > g * 0.93 && mx - mn > 0.035) { const q = 0.42 + lum * 0.8; R = 0.64 * q; G = 0.6 * q; B = 0.5 * q; }                  // blue shirt -> grey-beige rags
+    else if (r > b * 1.3 && r > g * 1.12) { const q = 0.5 + lum * 0.85; R = 0.6 * q + 0.03; G = 0.58 * q + 0.03; B = 0.48 * q; }                      // orange skin -> pale, sickly
+    else if (mx < 0.2) { R = r * 0.8; G = g * 0.8; B = b * 0.8; }                                                                                       // hair, shadows
+    else { const q = 0.18 + lum * 0.5; R = 0.2 * q * 1.6; G = 0.2 * q * 1.6; B = 0.24 * q * 1.6; }                                                     // tan trousers and boots -> dark, dirty denim
+    const f1 = 0.55 * vn(x, y, 150, 1) + 0.3 * vn(x, y, 55, 2) + 0.15 * vn(x, y, 19, 3), f2 = 0.6 * vn(x, y, 110, 4) + 0.4 * vn(x, y, 33, 5);
+    const bl = ss(0.6, 0.7, f1) * (0.75 + 0.25 * vn(x, y, 7, 6)), dirt = ss(0.5, 0.78, f2) * 0.4;                                                       // blood, and grime
+    R *= 1 - dirt; G *= 1 - dirt; B *= 1 - dirt;
+    const bk = 0.55 + 0.6 * lum; R += (0.42 * bk - R) * bl; G += (0.035 * bk - G) * bl; B += (0.035 * bk - B) * bl;
+    d[p] = Math.min(255, R * 255); d[p + 1] = Math.min(255, G * 255); d[p + 2] = Math.min(255, B * 255);
+  }
+  cx.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.flipY = srcMap.flipY; t.colorSpace = srcMap.colorSpace; t.wrapS = srcMap.wrapS; t.wrapT = srcMap.wrapT; t.anisotropy = 4; return t;
+}
+function zombieMaterial(srcMat, kind) { // one material per kind: the shared zombie colour map, a slightly different tint
+  if (!zombieSkinTex && srcMat.map && srcMat.map.image) zombieSkinTex = zombieSkinTexture(srcMat.map);
+  const key = kind; if (zombieMats[key]) return zombieMats[key];
+  const m = srcMat.clone(); if (zombieSkinTex) m.map = zombieSkinTex;
+  m.color.setHex(kind === "runner" ? 0xe6e2da : kind === "heavy" ? 0xa9a39a : 0xcfcabf); m.roughness = 1; m.metalness = 0; m.metalnessMap = null; m.emissive.setHex(0x1c1b18); // never pure black in the shade
+  zombieMats[key] = m; return m;
+}
+function zombieBoneAxes(clone) { // the model's own left-right / forward axes in every bone's local frame (same trick as applyJumpPose)
+  const names = { sp: /Spine$/, s1: /Spine(1|01)$/, s2: /Spine(2|02)$/, hd: /Head$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, nk: /(Neck|neck)$/ };
+  const jb = {}; clone.traverse((o) => { if (!o.isBone) return; for (const k in names) if (!jb[k] && names[k].test(o.name)) jb[k] = o; });
+  const skins = []; clone.traverse((o) => { if (o.isSkinnedMesh) skins.push(o); });
+  const m = new THREE.Matrix4(), p = new THREE.Vector3(), s = new THREE.Vector3(), q = new THREE.Quaternion();
+  for (const k in jb) {
+    for (const sk of skins) { const i = sk.skeleton.bones.indexOf(jb[k]); if (i < 0) continue; m.copy(sk.skeleton.boneInverses[i]).invert().decompose(p, q, s); q.invert(); jb[k].userData.zAx = { x: new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize(), z: new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize() }; break; }
+    if (!jb[k].userData.zAx) delete jb[k];
+  }
+  return jb;
+}
+function createZombie(kindName, id) {
+  const tpl = characterTemplates.castaway;
+  if (!tpl || !tpl.acts || !tpl.acts.walk) return createZombiePrimitive(kindName, id); // the survivor model is not loaded: the simple figure
+  const K = B.sealedCave.kinds[kindName] || B.sealedCave.kinds.walker;
+  const clone = SkeletonUtils.clone(tpl.scene); clone.updateMatrixWorld(true);
+  const srcMat = (() => { let m = null; tpl.scene.traverse((o) => { if (!m && o.isMesh && o.material) m = Array.isArray(o.material) ? o.material[0] : o.material; }); return m; })();
+  const mat = srcMat ? zombieMaterial(srcMat, kindName) : null;
+  clone.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; if (mat) o.material = mat; } });
+  const jb = zombieBoneAxes(clone);
+  const mixer = new THREE.AnimationMixer(clone), walk = mixer.clipAction(tpl.acts.walk.getClip()); walk.play(); walk.time = Math.random() * walk.getClip().duration;
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0xeef2e4, fog: false });
+  if (jb.hd) { // pale, clouded eyes (placed relative to the head at rest, in world units of the unscaled model)
+    const hw = new THREE.Vector3(); jb.hd.getWorldPosition(hw);
+    for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 5), eyeM), wp = hw.clone().add(new THREE.Vector3(sx * 0.022, 0.012, 0.045)); e.position.copy(jb.hd.worldToLocal(wp)); e.scale.setScalar(1 / Math.max(1e-4, clone.scale.x)); jb.hd.add(e); }
+  }
+  const root = new THREE.Group(); root.add(clone); root.scale.set(K.scale, K.scale, K.scale);
+  root.userData = { isZombie: true, id, kind: kindName, health: K.health, maxHealth: K.health, speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, skinned: { mixer, walk, jb, tPass: tpl.acts.idle ? tpl.acts.idle.time : 0, dur: walk.getClip().duration }, eyeM, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
+  return root;
+}
+const _zq = new THREE.Quaternion();
+function zombiePitch(b, axis, a) { if (b && a) b.quaternion.multiply(_zq.setFromAxisAngle(b.userData.zAx[axis], a)); }
+function animateZombie(z, dt, moving, speedNow, now) {
+  const ud = z.userData, S = ud.skinned; if (!S) return animateZombiePrimitive(z, dt, moving, speedNow, now);
+  const walk = S.walk;
+  if (moving) walk.timeScale = Math.min(1.6, 0.35 + speedNow * 0.38); else { walk.timeScale = 0; let dt2 = S.tPass - (walk.time % S.dur); if (dt2 > S.dur / 2) dt2 -= S.dur; else if (dt2 < -S.dur / 2) dt2 += S.dur; walk.time += dt2 * Math.min(1, dt * 6); } // stands in the passing pose
+  S.mixer.update(dt);
+  ud.phase += dt * (moving ? 3 : 1.2);
+  const wu = ud.windupAt ? Math.min(1, (now - ud.windupAt) / 500) : 0, jb = S.jb, sway = Math.sin(ud.phase * 0.5);
+  const lean = 0.22 - 0.4 * wu;                                                    // hunched forward, rearing back at the wind-up
+  zombiePitch(jb.sp, "x", lean * 0.45); zombiePitch(jb.s1, "x", lean * 0.35); zombiePitch(jb.s2, "x", lean * 0.3);
+  zombiePitch(jb.hd, "x", 0.28 - 0.5 * wu + Math.sin(ud.phase * 0.7) * 0.06); if (jb.hd) jb.hd.quaternion.multiply(_zq.setFromAxisAngle(jb.hd.userData.zAx.z, Math.sin(ud.phase * 0.4) * 0.18)); // the head droops and lolls
+  const up = -(0.95 + 0.9 * wu) + sway * 0.08;                                     // both arms reaching out in front (higher at the wind-up)
+  zombiePitch(jb.aL, "x", up); zombiePitch(jb.aR, "x", up * 0.9 - 0.1);
+  zombiePitch(jb.eL, "x", -0.5 - 0.2 * wu); zombiePitch(jb.eR, "x", -0.65 - 0.2 * wu);
 }
 function zombieAlive(z) { return z.userData.state !== "dead"; }
 function zombieTargets() { return zombies.filter(zombieAlive); }
@@ -2571,7 +2653,7 @@ function zombieStep(z, tx, tz, spd, dt) { // one step towards (tx, tz) under the
   if (ud.side && performance.now() > (ud.sideUntil || 0)) ud.side = 0;
   return moved;
 }
-function animateZombie(z, dt, moving, speedNow, now) {
+function animateZombiePrimitive(z, dt, moving, speedNow, now) {
   const ud = z.userData, r = ud.rig; ud.phase += dt * (moving ? 3.2 + speedNow * 1.8 : 1.3);
   const sw = moving ? Math.sin(ud.phase) : 0, bob = Math.abs(Math.sin(ud.phase));
   r.legs[0].hp.rotation.x = sw * 0.7 * Math.min(1, speedNow / 2); r.legs[1].hp.rotation.x = -sw * 0.7 * Math.min(1, speedNow / 2);
@@ -6044,7 +6126,7 @@ if (DEBUG) {
     renderer, scene, composer,
     noRender(on) { if (!composer._r0) composer._r0 = composer.render.bind(composer); composer.render = on ? () => { } : composer._r0; return !!on; }, // ?debug=1 only: skip drawing so the game logic runs at full speed in headless tests
     footsteps, audioDebug: () => actx && { state: actx.state, lp: worldLP && Math.round(worldLP.frequency.value), rev: revIn && +revIn.gain.value.toFixed(3), revTone: revLP && Math.round(revLP.frequency.value), wind: windGain && +windGain.gain.value.toFixed(3), crickets: cricketGain && +cricketGain.gain.value.toFixed(3), muffle: !!G.audioMuffle, prefs: audioPrefs, buses: { sfx: masterGain.gain.value, foot: footBus.gain.value, creat: creatureBus.gain.value, music: musicBus.gain.value, out: outGain.gain.value } },
-    zombies: () => zombies.map((z) => ({ id: z.userData.id, kind: z.userData.kind, state: z.userData.state, hp: z.userData.health, x: +z.position.x.toFixed(2), z: +z.position.z.toFixed(2), home: [Math.round(z.userData.home.x), Math.round(z.userData.home.z)] })),
+    zombies: () => zombies.map((z) => ({ id: z.userData.id, kind: z.userData.kind, state: z.userData.state, hp: z.userData.health, yaw: z.rotation.y, x: +z.position.x.toFixed(2), z: +z.position.z.toFixed(2), home: [Math.round(z.userData.home.x), Math.round(z.userData.home.z)] })),
     killZombie: (id) => { const z = zombies.find((q) => q.userData.id === id); if (z) damageZombie(z, 99, player.position.x, player.position.z); return !!z; },
     G, THREE, torch: () => { const t = torchDebug(); return t && { shovel: t.shovel && t.shovel.pos.toArray(), mound: t.mound && t.mound.pos.toArray(), torchItem: !!t.torchItem, dig: !!t.dig, hasShovel: !!G.hasShovel, hasTorch: !!G.hasTorch, spadeHint: !!t.shovel && !t.shovel.hidden && t.shovel.mapKind === "hint", moundMap: t.mound && !t.mound.hidden ? t.mound.mapKind : null, light: +t.light.toFixed(2), heldVisible: !!(torchHeldObject() && torchHeldObject().visible) }; },
     zonesFound: () => ZN.found,
