@@ -372,10 +372,12 @@ function sfxItemPickup() {
     const src = actx.createBufferSource(), g = actx.createGain(); src.buffer = pickupBuf; g.gain.value = PICKUP_GAIN;
     src.connect(g).connect(masterGain); src.start(); return;
   }
-  // fallback, built to sound like picking something up off the ground: a crisp leaf / cloth rustle, a second softer rustle, and a small low "tup" of the item landing in the pack
-  playNoiseBurst({ duration: 0.09, filterType: "highpass", freq: 2200, q: 0.7, gain: 0.34 });
-  setTimeout(() => playNoiseBurst({ duration: 0.12, filterType: "bandpass", freq: 3200, q: 0.9, gain: 0.26 }), 45);
-  setTimeout(() => { playTone({ freq: 230, type: "sine", duration: 0.09, gain: 0.2, slideTo: 130 }); playNoiseBurst({ duration: 0.05, filterType: "bandpass", freq: 900, q: 1.2, gain: 0.22 }); }, 95);
+  // fallback in the style of a shooter's loot pickup: a short crisp gear "tick", a solid "thock" as it lands in the pack, and a quick strap / cloth rustle. Quick (about 0.15 s), dry, nothing musical.
+  playNoiseBurst({ duration: 0.025, filterType: "highpass", freq: 4500, q: 1.5, gain: 0.55 }); // tick
+  playTone({ freq: 190, type: "triangle", duration: 0.07, gain: 0.32, slideTo: 85 }); // thock
+  playNoiseBurst({ duration: 0.05, filterType: "bandpass", freq: 1100, q: 1.4, gain: 0.4 });
+  setTimeout(() => playNoiseBurst({ duration: 0.09, filterType: "bandpass", freq: 2800, q: 0.8, gain: 0.22 }), 60); // rustle
+  setTimeout(() => playNoiseBurst({ duration: 0.02, filterType: "highpass", freq: 5000, q: 1.5, gain: 0.3 }), 105); // closing click
 }
 function sfxHurt() { playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 700, q: 0.6, gain: 0.5 }); playTone({ freq: 180, type: "sawtooth", duration: 0.25, gain: 0.3, slideTo: 60 }); }
 function sfxBuild() { for (let i = 0; i < 4; i++) setTimeout(() => playNoiseBurst({ duration: 0.06, filterType: "bandpass", freq: 900, q: 3, gain: 0.35 }), i * 180); }
