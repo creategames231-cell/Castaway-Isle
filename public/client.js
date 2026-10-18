@@ -366,6 +366,7 @@ function loadPickupSound() { // called once the audio graph exists (first click 
   const tryAt = (i) => (i >= PICKUP_SRCS.length ? Promise.reject(new Error("no item-pickup file in public/assets/audio/")) : fetch(PICKUP_SRCS[i]).then((r) => (r.ok ? r.arrayBuffer() : tryAt(i + 1))));
   pickupLoad = tryAt(0).then((ab) => actx.decodeAudioData(ab)).then((buf) => { pickupBuf = buf; }).catch((err) => console.warn("item pickup sound: using the built-in fallback (" + err.message + ")"));
 }
+function sfxItemPickupSoon() { setTimeout(sfxItemPickup, G.pickT > 0 ? Math.max(0, (G.pickT - PICK_SECS * (1 - PICK_GRAB_AT)) * 1000) : 0); } // with the pick-up animation, the sound lands when the hand closes on the item
 function sfxItemPickup() {
   const now = performance.now(); if (now - pickupLastAt < 160) return; pickupLastAt = now;
   ensureAudio(); if (!actx || !masterGain) return;
@@ -744,8 +745,10 @@ const JUMP_RIGS = {
   castaway: { thigh: 1, knee: -1, ankle: 1, spine: 1, arm: 1, armSide: 0.4, lean: 1 },
   castaway2: { thigh: 1, knee: -1, ankle: 1, spine: 1, arm: 1, armSide: 0.4, lean: 1 },
 };
-// Picking something up: the body bends at the knees and waist, the right hand reaches forward and down for the item, then straightens up (G.pickT counts down from PICK_SECS).
-const PICK_SECS = 0.8;
+// Picking something up (G.pickT counts down from PICK_SECS), in three beats like a real person: squat and hinge forward from the hips while the head stays up on the item and the
+// right hand reaches down for it (0 - 0.34), a short pause as the fingers close (to 0.46), then straighten up with the item drawn in to the chest (to 1).
+const PICK_SECS = 0.95;
+const PICK_GRAB_AT = 0.34; // the moment the hand reaches the item (the pickup sound waits for it)
 function startPickupAnim() {
   if (G.pickT > 0 || G.sitting || G.climb || G.lookout || G.jumpY > 0 || G.jumpWind > 0 || G.landT > 0 || (G.rowPose && G.rowPose.amt > 0.01)) return;
   G.pickT = PICK_SECS;
@@ -755,7 +758,7 @@ const jStep = (x, a, b) => jEase(Math.min(1, Math.max(0, (x - a) / (b - a))));
 function applyJumpPose(tpl, dt) {
   if (!tpl.jb) {
     const jb = tpl.jb = {};
-    const names = { uL: /LeftUpLeg$/, uR: /RightUpLeg$/, kL: /LeftLeg$/, kR: /RightLeg$/, fL: /LeftFoot$/, fR: /RightFoot$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, sp: /Spine$/, nk: /(Neck|neck)$/ };
+    const names = { s1: /Spine(1|01)$/, s2: /Spine(2|02)$/, hd: /Head$/, uL: /LeftUpLeg$/, uR: /RightUpLeg$/, kL: /LeftLeg$/, kR: /RightLeg$/, fL: /LeftFoot$/, fR: /RightFoot$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, sp: /Spine$/, nk: /(Neck|neck)$/ };
     tpl.scene.traverse((o) => { for (const k in names) if (!jb[k] && names[k].test(o.name)) jb[k] = o; });
     tpl.baseY = tpl.scene.position.y;
     const skins = []; tpl.scene.traverse((o) => { if (o.isSkinnedMesh) skins.push(o); });
@@ -793,11 +796,12 @@ function applyJumpPose(tpl, dt) {
     const u = 1 - G.landT / LAND_SECS, s = Math.sin(Math.PI * Math.pow(u, 0.7));
     crouch = s * 1.05; lean = s; armsUp = s * 0.45; brace = s;
   }
-  let pickArm = 0, pickOff = 0;
-  if (G.pickT > 0) { // D. pick-up: bend down, reach, hold a moment, come back up
+  let pb = 0, pcarry = 0; // pb: how far down the body is (0..1), pcarry: the item is being drawn in to the chest
+  if (G.pickT > 0) { // D. pick-up
     G.pickT = Math.max(0, G.pickT - dt);
-    const u = 1 - G.pickT / PICK_SECS, env = jStep(u, 0, 0.38) * (1 - jStep(u, 0.62, 1));
-    crouch += 0.5 * env; lean += 1.45 * env; pickArm = env; pickOff = env;
+    const u = 1 - G.pickT / PICK_SECS;
+    pb = jStep(u, 0, PICK_GRAB_AT) * (1 - jStep(u, 0.46, 1)); pcarry = jStep(u, 0.5, 0.72) * (1 - jStep(u, 0.88, 1));
+    crouch += 0.85 * pb;
   }
   const R_ = rig;
   // angles in radians about the model's left-right axis: thighs swing forward (negative), knees bend so the heel goes back (positive), toes up (positive)
@@ -817,7 +821,8 @@ function applyJumpPose(tpl, dt) {
   pitch("uL", -thighL); pitch("uR", -thighR);
   pitch("kL", kneeL); pitch("kR", kneeR);
   pitch("fL", ankle); pitch("fR", ankle);
-  pitch("sp", R_.lean * 0.3 * lean);                      // torso leans forward
+  pitch("sp", R_.lean * 0.3 * lean + 0.33 * pb);          // torso leans forward (the pick-up hinge is shared by the three spine bones)
+  pitch("s1", 0.33 * pb); pitch("s2", 0.29 * pb); pitch("hd", -0.3 * pb); // ...and the head tips back up so the eyes stay on the item
   const armX = R_.arm * (1.7 * armsUp - 0.9 * armsBack);  // + = swing forward / up, - = back
   holdPoseStep(dt);
   const hp = gear.pose;
@@ -827,8 +832,8 @@ function applyJumpPose(tpl, dt) {
     const q = boneAxisQ(_jqA, b, "x", -(armX + R_.arm * (2.1 * climbUp + (pickAdd || 0)))).multiply(boneAxisQ(_jqB, b, "z", sgn * side)).multiply(_jqC.setFromEuler(_jqE.set(hpa[0], hpa[1], hpa[2])));
     setBoneQ(b, q);
   };
-  arm("aL", 1, hp.l, reachL, 0.35 * pickArm); arm("aR", -1, hp.r, reachR, 1.25 * pickArm); // the right hand does the reaching, the left swings a little for balance                // left arm opens towards +X (the character's left), right towards -X
-  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp + (k === "eR" ? -0.25 * pickOff : 0))).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
+  arm("aL", 1, hp.l, reachL, 0.75 * pb); arm("aR", -1, hp.r, reachR, 1.3 * pb - 0.55 * pcarry); // the right hand does the reaching, the left swings a little for balance                // left arm opens towards +X (the character's left), right towards -X
+  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp + (k === "eR" ? 0.3 * pb + 0.9 * pcarry : 0.55 * pb))).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
   elbow("eL", hp.lf, reachL); elbow("eR", hp.rf, reachR);
   tpl.scene.position.y = tpl.baseY - 0.28 * crouch;       // the hips sink with the crouch
 }
@@ -2990,7 +2995,7 @@ function trackGains() {
     if (v.hasSpear && !p.spear) { floatText("Spear crafted!", "#ffffff"); G.wpnHintUntil = performance.now() + 4000; }
     if (v.shelters.length > p.shelters) { floatText("Shelter built!", "#c8fa4b"); RUN.shelters++; }
     const gained = v.wood > p.wood || v.food > p.food || v.water > p.water || v.ammo > p.ammo || v.artifactsFound > p.parts || (v.hasGun && !p.gun) || (v.medkits || 0) > (p.medkits || 0);
-    if (gained && performance.now() - (G.shopBuyAt || -1e9) > 2000) sfxItemPickup(); // only a real gain from the server (a refused or full-pack pickup changes nothing); buying has its own sound
+    if (gained && performance.now() - (G.shopBuyAt || -1e9) > 2000) sfxItemPickupSoon(); // only a real gain from the server (a refused or full-pack pickup changes nothing); buying has its own sound
   }
   G.inv = { gatherSeq: (v.lastGather && v.lastGather.seq) || 0, wood: v.wood, food: v.food, water: v.water, ammo: v.ammo, medkits: v.medkits || 0, parts: v.artifactsFound, gun: v.hasGun, spear: v.hasSpear, shelters: v.shelters.length };
 }
@@ -4355,7 +4360,7 @@ function takeAmmoItem(ab) {
   ab.taken = true;
   if (ab.carryKey) rememberCarried(ab.carryKey, ab.mesh, ab);
   if (G.nearAmmo === ab) G.nearAmmo = null;
-  if (ab.onTake) sfxItemPickup(); // torch / spade / Bane: taken for sure (ammo boxes play it in trackGains, once the pack really took the rounds)
+  if (ab.onTake) sfxItemPickupSoon(); // torch / spade / Bane: taken for sure (ammo boxes play it in trackGains, once the pack really took the rounds)
 }
 function triggerInteract() {
   if (G.climb) return; // busy climbing
