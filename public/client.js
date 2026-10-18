@@ -844,7 +844,9 @@ function createPlayer() {
 }
 
 const propTemplates = {};
+const modelsLoading = []; // one promise per big model (tree, pillar, creature); a new game waits for them so it never starts with fallback trees / black box creatures
 function loadPropTemplate(name, path, targetSize) {
+  let done; modelsLoading.push(new Promise((r) => { done = r; }));
   gltfLoader.load(
     path,
     (gltf) => {
@@ -857,9 +859,10 @@ function loadPropTemplate(name, path, targetSize) {
       gltf.scene.position.y -= box2.min.y;
       gltf.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       propTemplates[name] = gltf.scene;
+      done();
     },
     undefined,
-    (err) => console.warn(name + " prop model failed to load, using procedural fallback", err)
+    (err) => { console.warn(name + " prop model failed to load, using procedural fallback", err); done(); }
   );
 }
 loadPropTemplate("tree", "/models/tree.glb", 3.1);
@@ -884,6 +887,7 @@ function createPillarReal() {
   return createPillar();
 }
 let creatureTemplate = null;
+let creatureDone; modelsLoading.push(new Promise((r) => { creatureDone = r; }));
 gltfLoader.load(
   "/models/creature.glb",
   (gltf) => {
@@ -896,9 +900,10 @@ gltfLoader.load(
     gltf.scene.position.y -= box2.min.y;
     gltf.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     creatureTemplate = gltf.scene;
+    creatureDone();
   },
   undefined,
-  (err) => console.warn("creature model failed to load, using primitive fallback", err)
+  (err) => { console.warn("creature model failed to load, using primitive fallback", err); creatureDone(); }
 );
 const EYE_GEO = new THREE.SphereGeometry(0.05, 8, 6);
 function createCreaturePrimitive() {
@@ -5279,6 +5284,7 @@ function runWithLoader(work) {
   el.classList.add("show");
   requestAnimationFrame(() => setTimeout(async () => { // let the spinner paint before the heavy work starts
     try {
+      await Promise.race([Promise.all(modelsLoading), new Promise((r) => setTimeout(r, 15000))]); // wait for the tree / creature models (but never hang on a slow connection)
       await work();
       await warmUp();
     } catch (err) {
