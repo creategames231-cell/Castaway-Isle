@@ -2536,6 +2536,46 @@ function zombieMaterial(srcMat, kind) { // one material per kind: the shared zom
   m.color.setHex(kind === "runner" ? 0xe6e2da : kind === "heavy" ? 0xa9a39a : 0xcfcabf); m.roughness = 1; m.metalness = 0; m.metalnessMap = null; m.emissive.setHex(DEBUG && window.__zlit ? 0x3d3b36 : 0x1c1b18); // never pure black in the shade
   zombieMats[key] = m; return m;
 }
+// The zombie face, painted once on a canvas and laid over the survivor's face as a soft, slightly curved decal: sunken dark eye sockets, clouded dead eyes with blood running down the
+// cheeks, a wide open mouth with big yellowed teeth, blood around the mouth and chin. (Poly Haven has no faces or blood, so this is drawn here.)
+let zombieFace = null;
+function zombieFaceAssets() {
+  if (zombieFace) return zombieFace;
+  const N = 512, cv = document.createElement("canvas"); cv.width = cv.height = N; const x = cv.getContext("2d");
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const blob = (cx, cy, rx, ry, c0, c1) => { x.save(); x.translate(cx, cy); x.scale(1, ry / rx); const g = x.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, c0); g.addColorStop(1, c1); x.fillStyle = g; x.beginPath(); x.arc(0, 0, rx, 0, Math.PI * 2); x.fill(); x.restore(); };
+  // 1. sunken, dark-ringed eye sockets
+  for (const ex of [162, 350]) { blob(ex, 158, 66, 52, "rgba(28,8,8,0.9)", "rgba(28,8,8,0)"); blob(ex, 150, 40, 26, "rgba(10,2,2,0.95)", "rgba(10,2,2,0)"); }
+  // 2. clouded dead eyes with red veins, a tiny dark pupil, and bloodshot rims
+  for (const [ex, sg] of [[162, -1], [350, 1]]) {
+    blob(ex, 154, 30, 20, "rgba(236,232,214,1)", "rgba(214,206,182,1)");
+    x.strokeStyle = "rgba(170,20,20,0.75)"; x.lineWidth = 1.6; for (let i = 0; i < 9; i++) { const a = rnd() * 6.28; x.beginPath(); x.moveTo(ex + Math.cos(a) * 28, 154 + Math.sin(a) * 18); x.lineTo(ex + Math.cos(a) * (10 + rnd() * 6), 154 + Math.sin(a) * (6 + rnd() * 4)); x.stroke(); }
+    blob(ex + sg * 2, 156, 8, 8, "rgba(30,20,20,0.95)", "rgba(30,20,20,0.9)"); blob(ex, 154, 33, 23, "rgba(190,20,20,0)", "rgba(160,15,15,0.55)");
+    // 3. blood running down the cheek from the eye: a few wavy streaks that thin out, each ending in a drop
+    for (let k = 0; k < 4; k++) {
+      const sx = ex + sg * (6 + k * 7) + (rnd() - 0.5) * 6, len = 90 + rnd() * 150, w = 5 + rnd() * 5; x.lineCap = "round";
+      for (let s = 0; s < 14; s++) { const t0 = s / 14, t1 = (s + 1) / 14, wob = Math.sin(t0 * 5 + k) * 5; x.strokeStyle = "rgba(145,8,8," + (0.92 - t0 * 0.35).toFixed(2) + ")"; x.lineWidth = w * (1 - t0 * 0.6); x.beginPath(); x.moveTo(sx + wob, 170 + len * t0); x.lineTo(sx + Math.sin(t1 * 5 + k) * 5, 170 + len * t1); x.stroke(); }
+      blob(sx + Math.sin(5 + k) * 5, 170 + len, 6, 8, "rgba(130,6,6,0.95)", "rgba(130,6,6,0.7)");
+    }
+  }
+  // 4. a wide open mouth: dark inside, dark red gums, big yellowed teeth top and bottom (the corner ones are fangs)
+  const mx = 256, my = 372;
+  blob(mx, my, 124, 66, "rgba(40,4,6,1)", "rgba(52,6,8,0.96)");
+  x.fillStyle = "rgba(96,14,18,0.95)"; x.beginPath(); x.ellipse(mx, my - 44, 108, 18, 0, Math.PI, 0, true); x.fill(); x.beginPath(); x.ellipse(mx, my + 46, 92, 15, 0, 0, Math.PI, false); x.fill(); // gums
+  const tooth = (px, py, w, h, up) => { const g = x.createLinearGradient(px, py, px, py + (up ? h : -h)); g.addColorStop(0, "rgba(246,236,190,1)"); g.addColorStop(1, "rgba(206,184,124,1)"); x.fillStyle = g; x.strokeStyle = "rgba(60,36,20,0.85)"; x.lineWidth = 1.5; x.beginPath(); if (up) { x.moveTo(px - w / 2, py); x.lineTo(px - w / 2 + 2, py + h * 0.86); x.quadraticCurveTo(px, py + h * 1.08, px + w / 2 - 2, py + h * 0.86); x.lineTo(px + w / 2, py); } else { x.moveTo(px - w / 2, py); x.lineTo(px - w / 2 + 2, py - h * 0.86); x.quadraticCurveTo(px, py - h * 1.08, px + w / 2 - 2, py - h * 0.86); x.lineTo(px + w / 2, py); } x.closePath(); x.fill(); x.stroke(); };
+  for (let i = -4; i <= 4; i++) { const fang = Math.abs(i) === 3 ? 1.35 : 1; tooth(mx + i * 25, my - 50 + Math.abs(i) * 1.6, 25, 52 * fang, true); }
+  for (let i = -3; i <= 3; i++) tooth(mx + i * 26, my + 50 - Math.abs(i) * 1.4, 25, 34, false);
+  // 5. blood: pooled in the mouth, over the lips and down the chin, with drips
+  blob(mx, my + 16, 96, 34, "rgba(150,8,8,0.75)", "rgba(150,8,8,0)"); blob(mx, my + 78, 74, 46, "rgba(140,8,8,0.9)", "rgba(140,8,8,0)");
+  for (let k = 0; k < 6; k++) { const px = mx - 60 + k * 24 + (rnd() - 0.5) * 12, len = 40 + rnd() * 70; x.strokeStyle = "rgba(140,8,8,0.9)"; x.lineWidth = 5 + rnd() * 4; x.lineCap = "round"; x.beginPath(); x.moveTo(px, my + 52); x.lineTo(px + (rnd() - 0.5) * 6, my + 52 + len); x.stroke(); blob(px, my + 54 + len, 6, 8, "rgba(120,5,5,0.95)", "rgba(120,5,5,0.8)"); }
+  // 6. a few scratches and the grey, bruised look around the face
+  x.strokeStyle = "rgba(120,10,10,0.7)"; x.lineWidth = 2.5; for (let i = 0; i < 5; i++) { const sx = 90 + rnd() * 330, sy = 240 + rnd() * 90; x.beginPath(); x.moveTo(sx, sy); x.lineTo(sx + 30 + rnd() * 40, sy + (rnd() - 0.5) * 30); x.stroke(); }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  const geo = new THREE.PlaneGeometry(1, 1, 12, 12), p = geo.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, -p.getX(i) * p.getX(i) * 0.5 - Math.max(0, -p.getY(i)) * 0.18); // wraps around the face a little (and under the chin)
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: 0.9, emissive: 0x1a0a0a, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  zombieFace = { geo, mat }; return zombieFace;
+}
 function zombieBoneAxes(clone) { // the model's own left-right / forward axes in every bone's local frame (same trick as applyJumpPose)
   const names = { sp: /Spine$/, s1: /Spine(1|01)$/, s2: /Spine(2|02)$/, hd: /Head$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, nk: /(Neck|neck)$/ };
   const jb = {}; clone.traverse((o) => { if (!o.isBone) return; for (const k in names) if (!jb[k] && names[k].test(o.name)) jb[k] = o; });
@@ -2558,6 +2598,12 @@ function createZombie(kindName, id) {
   clone.traverse((o) => { if (o.isBone) for (const c of o.children.slice()) if (!c.isBone) o.remove(c); }); // no rucksack, no weapon, no torch
   const jb = zombieBoneAxes(clone);
   const mixer = new THREE.AnimationMixer(clone), walk = mixer.clipAction(tpl.acts.walk.getClip()); walk.play(); walk.time = Math.random() * walk.getClip().duration;
+  if (jb.hd) { // the painted zombie face, sized from the head bone to the top of the head so it fits whatever the model's scale is
+    let top = null; clone.traverse((o) => { if (!top && o.isBone && /HeadTop_End$/.test(o.name)) top = o; });
+    const hw = new THREE.Vector3(), tw = new THREE.Vector3(); jb.hd.getWorldPosition(hw);
+    const H = top ? top.getWorldPosition(tw).distanceTo(hw) : 0.05, hq = jb.hd.getWorldQuaternion(new THREE.Quaternion()).invert(), hs = jb.hd.getWorldScale(new THREE.Vector3()).x || 1, F = zombieFaceAssets();
+    const face = new THREE.Mesh(F.geo, F.mat); face.position.copy(jb.hd.worldToLocal(hw.clone().add(new THREE.Vector3(0, 0.36 * H, 0.475 * H)))); face.quaternion.copy(hq); face.scale.setScalar(1.08 * H / hs); face.frustumCulled = false; jb.hd.add(face);
+  }
   const root = new THREE.Group(); root.add(clone); root.scale.set(K.scale, K.scale, K.scale);
   root.userData = { isZombie: true, id, kind: kindName, health: K.health, maxHealth: K.health, speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, skinned: { mixer, walk, jb, tPass: tpl.acts.idle ? tpl.acts.idle.time : 0, dur: walk.getClip().duration }, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
   return root;
