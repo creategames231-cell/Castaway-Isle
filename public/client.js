@@ -3454,13 +3454,14 @@ shopEl.addEventListener("click", (e) => {
 var packEl = document.createElement("div"); // var: the world reset (defined earlier in this file) may run before this line
 packEl.id = "pack";
 document.getElementById("app").appendChild(packEl);
-let packSig = "", packHint = "", packGearInfo = [];
-const PACK_ITEMS = [ // resources: count from the game state, limit from the backpack level
-  { res: "food", key: "food", icon: "\u{1F34E}", name: "Food", desc: "Wild fruit and rations. Eating restores hunger.", use: { label: "Eat [1]", fn: () => triggerEat() } },
-  { res: "water", key: "water", icon: "\u{1F4A7}", name: "Water", desc: "Fresh water. Drinking restores thirst.", use: { label: "Drink [2]", fn: () => triggerDrink() } },
-  { res: "wood", key: "wood", icon: "\u{1FAB5}", name: "Wood", desc: "Needed for shelters and for crafting a spear." },
-  { res: "stone", key: "stone", icon: "\u{1FAA8}", name: "Stone", desc: "Rough stone gathered on the island." },
-  { res: "medicine", key: "medkits", icon: "\u{1FA79}", name: "Medkit", desc: "Heals you when you are hurt.", use: { label: "Use [G]", fn: () => useMedkit() } },
+let packSig = "", packSel = "", packActs = {}; // packSel: the row or card you tapped, e.g. "i:food" / "g:gun"; packActs: id -> what its button does (rebuilt on every draw)
+const PACK_ITEMS = [ // supplies: count from the game state, limit from the backpack level
+  { id: "food", res: "food", key: "food", icon: "\u{1F34E}", name: "Food", desc: "Wild fruit and rations. Eating restores hunger.", use: { label: "Eat", hint: "[1]", fn: () => triggerEat() } },
+  { id: "water", res: "water", key: "water", icon: "\u{1F4A7}", name: "Water", desc: "Fresh water. Drinking restores thirst.", use: { label: "Drink", hint: "[2]", fn: () => triggerDrink() } },
+  { id: "medkit", res: "medicine", key: "medkits", icon: "\u{1FA79}", name: "Medkit", desc: "Heals you when you are hurt.", use: { label: "Use", hint: "[G]", fn: () => useMedkit() } },
+  { id: "wood", res: "wood", key: "wood", icon: "\u{1FAB5}", name: "Wood", desc: "Needed for shelters and for crafting a spear.", use: { label: "Craft spear", hint: "[V]", fn: () => triggerCraftSpear() } },
+  { id: "stone", res: "stone", key: "stone", icon: "\u{1FAA8}", name: "Stone", desc: "Rough stone gathered on the island." },
+  { id: "ammo", res: null, key: "ammo", icon: "\u{1F525}", name: "Flares", desc: "Rounds for the flare gun." },
 ];
 const PACK_ACTIONS = [ // phones only: they replace the build / sit / craft / parts buttons on the game screen
   { id: "build", icon: "🏕", name: "Build shelter", fn: () => triggerBuild() },
@@ -3468,57 +3469,60 @@ const PACK_ACTIONS = [ // phones only: they replace the build / sit / craft / pa
   { id: "sit", icon: "🪑", name: "Rest", fn: () => { G.sitting = !G.sitting; } },
   { id: "parts", icon: "📋", name: "Vehicle parts", fn: () => { G.partsOpen = true; } },
 ];
-function packGear(v) { // single items you carry (not counted): flare gun, spear, Bane, lights, shovel
-  const out = [];
-  if (v.hasGun) out.push({ icon: "\u{1F52B}", name: "Flare gun", desc: "Ammo: " + (v.ammo || 0) + ". Fires a flare." });
-  if (v.hasSpear) out.push({ icon: "\u{1F531}", name: "Spear", desc: "A crafted melee weapon." });
-  if (v.hasBane) out.push({ icon: "⚔️", name: "Warden's Bane", desc: "A weapon made to fight the Warden." });
-  if (v.hasTorch) out.push({ icon: "\u{1F526}", name: "Torch", desc: "A light. You can carry a torch or a flashlight, not both." });
-  if (v.hasFlashlight) out.push({ icon: "\u{1F4A1}", name: "Flashlight", desc: "A light for caves and the night." });
-  if (v.hasShovel) out.push({ icon: "⛏️", name: "Shovel", desc: "Digs up what is buried." });
-  if (v.hasBreaker) out.push({ icon: "🔨", name: B.sealedCave.text.breakerName, desc: B.sealedCave.text.breakerDesc });
+function packGear(v) { // single items you carry (not counted): weapons first, then lights and tools. tag = a small badge, use = the button on its card
+  const out = [], wpn = activeWeapon(v), eq = (k) => wpn === k && !G.holstered;
+  const weapon = (id, icon, name, desc) => out.push({ id, icon, name, desc, tag: eq(id) ? "Equipped" : "", use: eq(id) ? { label: "Put away", hint: "[H]", fn: () => toggleHolster() } : { label: "Equip", hint: "", fn: () => { G.weapon = id; G.holstered = false; } } });
+  if (v.hasGun) weapon("gun", "\u{1F52B}", "Flare gun", "Fires a flare. Flares in the pack: " + (v.ammo || 0) + ".");
+  if (v.hasSpear) weapon("spear", "\u{1F531}", "Spear", "A crafted melee weapon.");
+  if (v.hasBane) weapon("bane", "⚔️", "Warden's Bane", "A weapon made to fight the Warden.");
+  if (v.hasTorch) out.push({ id: "torch", icon: "\u{1F526}", name: "Torch", desc: "A light. You can carry a torch or a flashlight, not both.", tag: G.torchStowed ? "" : "In hand", use: { label: G.torchStowed ? "Take out" : "Put away", hint: "[J]", fn: () => toggleTorchStow() } });
+  if (v.hasFlashlight) out.push({ id: "flashlight", icon: "\u{1F4A1}", name: "Flashlight", desc: "A light for caves and the night.", tag: G.flashOn ? "On" : "", use: { label: G.flashOn ? "Turn off" : "Turn on", hint: "[L]", fn: () => toggleFlashlight() } });
+  if (v.hasShovel) out.push({ id: "shovel", icon: "⛏️", name: "Shovel", desc: "Digs up what is buried." });
+  if (v.hasBreaker) out.push({ id: "breaker", icon: "🔨", name: B.sealedCave.text.breakerName, desc: B.sealedCave.text.breakerDesc });
   return out;
 }
+function packTotals(v) { // what the header shows: everything counted against the backpack, and its limit ("Unlimited" once the top level is reached)
+  let used = 0, cap = 0, inf = false;
+  for (const it of PACK_ITEMS) { if (!it.res) continue; used += Math.max(0, Math.floor(Number(v[it.key]) || 0)); const c = capacityOf(v, it.res); if (c === Infinity) inf = true; else cap += c; }
+  return { used, cap, inf };
+}
 function renderPack(v, force) {
-  const sig = [v.backpackLevel, v.food, v.water, v.wood, v.stone, v.medkits, v.ammo, v.hasGun, v.hasSpear, v.hasBane, v.hasTorch, v.hasFlashlight, v.hasShovel, v.hasBreaker].join("|");
+  const sig = [v.backpackLevel, v.food, v.water, v.wood, v.stone, v.medkits, v.ammo, v.hasGun, v.hasSpear, v.hasBane, v.hasTorch, v.hasFlashlight, v.hasShovel, v.hasBreaker, G.weapon, G.holstered, G.flashOn, G.torchStowed, packSel].join("|");
   if (!force && sig === packSig) return;
-  packSig = sig;
-  const slots = PACK_ITEMS.map((it, i) => {
-    const n = Math.max(0, Math.floor(Number(v[it.key]) || 0)), cap = capacityOf(v, it.res), inf = cap === Infinity;
-    const cls = "pk-slot" + (n <= 0 ? " empty" : "") + (!inf && n >= cap ? " full" : "") + (it.use ? " use" : "");
-    return '<button type="button" class="' + cls + '" data-i="' + i + '"><span class="pk-ic">' + it.icon + '</span><span class="pk-nm">' + it.name + '</span><span class="pk-qty">' + n + "<i>/" + (inf ? "∞" : cap) + '</i></span><span class="pk-bar"><span style="width:' + (inf ? Math.min(100, n) : Math.min(100, n / cap * 100)) + '%"></span></span>' + (it.use ? '<span class="pk-use">' + (isTouch ? it.use.label.replace(/\s*\[[^\]]*\]$/, "") : it.use.label) + "</span>" : "") + "</button>";
+  packSig = sig; packActs = {};
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const detail = (id, desc, use) => { // what opens under the row / card you tapped: the description and its Use button
+    let btn = ""; if (use) { packActs[id] = use.fn; btn = '<div class="pk-btns"><button type="button" class="pk-btn" data-use="' + id + '">' + esc(use.label) + (use.hint && !isTouch ? " <small>" + esc(use.hint) + "</small>" : "") + "</button></div>"; }
+    return '<div class="pk-detail"><p>' + esc(desc) + "</p>" + btn + "</div>";
+  };
+  const t = packTotals(v);
+  const rows = PACK_ITEMS.map((it) => {
+    const id = "i:" + it.id, n = Math.max(0, Math.floor(Number(v[it.key]) || 0)), cap = it.res ? capacityOf(v, it.res) : Infinity, inf = cap === Infinity, sel = packSel === id;
+    return '<div class="pk-item' + (sel ? " sel" : "") + (n <= 0 ? " empty" : "") + (!inf && n >= cap ? " full" : "") + '"><button type="button" class="pk-row" data-sel="' + id + '"><span class="pk-tile">' + it.icon + '</span><span class="pk-meta"><span class="pk-nm">' + esc(it.name) + '</span><span class="pk-bar"><span style="width:' + (inf ? Math.min(100, n) : Math.min(100, n / cap * 100)) + '%"></span></span></span><span class="pk-q">' + n + "<i>" + (inf ? "" : "/" + cap) + "</i></span></button>" + (sel ? detail(id, it.desc, it.use && n > 0 ? it.use : null) : "") + "</div>";
   }).join("");
   const gear = packGear(v);
-  packGearInfo = gear;
-  const gearHtml = gear.length ? '<div class="pk-sec">Gear</div><div class="pk-grid">' + gear.map((g, i) => '<button type="button" class="pk-slot" data-g="' + i + '"><span class="pk-ic">' + g.icon + '</span><span class="pk-nm">' + g.name + "</span></button>").join("") + "</div>" : "";
-  const actionsHtml = isTouch ? '<div class="pk-sec">Actions</div><div class="pk-grid">' + PACK_ACTIONS.map((a) => '<button type="button" class="pk-slot use" data-act="' + a.id + '"><span class="pk-ic">' + a.icon + '</span><span class="pk-nm">' + a.name + "</span></button>").join("") + "</div>" : ""; // phones: the less used actions live here, not on the screen
-  packEl.innerHTML = '<div class="pk-box"><div class="pk-head"><div><h3>BACKPACK</h3><div class="pk-sub">' + (nextLevelOf(v) === null ? "Unlimited Backpack" : "Survival Pack") + '</div></div><button type="button" class="pk-x" data-close="1" aria-label="Close">✕</button></div>' +
-    '<div class="pk-sec">Supplies</div><div class="pk-grid">' + slots + "</div>" + gearHtml + actionsHtml +
-    '<div class="pk-info" id="pkInfo">' + (packHint || "Hover or tap an item to see what it is.") + '</div>' + (isTouch ? "" : '<div class="pk-foot">[I] or [Esc] to close</div>') + "</div>";
-}
-function packShowInfo(slot) {
-  const v = G.view; if (!v || !slot) return;
-  let html = "";
-  if (slot.dataset.i !== undefined) {
-    const it = PACK_ITEMS[+slot.dataset.i], n = Math.max(0, Math.floor(Number(v[it.key]) || 0)), cap = capacityOf(v, it.res);
-    html = "<b>" + it.name + "</b> — " + n + (cap === Infinity ? "" : " of " + cap) + ". " + it.desc;
-  } else if (slot.dataset.g !== undefined) { const g = packGearInfo[+slot.dataset.g]; if (g) html = "<b>" + g.name + "</b> — " + g.desc; }
-  packHint = html; const el = document.getElementById("pkInfo"); if (el && html) el.innerHTML = html;
+  const cards = gear.length ? gear.map((g) => {
+    const id = "g:" + g.id, sel = packSel === id;
+    return '<div class="pk-item pk-gearitem' + (sel ? " sel" : "") + (g.tag === "Equipped" || g.tag === "In hand" || g.tag === "On" ? " eq" : "") + '"><button type="button" class="pk-row" data-sel="' + id + '"><span class="pk-tile">' + g.icon + '</span><span class="pk-meta"><span class="pk-nm">' + esc(g.name) + '</span>' + (g.tag ? '<span class="pk-tag">' + esc(g.tag) + "</span>" : "") + "</span></button>" + (sel ? detail(id, g.desc, g.use) : "") + "</div>";
+  }).join("") : '<div class="pk-none">Nothing equipped yet. Find a weapon or a light.</div>';
+  const actions = isTouch ? '<div class="pk-footbar">' + PACK_ACTIONS.map((a) => '<button type="button" class="pk-act" data-act="' + a.id + '"><span>' + a.icon + "</span>" + a.name + "</button>").join("") + "</div>" : ""; // phones: the less used actions sit in a bar at the bottom, always in reach, not on the game screen
+  packEl.innerHTML = '<div class="pk-box"><div class="pk-head"><h3>BACKPACK</h3><span class="pk-level">' + (nextLevelOf(v) === null ? "Unlimited Backpack" : "Survival Pack") + '</span><span class="pk-cap"><b>' + t.used + "</b> / " + (t.inf ? "&infin;" : t.cap) + '</span><button type="button" class="pk-x" data-close="1" aria-label="Close">✕</button></div>' +
+    '<div class="pk-body"><div class="pk-left"><div class="pk-sec">Equipment</div><div class="pk-list">' + cards + '</div></div><div class="pk-right"><div class="pk-sec">Supplies</div><div class="pk-list">' + rows + "</div></div></div>" + actions +
+    (isTouch ? "" : '<div class="pk-foot">Click an item to see what it does &middot; [I] or [Esc] to close</div>') + "</div>";
 }
 function togglePack(force) {
   const open = force !== undefined ? force : !G.packOpen;
   if (open && (!G.view || !player || G.paused || G.escaping || G.view.gameOver || G.shopOpen || G.swapOpen)) return;
   G.packOpen = open; packEl.style.display = open ? "flex" : "none";
-  if (open) { if (G.mapOpen) toggleBigMap(false); G.keys = {}; G.sprint = false; if (document.exitPointerLock) document.exitPointerLock(); packHint = ""; renderPack(G.view, true); }
+  if (open) { if (G.mapOpen) toggleBigMap(false); G.keys = {}; G.sprint = false; if (document.exitPointerLock) document.exitPointerLock(); packSel = ""; renderPack(G.view, true); }
 }
 packEl.addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) { if (e.target === packEl) togglePack(false); return; }
   if (b.dataset.close) return togglePack(false);
   if (b.dataset.act) { const a = PACK_ACTIONS.find((x) => x.id === b.dataset.act); togglePack(false); if (a) a.fn(); return; } // an action closes the backpack, then does it
-  if (b.dataset.i !== undefined) { const it = PACK_ITEMS[+b.dataset.i]; packShowInfo(b); if (it.use) it.use.fn(); return; } // the panel redraws from the server view on the next update
-  packShowInfo(b);
+  if (b.dataset.sel !== undefined) { packSel = packSel === b.dataset.sel ? "" : b.dataset.sel; renderPack(G.view, true); return; } // tap a row: it opens (a second tap closes it) and shows what it does
+  if (b.dataset.use !== undefined) { const fn = packActs[b.dataset.use]; if (fn) fn(); renderPack(G.view, true); } // the Use button; the counts redraw from the server view as they change
 });
-packEl.addEventListener("mouseover", (e) => { const b = e.target.closest(".pk-slot"); if (b) packShowInfo(b); });
 { const pb = document.getElementById("packBtn"); if (pb) pb.addEventListener("click", (e) => { e.stopPropagation(); togglePack(); }); }
 // Weapon / light carrying limits (BALANCE.backpack): returns why a pickup of this kind is refused right now, or null. "weapon" = flare gun, spear,
 // Warden's Bane; "light" = torch, flashlight. The Unlimited Backpack lifts the weapon limit; you can only ever carry one light.

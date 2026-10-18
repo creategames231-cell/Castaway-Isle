@@ -98,33 +98,47 @@
       #inventory #shopBtn { font-size:22px; }
       #inventory #packBtn svg { display:block; filter:drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
       #inventory #packBtn:hover svg, #inventory #shopBtn:hover { transform:scale(1.12); }
-      #pack { position:absolute; inset:0; z-index:31; display:none; align-items:center; justify-content:center; background:radial-gradient(ellipse at center, rgba(20,28,16,.62), rgba(6,8,5,.88)); pointer-events:auto; }
-      #pack .pk-box { position:relative; width:min(620px, 94vw); max-height:94vh; overflow:auto; background:linear-gradient(180deg, rgba(34,29,20,.94), rgba(18,22,14,.96)); border:1px solid #5b4d33; border-radius:14px; padding:16px 18px 14px; color:#e8dfc6; box-shadow:0 14px 48px rgba(0,0,0,.7), inset 0 0 0 1px rgba(255,255,255,.04), inset 0 0 40px rgba(40,70,30,.18); }
-      #pack .pk-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding-bottom:10px; border-bottom:1px solid rgba(180,160,110,.25); }
-      #pack h3 { margin:0; font-size:20px; letter-spacing:.28em; font-weight:800; color:#d8caa0; text-shadow:0 2px 6px rgba(0,0,0,.8); }
-      #pack .pk-sub { font-size:11px; letter-spacing:.08em; color:#8fa77a; text-transform:uppercase; margin-top:2px; }
-      #pack .pk-x { font:inherit; font-size:18px; line-height:1; width:36px; height:36px; border-radius:50%; border:1px solid #6b5a38; background:rgba(58,47,26,.8); color:#e8dfc6; cursor:pointer; flex:none; }
-      #pack .pk-x:hover { background:#5a4724; color:#fff; }
-      #pack .pk-sec { font-size:11px; letter-spacing:.18em; text-transform:uppercase; color:#8fa77a; margin:14px 0 6px; }
-      #pack .pk-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(96px, 1fr)); gap:8px; }
-      #pack .pk-slot { position:relative; display:flex; flex-direction:column; align-items:center; gap:2px; padding:10px 6px 8px; min-height:104px; font:inherit; color:inherit; background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(0,0,0,.25)); border:1px solid rgba(180,160,110,.22); border-radius:10px; box-shadow:inset 0 1px 0 rgba(255,255,255,.05), 0 2px 6px rgba(0,0,0,.35); text-align:center; transition:transform .12s, border-color .12s, background .12s; }
-      #pack .pk-slot .pk-ic { font-size:32px; line-height:1.1; filter:drop-shadow(0 2px 3px rgba(0,0,0,.7)); }
-      #pack .pk-slot .pk-nm { font-size:12px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:#d8caa0; }
-      #pack .pk-slot .pk-qty { font-size:15px; font-weight:800; color:#f1ead4; }
-      #pack .pk-slot .pk-qty i { font-style:normal; opacity:.55; font-weight:600; font-size:12px; }
-      #pack .pk-slot .pk-bar { width:84%; height:4px; border-radius:2px; background:rgba(0,0,0,.45); overflow:hidden; }
-      #pack .pk-slot .pk-bar span { display:block; height:100%; background:linear-gradient(90deg, #5f8a3c, #9bbf62); }
-      #pack .pk-slot.full { border-color:rgba(255,179,71,.6); } #pack .pk-slot.full .pk-bar span { background:#ffb347; }
-      #pack .pk-slot.empty { opacity:.42; }
-      #pack .pk-slot.empty .pk-ic { filter:grayscale(1) drop-shadow(0 2px 3px rgba(0,0,0,.7)); }
-      #pack .pk-slot.use { cursor:pointer; }
-      #pack .pk-slot:hover, #pack .pk-slot:focus-visible { transform:translateY(-2px); border-color:#9bbf62; background:linear-gradient(180deg, rgba(120,160,80,.18), rgba(0,0,0,.25)); outline:none; }
-      #pack .pk-slot .pk-use { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:#ffd166; margin-top:auto; }
-      #pack .pk-info { min-height:44px; margin-top:12px; padding:8px 10px; font-size:13px; line-height:1.4; color:#cfc6aa; background:rgba(0,0,0,.28); border:1px solid rgba(180,160,110,.18); border-radius:8px; }
-      #pack .pk-info b { color:#f1ead4; }
-      #pack .pk-foot { margin-top:10px; font-size:11px; opacity:.6; text-align:right; }
+      /* Backpack: two panes like a shooter's inventory. Equipment (weapons, lights, tools) on the left, the supplies list on the right with a count header; tap a row to open it and see what it does (and its Use button). Stacks on a phone held upright. */
+      #pack { position:absolute; inset:0; z-index:31; display:none; align-items:center; justify-content:center; background:rgba(3,5,7,.8); pointer-events:auto; padding:max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); }
+      #pack .pk-box { position:relative; display:flex; flex-direction:column; width:min(980px, 100%); height:min(620px, 100%); background:rgba(17,21,25,.98); border:1px solid rgba(255,255,255,.12); border-radius:10px; color:#e6ebef; box-shadow:0 14px 48px rgba(0,0,0,.7); overflow:hidden; }
+      #pack .pk-head { display:flex; align-items:center; gap:12px; padding:8px 8px 8px 16px; background:rgba(255,255,255,.045); border-bottom:1px solid rgba(255,255,255,.09); }
+      #pack h3 { margin:0; font-size:15px; letter-spacing:.2em; font-weight:800; color:#f2c14e; }
+      #pack .pk-level { font-size:11px; letter-spacing:.08em; color:#8d99a3; text-transform:uppercase; }
+      #pack .pk-cap { margin-left:auto; font-size:13px; color:#aeb7bf; white-space:nowrap; } #pack .pk-cap b { font-size:18px; color:#fff; }
+      #pack .pk-x { font:inherit; font-size:18px; line-height:1; width:44px; height:44px; flex:none; border-radius:8px; border:1px solid rgba(255,255,255,.14); background:rgba(255,255,255,.06); color:#e6ebef; cursor:pointer; }
+      #pack .pk-x:hover, #pack .pk-x:active { background:#f2c14e; color:#16130a; }
+      #pack .pk-body { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); }
+      #pack .pk-left, #pack .pk-right { min-height:0; overflow-y:auto; padding:12px; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }
+      #pack .pk-left { border-right:1px solid rgba(255,255,255,.09); background:rgba(255,255,255,.018); }
+      #pack .pk-sec { font-size:11px; letter-spacing:.16em; text-transform:uppercase; color:#8d99a3; margin:2px 0 8px; }
+      #pack .pk-left .pk-sec ~ .pk-sec { margin-top:16px; }
+      #pack .pk-list { display:flex; flex-direction:column; gap:6px; }
+      #pack .pk-item { background:rgba(255,255,255,.045); border:1px solid rgba(255,255,255,.09); border-radius:8px; overflow:hidden; }
+      #pack .pk-item.sel { border-color:#f2c14e; background:rgba(242,193,78,.09); }
+      #pack .pk-item.eq { border-left:3px solid #7fd17f; }
+      #pack .pk-row { display:grid; grid-template-columns:48px minmax(0, 1fr) auto; gap:10px; align-items:center; width:100%; min-height:58px; padding:6px 12px 6px 6px; background:none; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+      #pack .pk-row:hover { background:rgba(255,255,255,.05); } #pack .pk-row:focus-visible { outline:2px solid #f2c14e; outline-offset:-2px; }
+      #pack .pk-gearitem .pk-row { grid-template-columns:48px minmax(0, 1fr); }
+      #pack .pk-tile { width:46px; height:46px; display:grid; place-items:center; font-size:26px; background:rgba(0,0,0,.4); border:1px solid rgba(255,255,255,.11); border-radius:6px; }
+      #pack .pk-meta { display:flex; flex-direction:column; gap:5px; min-width:0; }
+      #pack .pk-nm { font-size:13px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      #pack .pk-tag { align-self:flex-start; font-size:10px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; color:#0e1a0e; background:#7fd17f; border-radius:4px; padding:2px 6px; }
+      #pack .pk-bar { display:block; height:4px; border-radius:2px; background:rgba(0,0,0,.5); overflow:hidden; } #pack .pk-bar span { display:block; height:100%; background:linear-gradient(90deg, #4f8a3a, #9bd16a); }
+      #pack .pk-item.full .pk-bar span { background:#ffb347; }
+      #pack .pk-q { font-size:18px; font-weight:800; text-align:right; min-width:46px; color:#fff; } #pack .pk-q i { font-style:normal; font-size:12px; font-weight:600; color:#8d99a3; }
+      #pack .pk-item.empty .pk-row { opacity:.45; }
+      #pack .pk-detail { padding:8px 12px 12px; border-top:1px solid rgba(255,255,255,.09); }
+      #pack .pk-detail p { margin:0; font-size:13px; line-height:1.45; color:#c3ccd3; }
+      #pack .pk-btns { display:flex; gap:8px; margin-top:10px; }
+      #pack .pk-btn { flex:1; min-height:46px; padding:0 14px; font:inherit; font-size:14px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:#16130a; background:#f2c14e; border:0; border-radius:8px; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+      #pack .pk-btn small { font-weight:600; opacity:.7; letter-spacing:0; } #pack .pk-btn:hover { background:#ffd166; } #pack .pk-btn:active { background:#d9a93b; }
+      #pack .pk-none { font-size:13px; color:#8d99a3; padding:6px 2px; }
+      #pack .pk-footbar { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px; padding:8px; border-top:1px solid rgba(255,255,255,.09); background:rgba(255,255,255,.03); }
+      #pack .pk-act { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; min-height:54px; padding:4px 2px; font:inherit; font-size:11px; font-weight:700; line-height:1.15; text-align:center; color:#e6ebef; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.12); border-radius:8px; cursor:pointer; -webkit-tap-highlight-color:transparent; } #pack .pk-act span { font-size:20px; } #pack .pk-act:active { background:rgba(242,193,78,.2); }
+      #pack .pk-foot { padding:7px 14px; font-size:11px; color:#8d99a3; border-top:1px solid rgba(255,255,255,.08); text-align:right; }
       #app:not(.playing) #pack { display:none !important; }
-      @media (max-height:520px) { #pack .pk-box { padding:10px 12px; } #pack .pk-grid { grid-template-columns:repeat(auto-fill, minmax(86px, 1fr)); gap:6px; } #pack .pk-slot { min-height:80px; padding:6px 4px; } #pack .pk-slot .pk-ic { font-size:24px; } #pack .pk-info { min-height:34px; margin-top:8px; padding:5px 8px; font-size:12px; } #pack .pk-sec { margin:8px 0 4px; } #pack h3 { font-size:16px; } .touch #pack .pk-foot { display:none; } }
+      @media (max-width:760px) { #pack .pk-box { height:100%; } #pack .pk-body { grid-template-columns:minmax(0, 1fr); grid-template-rows:minmax(0, 38%) minmax(0, 1fr); } #pack .pk-left { border-right:0; border-bottom:1px solid rgba(255,255,255,.09); } #pack .pk-level { display:none; } }
+      @media (max-height:520px) { #pack .pk-head { padding:4px 6px 4px 12px; } #pack .pk-x { width:40px; height:40px; } #pack .pk-left, #pack .pk-right { padding:8px; } #pack .pk-row { min-height:50px; } #pack .pk-tile { width:40px; height:40px; font-size:22px; } #pack .pk-foot { display:none; } #pack .pk-footbar { padding:4px 8px; } #pack .pk-act { flex-direction:row; gap:6px; min-height:40px; font-size:12px; } }
       #swap { position:absolute; inset:0; z-index:32; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); pointer-events:auto; }
       #swap .shop-box { width:min(400px, 94vw); background:#14110c; border:1px solid #4a3f2c; border-radius:14px; padding:16px; color:#e9e2cf; box-shadow:0 10px 40px rgba(0,0,0,.6); }
       #swap h3 { margin:0; font-size:18px; }

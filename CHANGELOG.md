@@ -1,5 +1,9 @@
 # Changelog
 
+## Backpack redesigned (shooter-style inventory)
+- The backpack ([I] / the pack button) is now two panes: Equipment (flare gun, spear, Bane, torch, flashlight, shovel, Heavy Rock Breaker) on the left, a Supplies list (food, water, medkit, wood, stone, flares) on the right, with the carried total and limit in the header. Tap a row to open it: the description and a big **Use** button appear (Eat, Drink, Use medkit, Craft spear; Equip / Put away for weapons; Take out / Put away for the torch; Turn on / off for the flashlight). The old one-click use is gone, so nothing is used by accident.
+- Phones: rows and buttons are at least 44-58 px tall, the panes stack when the phone is upright (equipment on top, supplies below, each scrolls), and the four phone actions (Build shelter, Craft spear, Rest, Vehicle parts) are a bar at the bottom. `renderPack` in `client.js`, `#pack` rules in `index.html`.
+
 ## One look for the three forest caves
 - The cave entrances are built from real Poly Haven (CC0) assets, `public/models/cave/` (about 13 MB): rock_face_01 and rock_face_02 (Dario Barresi; processing by Rico Cilliers on 02), mossy_rock and brown_mud_leaves_01 (Rob Tuytel). A solid rocky mass with no see-through gaps; the open arch shows an arch-shaped dark tunnel.
 - The Sealed cave, the Hidden cave and the cliff cave (Deep cave) entrances on the Whispering Forest now share one look: a mossy hill of rock with a dark arch cut into it (open to see into once the boulders are broken), ferns, vines and a muddy track with puddles (after `assets/caves.jpg`). No glowing marks on the stones. The two sealed caves still need the boulders broken first; the cliff cave stays open.
