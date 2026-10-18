@@ -336,6 +336,7 @@ function initAudioGraph() {
     const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; cricketGain = g(); cricketGain.gain.value = 0; src.connect(cricketGain).connect(ambBus); src.start();
   }
   applyAudioPrefs();
+  loadPickupSound();
   startAmbientLoop();
   startTensionLoop();
   startStormLoop();
@@ -358,11 +359,12 @@ function sfxEat() { playNoiseBurst({ duration: 0.09, filterType: "highpass", fre
 function sfxPickup() { playTone({ freq: 660, type: "triangle", duration: 0.12, gain: 0.3, slideTo: 990 }); setTimeout(() => playTone({ freq: 990, type: "triangle", duration: 0.15, gain: 0.25, slideTo: 1320 }), 90); }
 // Item pickup: a real recording (public/assets/audio/item-pickup.mp3) played on the effects bus, so the Sound effects slider and the limiter apply.
 // Until the file is there (or if it fails to load) a soft synthesised rustle is used instead. One sound per 160 ms, however many gains arrive together.
-const PICKUP_SRC = "/assets/audio/item-pickup.mp3", PICKUP_GAIN = 0.9;
+const PICKUP_SRCS = ["/assets/audio/item-pickup.mp3", "/assets/audio/item-pickup.ogg", "/assets/audio/item-pickup.wav"], PICKUP_GAIN = 0.4; // the first file that exists is used
 let pickupBuf = null, pickupLoad = null, pickupLastAt = -1e9;
-function loadPickupSound() {
+function loadPickupSound() { // called once the audio graph exists (first click / key), so the file is decoded long before the first pickup
   if (pickupLoad || !actx) return;
-  pickupLoad = fetch(PICKUP_SRC).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error("HTTP " + r.status)))).then((ab) => actx.decodeAudioData(ab)).then((b) => { pickupBuf = b; }).catch(() => { /* no file: the synthesised rustle is used */ });
+  const tryAt = (i) => (i >= PICKUP_SRCS.length ? Promise.reject(new Error("no item-pickup file in public/assets/audio/")) : fetch(PICKUP_SRCS[i]).then((r) => (r.ok ? r.arrayBuffer() : tryAt(i + 1))));
+  pickupLoad = tryAt(0).then((ab) => actx.decodeAudioData(ab)).then((buf) => { pickupBuf = buf; }).catch((err) => console.warn("item pickup sound: using the built-in fallback (" + err.message + ")"));
 }
 function sfxItemPickup() {
   const now = performance.now(); if (now - pickupLastAt < 160) return; pickupLastAt = now;
