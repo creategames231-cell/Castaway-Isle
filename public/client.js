@@ -3747,6 +3747,11 @@ const partsPanel = document.createElement("div"); partsPanel.id = "partsPanel";
 partsPanel.style.cssText = "position:fixed;right:12px;top:172px;width:208px;padding:8px 10px;border-radius:10px;background:rgba(10,14,12,.62);border:1px solid rgba(200,250,75,.25);color:#e8efe0;font:12px/1.35 ui-sans-serif,system-ui,sans-serif;z-index:12;pointer-events:none;display:none";
 document.body.appendChild(partsPanel);
 let partsPanelKey = "";
+try { G.partsHidden = localStorage.getItem("hf:partsHidden") === "1"; } catch { /* storage blocked: the list just starts open */ }
+function togglePartsPanel() { // P on a keyboard: fold the vehicle-parts list to a one-line reminder and bring it back
+  G.partsHidden = !G.partsHidden;
+  try { localStorage.setItem("hf:partsHidden", G.partsHidden ? "1" : "0"); } catch { /* not saved */ }
+}
 // A shuffled part nobody has explained yet: only a direction and a rough distance from the wreck, so it still has to be searched for.
 function partVagueHint(name) {
   const at = partSpot(name), o = ZN.spots.shipwreck; if (!at || !o) return "";
@@ -3764,10 +3769,12 @@ function updatePartsPanel() {
     }
   }
   const items = v.items || [], found = v.foundArtifactIds || [], notes = (B.zones.text.notes[G.map] || {});
-  const key = found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {}) + "|" + G.worldSeed + "|" + JSON.stringify(ZN.partAt || {}); // a new game (new seed / part layout) must redraw the hints
+  const collapsed = !isTouch && !!G.partsHidden;
+  const key = (collapsed ? "folded|" : "") + found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {}) + "|" + G.worldSeed + "|" + JSON.stringify(ZN.partAt || {}); // a new game (new seed / part layout) must redraw the hints
   if (key === partsPanelKey) { partsPanel.style.display = "block"; return; } // (position above is refreshed every call)
   partsPanelKey = key;
-  let html = '<div style="font-weight:700;letter-spacing:.04em;margin-bottom:4px;color:#c8fa4b">VEHICLE PARTS ' + found.length + "/" + B.parts.length + "</div>";
+  if (collapsed) { partsPanel.innerHTML = '<div style="font-weight:700;letter-spacing:.04em;color:#c8fa4b">📋 VEHICLE PARTS ' + found.length + "/" + B.parts.length + ' <span style="font-weight:400;opacity:.7">· press P to show</span></div>'; partsPanel.style.display = "block"; return; }
+  let html = '<div style="font-weight:700;letter-spacing:.04em;margin-bottom:4px;color:#c8fa4b">VEHICLE PARTS ' + found.length + "/" + B.parts.length + (isTouch ? "" : ' <span style="font-weight:400;opacity:.6">· P to hide</span>') + "</div>";
   B.parts.forEach((p, i) => {
     const got = found.includes("part-" + i);
     let hint = "";
@@ -5016,6 +5023,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === B.caves.flash.key && !e.repeat && started && !G.paused) toggleFlashlight();
   if (e.key.toLowerCase() === "g" && !e.repeat && started && !G.paused) useMedkit();
   if (e.key.toLowerCase() === "m" && !e.repeat && started && !G.paused) toggleBigMap();
+  if (e.key.toLowerCase() === "p" && !e.repeat && started && !G.paused) togglePartsPanel();
   if (e.key.toLowerCase() === "x" && !e.repeat && started) switchWeapon(); // gun <-> spear when both are owned
   if (e.key.toLowerCase() === "t" && T.active && !G.paused) endTutorial(true);
   if (e.key.toLowerCase() === "f" && G.view && ownedWeapons(G.view).length) { e.preventDefault(); triggerAttack(); }
