@@ -202,6 +202,23 @@ Only the **look** of the three caves on Whispering Forest changed. The grid plan
 
 Assets: all procedural (canvas textures for the streaks and the pool, instanced primitives); materials are `K.mat` / `K.basic` from the kit, geometry from `K.geo`. Everything is created in `buildCaves`, so the shaders are compiled behind the loading spinner (`warmUp`). Cost: ~1000 extra instances per cave, no extra draw calls beyond a handful of instanced meshes.
 
+### The sealed cave and the zombies (Whispering Forest only; `BALANCE.sealedCave`)
+A fourth cave, separate from the Small, Deep and Ancient caves (those are unchanged, and the Warden still lives behind the stone door of the Ancient cave). Area `sealed` (angle 232, distance 64, far north-west): a rock face whose cave mouth is blocked by 7 grey boulders with vines, roots and moss (`buildSealedCave` in `terrain.js`).
+
+| Step | What happens | Where |
+|---|---|---|
+| Tool | The **Heavy Rock Breaker** lies on the ground by the stump in the **lumber camp** (E to take). The server keeps it like the spade (`take_gear` item `breaker`, `state.hasBreaker`); it shows under Gear in the backpack. | `breakerItem` in `terrain.js`, `GEAR` in `backpack.js` |
+| Without the tool | E at the boulders: "Examine the boulders", then a message saying they are too heavy and the lumber camp might have a tool. The mouth stays blocked (every boulder is a collision box, `ZN.solids`). | `SC.entry` |
+| Breaking | With the tool the prompt is "[E] Break the rocks". One press starts the sequence: a strike every 0.85 s (top boulders first); each boulder shakes, falls and bounces away with dust, sound and a small camera shake, and its collision box is removed as it goes. Stepping more than about 8.5 m away pauses it (press E again); a second press while it runs does nothing. | `strikeSealed`, `sealedTick` |
+| Opened | The last strike sends `open_sealed` (saved as `state.sealedOpen`). The prompt becomes "[E] Enter the cave". | `src/logic.js` |
+| Escape event (once) | About 1 s later: rumble, dust, a growl from inside, then the 8 zombies of the roster come out of the mouth one after another (1.8 s, 3 s, 4.2 s ... 18 s) and walk out through it. `zombie_event` is saved (`state.zombieEvent`), so the event never plays twice, not even after a refresh. | `startZombieEvent` in `client.js` |
+| Zombies | Humanoid, built from primitives. Three kinds: walker (4 HP, 1.9 m/s), runner (2 HP, 3.5 m/s, you can out-sprint it at 7.5), heavy (7 HP, 1.35 m/s, bites hardest). Roles: 3 "chase" (go for you at once), 2 "door" (stay around the mouth), 3 "forest" (wander off 30 to 52 m). They notice you within 24 m (a bit more at night), give up beyond 50 m, otherwise wander slowly near their home, never enter a built shelter, and obey the same ground rules as the player (cliffs, huts, zone walls, the waterline). A bite is a 0.5 s wind-up and then a hit within 2.3 m with no wall in between; it uses the normal `sendDamage`, so the 2 s bite limit and the Calm Shores damage scale apply. They do not follow you into the cave. | `updateZombies` |
+| Fighting | Flare gun 1 damage, spear 2, Warden's Bane 3 (`BALANCE.sealedCave.hit`); same aiming, ammo and weapon limits as before. A killed zombie falls, lies there and sinks away. | `damageZombie`, `meleeAttack`, `fireGun` |
+| Persistence | Dead zombies are saved (`zombie_dead`, `state.zombiesDead`) and never come back. Survivors stay in the world day and night. After a refresh or Continue the survivors are put back at their home spots around the cave and in the forest (their exact positions and health are **not** saved). | `restore` hook |
+| Inside | Cave 4 (`planCave4`): bone-strewn antechamber, a large main chamber, a small cache chamber, a damp alcove with a pool. Loot uses the existing marks and server actions (`cave_loot`, `hut_supplies`): 2 ammo boxes, 2 medkits, 2 packs, a crate, spare flares (or a flare gun if you have none), mushrooms, a pool, and a journal page about where the zombies came from. | `caves.js` |
+
+Limitations: zombies do not enter the cave (the caves are separate levels); the sounds are made in the browser (no audio files); there is no rare weapon, because the weapon system only has the flare gun, the spear and the Bane.
+
 ### Huts (3 per world)
 Placed on flat dry ground away from spawn, pickups, trees and water, each at least 26 m apart:
 - **Storm hut:** no storm damage while inside.

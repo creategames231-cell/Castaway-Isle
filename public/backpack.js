@@ -17,7 +17,7 @@ export function roomFor(state, res) { return Math.max(0, capacityOf(state, res) 
 // lights (torch, flashlight) are counted by the client, which owns the Bane, the torch and the flashlight: see carryBlock() in client.js.
 // Gear that is carried and kept on the server (so a refresh does not lose it): state.hasTorch / hasFlashlight / hasBane / hasShovel.
 // kind decides which limit applies: "weapon" (with the flare gun and the spear) or "light" (torch or flashlight); the shovel is not limited.
-export const GEAR = { torch: { key: "hasTorch", kind: "light" }, flashlight: { key: "hasFlashlight", kind: "light" }, bane: { key: "hasBane", kind: "weapon" }, shovel: { key: "hasShovel", kind: null } };
+export const GEAR = { torch: { key: "hasTorch", kind: "light" }, flashlight: { key: "hasFlashlight", kind: "light" }, bane: { key: "hasBane", kind: "weapon" }, shovel: { key: "hasShovel", kind: null }, breaker: { key: "hasBreaker", kind: null } };
 export const weaponsHeld = (state) => (state.hasGun ? 1 : 0) + (state.hasSpear ? 1 : 0) + (state.hasBane ? 1 : 0);
 export const lightsHeld = (state) => (state.hasTorch ? 1 : 0) + (state.hasFlashlight ? 1 : 0);
 export function weaponCapOf(state) { return B.backpack.levels[levelOf(state)].weapons; }

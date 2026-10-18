@@ -248,7 +248,8 @@ export const BALANCE = {
         cliffs: { a: 330, r: 56 },      // cliffs with the big cave entrance (the Deep cave)
         circle: { a: 40, r: 56 },       // ancient stone circle: the Starter / alternator
         // Phase 3 locations (dh: pad height offset in metres, so the swamp sits low)
-        lumber: { a: 238, r: 34, pad: 11 },   // abandoned lumber camp: the cabin key, a note, a supply crate
+        lumber: { a: 238, r: 34, pad: 11 },   // abandoned lumber camp: the cabin key, a note, a supply crate, and the Heavy Rock Breaker
+        sealed: { a: 232, r: 64, pad: 11 },   // the sealed cave: boulders block the mouth until the Heavy Rock Breaker (lumber camp) breaks them. See sealedCave below
         station: { a: 8, r: 46, pad: 9 },     // overgrown research station: the Toolkit in a locker behind a 3-digit code
         cabin: { a: 302, r: 38, pad: 8 },     // hunter's cabin, locked: the Rudder
         swamp: { a: 132, r: 33, pad: 14, dh: -0.45 }, // swamp: mud slows you and tires you; the Spark plugs lie in a crate on a small mound
@@ -279,7 +280,7 @@ export const BALANCE = {
     },
     parts: { camp: "Battery", wreckage: "Engine part", settlement: "Wheel", swamp: "Spark plugs", caravan: "Spark plugs", cabin: "Steering wheel / rudder", temple: "Steering wheel / rudder", station: "Toolkit", library: "Toolkit" }, // which area holds which part (BALANCE.parts name); the Fuel component and the Starter are in the caves (BALANCE.caves.parts)
     text: {
-      found: { shipwreck: "The wreck on the beach", camp: "An abandoned expedition camp", wreckage: "Wreckage in the forest", settlement: "An old abandoned settlement", cliffs: "The cliffs", hidden: "A hidden cave entrance", circle: "An ancient stone circle", lumber: "An abandoned lumber camp", station: "An overgrown research station", cabin: "A hunter's cabin", swamp: "A stinking swamp", waterfall: "A waterfall", tower: "A radio tower", temple: "A collapsed temple", library: "A library half buried in the sand", quarry: "An old quarry", watchtower: "An ancient watchtower", riverbed: "A dry riverbed", caravan: "A wrecked caravan" },
+      found: { sealed: "A cave sealed shut with huge boulders", shipwreck: "The wreck on the beach", camp: "An abandoned expedition camp", wreckage: "Wreckage in the forest", settlement: "An old abandoned settlement", cliffs: "The cliffs", hidden: "A hidden cave entrance", circle: "An ancient stone circle", lumber: "An abandoned lumber camp", station: "An overgrown research station", cabin: "A hunter's cabin", swamp: "A stinking swamp", waterfall: "A waterfall", tower: "A radio tower", temple: "A collapsed temple", library: "A library half buried in the sand", quarry: "An old quarry", watchtower: "An ancient watchtower", riverbed: "A dry riverbed", caravan: "A wrecked caravan" },
       partWhere: { camp: "in the abandoned expedition camp", wreckage: "in the wrecked vehicle out in the wild", settlement: "on the cart in the old settlement", swamp: "in a crate on a mound in the swamp", caravan: "in the wrecked caravan, out in the dunes" }, // {where} in a note: where a shuffled part really is this game
       partVague: "Somewhere {dir} of the wreck, roughly {m} m away.", // the parts list, for a shuffled part nobody has explained yet
       notes: {               // clue notes: reading one saves it on the server (items). part = the parts index it explains; hints = what the parts list says once it is read. {d} is replaced by the digit the SERVER picked for this run (a new random code every run).
@@ -317,7 +318,7 @@ export const BALANCE = {
       flashlightLabel: "[E] Search the crate", flashlight: "A flashlight! It will light the dark places.", crateEmpty: "Nothing else useful in the crate.",
     },
     names: {                 // shown next to the area marker on the minimap and compass (places only; food, water and weapons are not labelled)
-      forest: { shipwreck: "Beach wreck", camp: "Camp", wreckage: "Wreckage", settlement: "Settlement", cliffs: "Cliffs", hidden: "Hidden cave", circle: "Stone circle", lumber: "Lumber camp", station: "Research station", cabin: "Hunter cabin", swamp: "Swamp", waterfall: "Waterfall", tower: "Radio tower" },
+      forest: { sealed: "Sealed cave", shipwreck: "Beach wreck", camp: "Camp", wreckage: "Wreckage", settlement: "Settlement", cliffs: "Cliffs", hidden: "Hidden cave", circle: "Stone circle", lumber: "Lumber camp", station: "Research station", cabin: "Hunter cabin", swamp: "Swamp", waterfall: "Waterfall", tower: "Radio tower" },
       ruins: { shipwreck: "Beach wreck", camp: "Oasis camp", wreckage: "Wreckage", settlement: "Old village", cliffs: "Mesa", hidden: "Hidden cave", temple: "Collapsed temple", library: "Buried library", quarry: "Quarry", watchtower: "Watchtower", riverbed: "Dry riverbed", caravan: "Caravan wreck" },
     },
     exitName: "Vehicle",    // label on the exit marker (the broken vehicle next to the beach wreck)
@@ -328,7 +329,7 @@ export const BALANCE = {
     scale: 2,                // every cell of a plan becomes scale x scale cells: tunnels are at least 2 cells (3.6 m) wide and the chambers are big
     origin: { x: 4000, z: 4000, gap: 300 }, // where the caves live in the world (far outside the island); cave i starts at x + i * gap
     radius: 0.4,             // the player is kept this far from the walls
-    entrances: { hidden: "cave1", cliffs: "cave2" }, // island entrance -> cave. Cave 3 is reached by the ancient stairs at the far end of Cave 2
+    entrances: { hidden: "cave1", cliffs: "cave2", sealed: "cave4" }, // island entrance -> cave. Cave 3 is reached by the ancient stairs at the far end of Cave 2
     parts: { cave2: "Fuel component", cave3: "Starter / alternator" }, // which cave holds which vehicle part (Cave 1 holds the can of fuel)
     flash: { color: 0xfff1d2, intensity: 170, range: 50, angle: 0.55, penumbra: 0.55, key: "l" }, // the flashlight (key L): one SpotLight created once
     sky: { hemi: 0.3, fogDensity: 0.02, fogColor: 0x1c130b }, // dim warm brown ambient: shapes are readable, the flashlight and lanterns do the rest
@@ -337,7 +338,7 @@ export const BALANCE = {
     lamps: { count: 3, color: 0xffa24d, intensity: 15, range: 11, near: 20 }, // lantern light pool: the nearest lanterns glow (lights are created once)
     loot: { medkit: 35, wood: 8, ammo: 6, supplies: { food: 3, water: 3 } }, // one-off finds in the caves (server action cave_loot). A medkit goes into the backpack (key G heals), the rest is used at once
     fadeMs: 380,             // black fade when going in or out
-    names: { cave1: "Small cave", cave2: "Deep cave", cave3: "Ancient cave" },
+    names: { cave1: "Small cave", cave2: "Deep cave", cave3: "Ancient cave", cave4: "Sealed cave" },
     drip: { minSecs: 2.5, maxSecs: 6 },              // dripping water sound
     rumble: { minSecs: 16, maxSecs: 34 },            // Cave 2: something large moves somewhere in the dark
     text: {
@@ -351,12 +352,36 @@ export const BALANCE = {
         cave1: "Scratched on the wall: \"Marks like these are carved all over the island. The deeper cave is by the cliffs.\"",
         cave2a: "A torn journal page: \"Something big lives down here. The footprints are twice the size of a man.\"",
         cave2b: "Destroyed equipment, claw marks in the stone. Something tore this camp apart.",
+        cave4: "A water-stained journal page: \"Day 41. The ones we sealed in did not die. They only stopped. We rolled the stones against the mouth ourselves and swore never to open it. If you are reading this, put the rocks back.\"",
         cave3: "A carved tablet: \"Those who guard the heart of the island were not always monsters.\"",
       },
       medkit: "[E] Take the medkit", medkitTaken: "Medkit taken. Press G to heal.", medkitUsed: "Medkit used: +35 health.", medkitNone: "You have no medkit.", medkitFull: "You are already at full health.", wood: "[E] Take the old timbers", woodTaken: "Old timbers: +8 wood.", ammo: "[E] Take the ammo box", ammoTaken: "Flare ammo found!",
       fuelcan: "[E] Take the can of fuel", fuelcanTaken: "A can of fuel! The vehicle will need it.",
       pack: "[E] Search the backpack", packTaken: "Supplies: some food and water.", gun: "[E] Take the old flare gun", gunTaken: "An old flare gun, still loaded.", gunAmmo: "[E] Take the spare flares",
       rumble: "Something large moves in the dark\u2026",
+    },
+  },
+  sealedCave: {              // the zombie cave mission (Whispering Forest only): terrain.js (boulders, the tool), caves.js (cave4), client.js (zombies), src/logic.js (what is saved)
+    boulders: 7,             // boulders in the cave mouth; each strike of the Heavy Rock Breaker brings one down
+    strikeSecs: 0.85,        // seconds between strikes while you stay within reach
+    reach: 5.5,              // metres: step further away and the breaking pauses (press E again to carry on)
+    detect: 24, giveUp: 50,  // metres: a zombie notices you inside detect and gives up when you are beyond giveUp (from its home, for the ones that guard a place)
+    hit: { melee: 2, gun: 1, bane: 3 },          // damage to a zombie per spear / flare / Bane hit (their health is below)
+    kinds: {                 // lightweight variations of the same body
+      walker: { health: 4, speed: 1.9, bite: [8, 14], scale: 1, tint: 0x6f7a5c },
+      runner: { health: 2, speed: 3.5, bite: [6, 10], scale: 0.94, tint: 0x7d6f5c },
+      heavy: { health: 7, speed: 1.35, bite: [14, 22], scale: 1.2, tint: 0x5b6358 },
+    },
+    // The roster. at = seconds after the last boulder falls; role: "chase" goes for you at once, "door" lingers around the cave mouth, "forest" wanders off into the woods (ang = degrees off the mouth direction, dist = metres from the mouth)
+    zombies: [
+      { id: "z0", kind: "walker", at: 1.8, role: "chase" }, { id: "z1", kind: "walker", at: 3.0, role: "chase" }, { id: "z2", kind: "runner", at: 4.2, role: "chase" },
+      { id: "z3", kind: "walker", at: 7.0, role: "door", dist: 6 }, { id: "z4", kind: "heavy", at: 9.5, role: "door", dist: 9 },
+      { id: "z5", kind: "walker", at: 12, role: "forest", ang: 40, dist: 38 }, { id: "z6", kind: "runner", at: 15, role: "forest", ang: -55, dist: 52 }, { id: "z7", kind: "walker", at: 18, role: "forest", ang: 110, dist: 30 },
+    ],
+    text: {
+      breakerLabel: "[E] Take the Heavy Rock Breaker", breakerTaken: "Heavy Rock Breaker! It could shatter big boulders.", breakerName: "Heavy Rock Breaker", breakerDesc: "A heavy iron-headed breaker. Shatters boulders.",
+      examine: "[E] Examine the boulders", noTool: "Huge boulders are wedged in the cave mouth, far too heavy to move by hand. You need something heavy to break them. The old lumber camp might have a tool.",
+      breakLabel: "[E] Break the rocks", breaking: "Breaking the rocks…", paused: "You stepped back. Press E to keep breaking.", opened: "The way is open… something is moving inside.", enter: "[E] Enter the cave",
     },
   },
   vehicle: {                 // the escape car and the causeway it drives out on (public/client.js)

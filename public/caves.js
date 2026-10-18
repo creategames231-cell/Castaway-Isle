@@ -85,7 +85,22 @@ function planCave3(R) {
     { t: "glyph", c: [32, 14] }, { t: "lamp", c: [35, 15] }, { t: "door", c: [40, 15], dir: [1, 0] },
   ] };
 }
-const PLANS = { cave1: planCave1, cave2: planCave2, cave3: planCave3 };
+// Cave 4, the sealed cave (Whispering Forest only, opened with the Heavy Rock Breaker): a bone-strewn antechamber, a big main chamber, a small chamber with the cache,
+// and a damp alcove with a pool. Whatever the zombies left behind is down here: supplies for the ones who fight, a way past for the ones who sneak.
+function planCave4(R) {
+  const g = newGrid(42, 32);
+  tunnel(g, [[2, 15], [9, 15]], 0.9); blob(g, R, 12, 15, 3.4);
+  tunnel(g, [[15, 15], [22, 13]], 0.9); blob(g, R, 28, 13, 5.6);
+  tunnel(g, [[28, 17], [27, 23]], 0.8); blob(g, R, 27, 26, 3.0);
+  tunnel(g, [[32, 11], [37, 7]], 0.7); blob(g, R, 38, 6, 2.6);
+  return { g, H: 4.0, style: "rock", entrance: { c: [2, 15], dir: [1, 0] }, marks: [
+    { t: "lamp", c: [5, 15] }, { t: "skel", c: [8, 16] }, { t: "ammo", c: [10, 13], id: "c4-ammo1" }, { t: "skel", c: [11, 17] }, { t: "tent", c: [13, 13] }, { t: "equip", c: [14, 16] }, { t: "medkit", c: [13, 17], id: "c4-med1" },
+    { t: "lamp", c: [19, 14] }, { t: "skel", c: [18, 15] }, { t: "lamp", c: [25, 11] }, { t: "skel", c: [26, 15] }, { t: "equip", c: [30, 15] }, { t: "skel", c: [31, 12] }, { t: "glyph", c: [24, 10] },
+    { t: "lamp", c: [26, 24] }, { t: "note", c: [24, 27], note: "cave4" }, { t: "pack", c: [26, 27], id: "c4-pack1" }, { t: "ammo", c: [28, 27], id: "c4-ammo2" }, { t: "medkit", c: [29, 26], id: "c4-med2" }, { t: "crate", c: [28, 24], id: "c4-crate" }, { t: "pack", c: [25, 25], id: "c4-pack2" },
+    { t: "lamp", c: [35, 8] }, { t: "pool", c: [38, 7] }, { t: "shroom", c: [39, 5] }, { t: "flaregun", c: [37, 5], id: "c4-flares" }, { t: "skel", c: [36, 8] },
+  ] };
+}
+const PLANS = { cave1: planCave1, cave2: planCave2, cave3: planCave3, cave4: planCave4 };
 
 // ── geometry: merged floor / walls / ceiling ────────────────────────────────────────────────────────────────
 function palette(mapId, style) { // earth and rock: warm browns (the desert island a little redder / yellower); the Whispering Forest: damp grey stone
@@ -472,7 +487,7 @@ export function setDoorGlow(k) { if (CAVE.door && !CAVE.door.broken) CAVE.door.g
 export function breakDoor(animate = true) { if (CAVE.door) applyBroken(CAVE.door, animate); }
 export function debugGoto(id) { // ?debug=1 only: jump straight into a cave
   const def = CAVE.list[id]; if (!def || !TL.player) return false;
-  const en = TL.entrance(id === "cave1" ? "hidden" : "cliffs"), door = def.marks.find((m) => m.t === "door");
+  const en = TL.entrance(id === "cave1" ? "hidden" : id === "cave4" ? "sealed" : "cliffs"), door = def.marks.find((m) => m.t === "door");
   CAVE.ret = { x: en ? en.x + en.outX * 3.6 : 0, z: en ? en.z + en.outZ * 3.6 : 0, yaw: en ? Math.atan2(en.outX, en.outZ) : 0 };
   CAVE.current = def; TL.G.inCave = id; CAVE.busy = false; if (TL.G.hasFlashlight) TL.G.flashOn = true;
   place(def, id === "cave3" && door ? [door.c[0] - 6, door.c[1]] : [def.entrance.c[0] + 2, def.entrance.c[1]], id === "cave3" ? [1, 0] : def.entrance.dir); return true;
@@ -620,6 +635,7 @@ export function buildCaves(mapId) {
   resetCaves(); CAVE.mapId = mapId;
   const THREE = TL.THREE, K = makeKit(THREE, CAVE.res); let idx = 0;
   for (const key of Object.keys(PLANS)) {
+    if (key === "cave4" && !BALANCE.zones.maps[mapId].sealed) continue; // the sealed cave exists on the Whispering Forest only
     const R = mkRand(900 + idx * 31 + (mapId === "ruins" ? 7 : 0)), def = Object.assign({ key, ox: CV.origin.x + idx * CV.origin.gap, oz: CV.origin.z }, PLANS[key](R));
     finalizePlan(def); if (key === "cave3") carvePrison(def); CAVE.list[key] = def;
     for (const m of buildMesh(THREE, def, mapId)) { TL.scene.add(m); CAVE.groups.push(m); }

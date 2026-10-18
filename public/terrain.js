@@ -2983,7 +2983,7 @@ export function zoneClearPoints() { // points the grass / shrub passes keep away
   return out;
 }
 // each area gets its own ground colour around it, so the places do not all look alike from a distance
-const TINT = { shipwreck: [0xd8c58e, 26], camp: [0x7a5c3a, 18], wreckage: [0x453d36, 16], settlement: [0x8a7050, 22], circle: [0x6d7868, 18], hidden: [0x34503a, 16], lumber: [0x6b5636, 16], station: [0x55604a, 14], cabin: [0x5a4a30, 13], swamp: [0x2b3626, 22], waterfall: [0x4a5a50, 14], tower: [0x7a7060, 12] }; // [colour, radius in metres]
+const TINT = { sealed: [0x3b4a34, 16], shipwreck: [0xd8c58e, 26], camp: [0x7a5c3a, 18], wreckage: [0x453d36, 16], settlement: [0x8a7050, 22], circle: [0x6d7868, 18], hidden: [0x34503a, 16], lumber: [0x6b5636, 16], station: [0x55604a, 14], cabin: [0x5a4a30, 13], swamp: [0x2b3626, 22], waterfall: [0x4a5a50, 14], tower: [0x7a7060, 12] }; // [colour, radius in metres]
 const TINT_DESERT = { shipwreck: [0xe8d6a0, 26], camp: [0xa8845a, 18], wreckage: [0x5a4a3a, 16], settlement: [0xb8946a, 22], hidden: [0x8a6a3e, 16], temple: [0xb89a68, 18], library: [0xc8a870, 16], quarry: [0x8a7a68, 20], watchtower: [0xa89060, 12], riverbed: [0xb0905c, 16], caravan: [0xa07a4a, 14] };
 export function zoneTintAt(x, z, out) { // returns the blend weight (0 = none) and sets out (a THREE.Color) to the tint
   if (!ZN.active) return 0;
@@ -3279,6 +3279,7 @@ function buildLumber(K, P, s) { // abandoned lumber camp: the hunter's cabin key
   for (const [x, z, w, d] of [[-6, -3, 3.8, 2], [-6.6, 1.2, 3.8, 1.8], [5.5, -5, 3.8, 1.8]]) solidAt(s, x, z, w, d); // the log piles
   entryAt(s, 3.9, 4.5, 1.0, LT.keyLabel, () => { if (hasItem("key-cabin")) { TLZ.pushToast(LT.crateEmpty, true); return false; } collect("key-cabin"); TLZ.pushToast(LT.keyTaken, true); TLZ.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 700 }); return false; });
   noteEntry(s, 3.0, 4.9, 1.0, "n-lumber"); crateEntry(s, -3.6, 5.2, 0.7, "loc-lumber");
+  breakerItem(K, s, -0.9, 2.9); // the Heavy Rock Breaker that opens the sealed cave
 }
 function buildStation(K, P, s) { // overgrown research station: a code-locked locker with the Toolkit, a desk with notes
   const { THREE, box, cyl, plane } = K, g = new THREE.Group(), R = mkRand(103), wall = K.mat(0x7d8479, 0.95), roof = K.mat(0x4b5446, 0.95), moss = K.mat(P.moss, 1), vine = K.mat(0x3f6a2e, 1, 0, { side: THREE.DoubleSide }), led = K.basic(0x38ff7a), dark = K.mat(0x2a2d2f, 0.6, 0.4);
@@ -3455,13 +3456,124 @@ function buildCaravan(K, P, s) { // wrecked caravan, far out: a broken wagon, to
   anchor("caravan", s, 1.2, 2.8, 0.85);
   crateEntry(s, 4.2, 1.2, 0.7, "loc-caravan");
 }
-const LOCATIONS = { lumber: buildLumber, station: buildStation, cabin: buildCabin, swamp: buildSwamp, waterfall: buildWaterfall, tower: buildTower, temple: buildTemple, library: buildLibrary, quarry: buildQuarry, watchtower: buildWatchtower, riverbed: buildRiverbed, caravan: buildCaravan };
+// ── the sealed cave (Whispering Forest) ────────────────────────────────────────────────────────────────────────
+// A rock face with a cave mouth blocked by seven big boulders. With the Heavy Rock Breaker (a tool found in the lumber camp) E starts breaking them, one strike
+// at a time, top boulders first; stepping away pauses it. Each boulder that falls stops blocking (ZN.solids), and when the last one is down the mouth is open, the
+// server remembers it (open_sealed) and client.js is told (TLZ.sealed.opened) so the zombies can come out. client.js provides TLZ.sealed: strike / fall / opened / restore.
+const SC = { boulders: [], order: [], work: false, nextAt: 0, struck: 0, state: "sealed", synced: false, lastT: 0, info: null, breakerGroup: null, breakerEntry: null, finishAt: 0 };
+function lumpyBoulder(THREE) {
+  const geo = new THREE.IcosahedronGeometry(1, 2), p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 0.8 + 0.2 * Math.sin(x * 3.1 + y * 2.3) * Math.cos(z * 2.7 - y * 1.7) + 0.1 * Math.sin((x + z) * 5.3 + y * 4.1); p.setXYZ(i, x * k, y * k * 0.92, z * k); }
+  geo.computeVertexNormals(); return geo;
+}
+const scText = () => BALANCE.sealedCave.text;
+function sealedWorld(lx, ly, lz) { const s = SC.info.s, p = worldAt(s, lx, lz); return { x: p.x, y: s.h + ly, z: p.z }; }
+function buildSealedCave(K, P, s) {
+  const { THREE, box, cyl } = K, g = new THREE.Group(), R = mkRand(131), C = BALANCE.sealedCave;
+  const greys = [0x9aa0a4, 0x8a9094, 0xa6acae, 0x828a90].map((c) => K.mat(c, 1, 0, { flatShading: true })), dkRock = K.mat(0x5f6366, 1, 0, { flatShading: true });
+  const mossM = K.mat(0x54803a, 1, 0, { flatShading: true }), vineM = K.mat(0x3f6a2e, 1, 0, { side: THREE.DoubleSide }), rootM = K.mat(0x4a3622, 1), black = K.basic(0x020202);
+  const lumpy = K.geo("sboulder", () => lumpyBoulder(THREE));
+  const rock = (m, r, x, y, z, sx = 1, sy = 1, sz = 1) => K.put(g, lumpy, m, x, y, z, R() * 0.5, R() * 6, R() * 0.5, r * sx, r * sy, r * sz);
+  // the rock face around the mouth (never moves) and the dark opening behind the boulders
+  box(g, 11, 5.4, 2.4, dkRock, 0, 2.7, -3.4); for (const [x, y, z, r] of [[-3, 3.2, -3.2, 2.6], [3.2, 3.4, -3.3, 2.7], [0, 5.6, -3.0, 2.8], [-6.4, 1.8, -2.4, 2.4], [6.8, 1.9, -2.6, 2.4]]) rock(greys[(R() * 4) | 0], r, x, y, z, 1.1, 0.9, 1.1); // a hill of rock behind
+  for (const sg of [-1, 1]) for (const [x, y, z, r] of [[3.7, 1.6, -0.7, 2.1], [5.6, 1.4, -1.0, 2.4], [4.1, 3.7, -1.3, 2.0], [6.4, 3.0, -1.5, 1.9], [3.0, 4.6, -1.7, 1.6], [7.6, 1.2, -1.6, 2.0]]) rock(greys[(R() * 4) | 0], r, sg * (x + (R() - 0.5) * 0.4), y, z, 1, 0.95, 1.1);
+  rock(greys[1], 2.2, 0, 5.0, -1.2, 2.3, 0.7, 1); rock(greys[2], 1.6, -1.8, 6.0, -1.7); rock(greys[0], 1.7, 1.9, 5.8, -1.5); rock(greys[3], 1.4, 0.2, 6.6, -2.2);
+  box(g, 4.4, 3.7, 0.3, black, 0, 1.85, -1.5);                                                                          // the dark opening
+  // the boulders in the mouth: the bottom row of four, then two, then one on top. order = the way they come down (top first)
+  const spec = [[-1.8, 1.0, 0.5, 1.25], [-0.6, 1.0, 0.95, 1.3], [0.6, 1.0, 0.7, 1.25], [1.8, 1.0, 0.4, 1.2], [-1.1, 2.3, 0.55, 1.15], [1.1, 2.3, 0.5, 1.15], [0, 3.3, 0.4, 1.1]];
+  SC.boulders = spec.slice(0, C.boulders).map(([x, y, z, r], i) => {
+    const m = rock(greys[i % 4], r, x, y, z, 1.05, 0.9, 1.0), b = { mesh: m, lx: x, ly: y, lz: z, r, alive: true, fall: null };
+    solidAt(s, x, z, r * 2, r * 1.8, () => b.alive); return b;
+  });
+  SC.order = [6, 5, 4, 3, 2, 1, 0].filter((i) => i < SC.boulders.length);
+  // the face and the opening can never be walked into, with or without the boulders
+  solidAt(s, -5.4, -0.8, 6, 3.4); solidAt(s, 5.4, -0.8, 6, 3.4); solidAt(s, 0, -2.4, 6, 2);
+  // growth: hanging vines, roots draped over the rock, moss on top of the boulders, grass and ferns at the foot
+  const vines = [];
+  for (let i = 0; i < 14; i++) { const x = -2.6 + R() * 5.2, len = 0.9 + R() * 1.7, v = cyl(g, 0.015, 0.035, len, vineM, x, 4.9 - len / 2 - R() * 0.2, 0.6 + R() * 0.9, 0, 0, 0, 5); vines.push(v); }
+  for (let i = 0; i < 5; i++) { const x = -3.4 + R() * 6.8, y = 1 + R() * 3.4; cyl(g, 0.05, 0.1, 0.9 + R() * 0.8, rootM, x, y, 0.8 + R() * 0.5, R() * 0.5, R() * 3, 0.5 + R() * 1.2, 5); }
+  for (const b of SC.boulders) if (b.ly > 1.5 || R() < 0.4) rock(mossM, 0.5 + R() * 0.3, b.lx + (R() - 0.5) * 0.5, b.ly + b.r * 0.78, b.lz, 1, 0.3, 1);
+  const fern = K.mat(0x4d7a35, 1);
+  for (let i = 0; i < 26; i++) { const a = R() * Math.PI * 2, x = Math.cos(a) * (2 + R() * 5.2), z = 0.4 + R() * 2.2; cyl(g, 0.0, 0.1, 0.5 + R() * 0.6, fern, x, 0.28, z, (R() - 0.5) * 0.4, 0, (R() - 0.5) * 0.5, 5); }
+  placeGroup(g, s);
+  // where things are in the world (client.js uses it for the dust, the shaking, and to let the zombies out)
+  const ox = Math.sin(s.yaw), oz = Math.cos(s.yaw);
+  SC.info = { s, outX: ox, outZ: oz, mouth: { x: s.x, z: s.z, h: s.h } };
+  SC.state = "sealed"; SC.work = false; SC.struck = 0; SC.synced = false; SC.lastT = 0; SC.finishAt = 0;
+  // the interaction spot in front of the boulders: examine / break / enter, depending on what is true now
+  const hasBreaker = () => !!TLZ.G.hasBreaker;
+  SC.entry = entryAt(s, 0, 3.6, 1.0,
+    () => (SC.state === "open" ? BALANCE.caves.text.enter : SC.work ? scText().breaking : hasBreaker() ? scText().breakLabel : scText().examine),
+    () => {
+      if (SC.state === "open") { if (SC.finishAt) return false; if (TLZ.enterCave) TLZ.enterCave("sealed"); return false; }
+      if (!hasBreaker()) { TLZ.pushToast(scText().noTool, true); TLZ.playTone({ freq: 140, type: "square", duration: 0.18, gain: 0.12, slideTo: 100 }); return false; }
+      if (SC.work) return false; // already breaking: a second press never starts a second sequence
+      SC.work = true; SC.nextAt = 0; return false;
+    });
+  ZN.entrances.push({ key: "sealed", x: s.x + ox * 0.5, z: s.z + oz * 0.5, h: s.h, outX: ox, outZ: oz, big: true });
+  ZN.anims.push((t) => { vines.forEach((v, i) => { v.rotation.z = Math.sin(t * 0.8 + i * 1.3) * 0.05; }); sealedTick(t); });
+}
+function strikeSealed(t) { // one blow of the Heavy Rock Breaker: shake the next boulder, dust, then it tumbles away
+  const k = SC.order[SC.struck]; if (k === undefined) return;
+  const b = SC.boulders[k], last = SC.struck === SC.order.length - 1, w = sealedWorld(b.lx, b.ly, b.lz);
+  b.alive = false; b.fall = { at: t + 0.32, vx: (Math.random() - 0.5) * 1.2, vy: 1.6, vz: 2.4 + Math.random() * 1.4, spin: (Math.random() - 0.5) * 4, bounced: 0, done: false };
+  SC.struck++; SC.nextAt = t + BALANCE.sealedCave.strikeSecs;
+  if (TLZ.sealed) TLZ.sealed.strike(w, last);
+  if (last) { SC.work = false; SC.state = "open"; TLZ.send({ type: "action", action: { type: "open_sealed" } }); SC.finishAt = t + 1.1; }
+}
+function sealedTick(t) {
+  if (!SC.info) return;
+  const dt = SC.lastT ? Math.min(0.1, t - SC.lastT) : 0; SC.lastT = t;
+  const v = TLZ.G.view, C = BALANCE.sealedCave;
+  if (v && !SC.synced) { // a saved game: the boulders are already gone
+    SC.synced = true;
+    if (v.sealedOpen && SC.state === "sealed") { for (const b of SC.boulders) { b.alive = false; b.mesh.visible = false; } SC.state = "open"; SC.work = false; if (TLZ.sealed) TLZ.sealed.restore(SC.info, !!v.zombieEvent); }
+  }
+  if (v && v.hasBreaker && SC.breakerGroup && SC.breakerGroup.visible) { SC.breakerGroup.visible = false; if (SC.breakerEntry) SC.breakerEntry.taken = true; } // the tool is yours already (a saved game)
+  if (SC.work && TLZ.player) { // breaking: one strike every strikeSecs while you stay within reach
+    const m = SC.info.mouth, d = Math.hypot(TLZ.player.position.x - m.x, TLZ.player.position.z - m.z);
+    if (d > C.reach + 3) { SC.work = false; TLZ.pushToast(scText().paused, true); }
+    else if (t >= SC.nextAt) strikeSealed(t);
+  }
+  for (const b of SC.boulders) { // a shake before the fall, then a tumble with a couple of bounces
+    const f = b.fall; if (!f || f.done) continue;
+    if (t < f.at) { const k = Math.max(0, (f.at - t) / 0.32); b.mesh.position.set(b.lx + (Math.random() - 0.5) * 0.14 * k, b.ly + (Math.random() - 0.5) * 0.08 * k, b.lz); continue; }
+    f.vy -= 14 * dt; b.mesh.position.x += f.vx * dt; b.mesh.position.y += f.vy * dt; b.mesh.position.z += f.vz * dt; b.mesh.rotation.x += f.spin * dt; b.mesh.rotation.z += f.spin * 0.6 * dt;
+    const ground = b.r * 0.62;
+    if (b.mesh.position.y < ground) {
+      b.mesh.position.y = ground;
+      if (Math.abs(f.vy) > 2.2 && f.bounced < 2) { f.vy = -f.vy * 0.38; f.vz *= 0.6; f.bounced++; if (TLZ.sealed) TLZ.sealed.fall(sealedWorld(b.mesh.position.x, ground, b.mesh.position.z)); }
+      else { f.vy = 0; f.vz *= 0.92; f.vx *= 0.92; f.spin *= 0.9; }
+    }
+    if (t - f.at > 2.6) { f.done = true; b.mesh.visible = false; } // out of sight once it has settled
+  }
+  if (SC.finishAt && t >= SC.finishAt) { SC.finishAt = 0; if (TLZ.sealed) TLZ.sealed.opened(SC.info, !(TLZ.G.view && TLZ.G.view.zombieEvent)); }
+}
+// The Heavy Rock Breaker: lies by the stump in the lumber camp (built from buildLumber). The server keeps it (take_gear), like the spade.
+function breakerItem(K, s, lx, lz) {
+  const { THREE, box, cyl } = K, g = new THREE.Group(), steel = K.mat(0x8b9094, 0.35, 0.75), wood = K.mat(0x6b4a2b, 0.9), dk = K.mat(0x3a3d40, 0.5, 0.6);
+  cyl(g, 0.045, 0.05, 1.35, wood, 0, 0.1, 0, 0, 0, Math.PI / 2, 7);                    // the handle, lying on the ground
+  box(g, 0.34, 0.3, 0.3, steel, 0.62, 0.22, 0); box(g, 0.1, 0.34, 0.34, dk, 0.82, 0.22, 0); box(g, 0.14, 0.1, 0.3, steel, 0.5, 0.42, 0); // the heavy head and a wedge
+  box(g, 0.05, 0.05, 0.1, K.basic(0xffb04a), -0.6, 0.15, 0.06);                         // a spot of orange paint at the grip end
+  const p = worldAt(s, lx, lz); g.position.set(p.x, TLZ.islandHeight(p.x, p.z), p.z); g.rotation.y = s.yaw + 0.6; g.updateMatrixWorld(true);
+  TLZ.scene.add(g); TLZ.decor.push(g); ZN.groups.push(g); SC.breakerGroup = g;
+  const T = scText();
+  SC.breakerEntry = entryAt(s, lx, lz, 0.5, T.breakerLabel, () => {
+    if (TLZ.G.hasBreaker) return false;
+    TLZ.send({ type: "action", action: { type: "take_gear", item: "breaker" } }); g.visible = false;
+    TLZ.pushToast(T.breakerTaken, true);
+  });
+  if (TLZ.addPickupBeam) TLZ.addPickupBeam(g, 0xffb04a, true);
+}
+
+const LOCATIONS = { sealed: buildSealedCave, lumber: buildLumber, station: buildStation, cabin: buildCabin, swamp: buildSwamp, waterfall: buildWaterfall, tower: buildTower, temple: buildTemple, library: buildLibrary, quarry: buildQuarry, watchtower: buildWatchtower, riverbed: buildRiverbed, caravan: buildCaravan };
 
 export function resetZones() {
   for (const g of ZN.groups) { if (g.removeFromParent) g.removeFromParent(); }
   ZN.groups.length = 0;
   for (const g of ZN.res.geo) g.dispose(); for (const m of ZN.res.mat) m.dispose();
   ZN.res.geo.length = 0; ZN.res.mat.length = 0; ZN.entrances.length = 0; ZN.gates = {}; ZN.anims = []; ZN.solids = []; ZN.lookoutTop = null;
+  SC.boulders = []; SC.order = []; SC.info = null; SC.work = false; SC.finishAt = 0; SC.breakerGroup = null; SC.breakerEntry = null; SC.entry = null; SC.state = "sealed"; SC.synced = false;
 }
 
 export function buildZones(mapId) {

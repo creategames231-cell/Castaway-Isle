@@ -1,5 +1,10 @@
 # Changelog
 
+## The sealed cave and the zombies
+- New Whispering Forest area `sealed`: a cave blocked by 7 boulders. The **Heavy Rock Breaker** (lumber camp) breaks them one strike at a time; then 8 zombies come out of the cave, once, and stay in the world. See "The sealed cave and the zombies" in `overview.md`.
+- Server state: `hasBreaker`, `sealedOpen`, `zombieEvent`, `zombiesDead`; actions `open_sealed`, `zombie_event`, `zombie_dead`. Older saves load unchanged.
+- Cave 4 (`planCave4` in `caves.js`) with its own loot. The other three caves, their loot and the Warden are untouched.
+
 ## Pick-up animation
 - Picking something up (gathering wood / food / water, parts, ammo, the flare gun, crates) plays a three-beat body animation: a squat with the torso hinging forward over three spine bones while the head stays up on the item and the right hand reaches down (0.34 s), a short pause as the hand closes, then straightening up with the item drawn in to the chest (about 0.95 s in all). The pickup sound lands when the hand closes. Skipped while jumping, sitting, climbing or rowing (`startPickupAnim`, the pick-up channel in `applyJumpPose`, `client.js`).
 
