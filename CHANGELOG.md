@@ -1,5 +1,49 @@
 # Changelog
 
+## Phone HUD redesign (uncommitted)
+- Slim translucent status panel, thin compass, day / parts pills, minimap + round menu button; essential action buttons only; build / craft / rest / parts moved into the backpack Actions section; one tutorial hint at a time (skip from the pause menu); temporary dusk notice. Touch devices only. See overview.md.
+
+## Phones: cleaner HUD (uncommitted)
+- The eat, drink and medkit buttons are gone from the touch screen: food, water and medkits are used from the backpack (Eat / Drink / Use buttons, shown without key letters on phones). The tutorial hints say so.
+- The backpack and shop buttons are two round gold-ringed buttons under the stats (the shop has a gold cart icon) instead of a wide bar.
+
+## Phones: full screen + menu layouts (uncommitted)
+- **Full screen button** on the menu (touch devices only): hides the browser bars (Android Chrome, iPad) and asks for landscape. iPhone Safari cannot do this from a button, so it shows how to Add to Home Screen; `manifest.webmanifest` + the apple meta tags make that launch full screen. New files: `public/manifest.webmanifest`, `public/icon.svg`; `server.js` now sends the right type for `.webmanifest` / `.svg`.
+- Menu: compact portrait card at the top with the castaways below; landscape keeps the key-art layout. The vehicle-parts list no longer stays on screen after leaving a game.
+
+## Main menu: key-art layout (uncommitted)
+- On wide screens the title block, text and buttons stand on the left over a dark forest edge; the two castaways (unchanged models) stand on the right by the sunset, with the campfire behind them. A wrecked ship and a mountain were added on the sea. Phone landscape has its own compact version; portrait is unchanged.
+
+## Forest ground: wind grass, litter and undergrowth (uncommitted)
+- **Grass:** `public/terrain.js`, about 3500 small wind-blown clumps and 300 wildflowers in one draw call each, out to 30 m. Off on Low, half on Medium.
+- **Litter:** `public/terrain.js`, instanced fallen sticks (bark photo), dead leaves and small stones (rock photo + normal map) within 22 m. Off on Low, half on Medium.
+- **Undergrowth:** `public/terrain.js` + `models/shrub.glb` (Poly Haven shrub_03, CC0, Rico Cilliers; four variants, 1k colour + normal map, 1.2 MB). Loose clusters of knee-high leafy plants within 28 m, four draw calls, never on tracks or near pickups.
+- Removed: the flat star-shaped fern clumps; broadleaf trees cut from 60 to 28 per map scale.
+
+## The Hollow Warden: new look (uncommitted)
+- **Model:** the Warden is rebuilt to match `public/assets/hallow warden.png`: hunched, bark-scaled hide, reptilian skull with a hinged, fang-filled jaw, twig crown, mossy pauldrons and spine ridge, long arms with four big curved claws, clawed digitigrade feet, dripping moss strands. The model code lives in `public/warden.js`.
+- **Materials:** albedo, normal and roughness maps are drawn on 256 px canvases at spawn (no downloads); shared lumpy geometry, one creature. Rig pivots, leg / arm lengths, size, AI, sounds and hit tests are unchanged; the jaw opens on wind-up and strike (one line in `pose()`).
+- The dark fog sprites around it are lighter (`aura.opacity` 0.55 to 0.22) so the detail can be seen.
+
+## Backpack inventory panel (uncommitted)
+- **Pack button + panel:** a backpack button in the HUD (or key `I`) opens a slot grid of Food, Water, Wood, Stone and Medkit with count / limit (infinity with the Unlimited Backpack), plus the gear you carry. Hover or tap a slot for its description; Food, Water and Medkit slots reuse the existing eat / drink / medkit actions.
+- Counts come straight from the server view and the backpack limits (`backpack.js`), so nothing is stored separately. The panel swallows game keys like the shop does, and closes on pause, end screens and `Esc`.
+
+## Whispering Forest: real grass, ferns and trees (uncommitted)
+- **Near plants:** Poly Haven grass tufts and ferns (`models/plants.glb`, 378 KB) are scattered on a hashed grid around the player (about 25 m), never on paths, steep slopes, beach or inside landmarks. Visual only (no collision), sways in the wind, off on Low quality.
+- **Broadleaf trees:** bark uses a real bark photo (`models/bark_broad.jpg`) and the crowns get leaf cards (`models/leaves_broad.webp`).
+- **Pines:** bark photo (`models/bark_pine.jpg`) plus drooping needle boughs over the cone tiers (drawn once on a canvas); boughs are off on Low quality.
+- Credits (Poly Haven, CC0): grass_medium_02, fern_02, island_tree_02 (leaves), bark_brown_02, pine_bark.
+
+## Stage 2: normal, roughness and ambient-occlusion maps (uncommitted)
+- The ground, steep-rock and path photos each get a **normal map** and a packed **AO / roughness map** (`name_n.jpg`, `name_arm.jpg`, 512 px, 15-100 KB each, 12 files). Normals are tangent-free (projected on the world axes, triplanar on rock) and bend the existing procedural normal; AO darkens the albedo, roughness drives the specular. All of it is skipped on Low quality and fades out beyond ~65 m. If a file is missing that detail simply stays off.
+- **Forest floor:** the leaf-litter photo is replaced by `forrest_ground_01` (grass, twigs) as in the approved plan. Credits (Poly Haven, CC0): forrest_ground_01, plus the normal / ARM maps of aerial_sand, aerial_rocks_02, cliff_side, rocky_trail, dirt_floor.
+- Rock now starts from about a 17 degree slope (was 25): the same slopes the vertex colours already turn to rock.
+
+## Stage 1: dirt paths get a real texture (uncommitted)
+- The terrain mesh has one extra per-vertex number, `aPath` (0..1: how much of a dirt path that point is, from the existing `pathFactor`). Positions, colours and heights are untouched; only the ground shader reads it.
+- `patchGround` lays a packed-earth photo on the paths: `models/path_forest.jpg` (Poly Haven rocky_trail) in the forest and `models/path_ruins.jpg` (dirt_floor) on the Lost Civilization, 512 px, ~50 / ~33 KB. It is skipped on Low quality and blends away from rock and beach. Credits (CC0): rocky_trail, dirt_floor.
+
 ## More realistic ground and rocks (uncommitted)
 - **Stage 2, terrain materials:** besides the ground photo the shader now blends a **steep-rock photo** (triplanar, on slopes and cliffs: sandstone strata on the Lost Civilization, mossy rock in the forest) and a **beach-sand photo** (the strip by the water), and wet sand at the waterline is glossier. Each photo is divided by its own *linear* average colour, so it only adds grain and structure: this also fixed the earlier ground photo, whose average was taken in sRGB and darkened the ground. The rock and beach photos are skipped on the Low quality setting. Files: `models/rock_forest.jpg`, `rock_ruins.jpg`, `beach_forest.jpg`, `beach_ruins.jpg` (512 px, 22-54 KB each). Credits (Poly Haven, CC0): aerial_rocks_02, cliff_side, coast_sand_01, dense_sand (and aerial_sand, brown_mud_leaves_01, stone_01 from before).
 - **Ground:** a real seamless ground photo is laid over the procedural colour (`terrain.js` patchGround): sand on the Lost Civilization (`models/ground_sand.jpg`), leaf litter on the forest (`models/ground_forest.jpg`). Paths, biome tint and day/night light still work; far away it fades to a soft pattern so it does not shimmer. If the file is missing the old look stays.

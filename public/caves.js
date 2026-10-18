@@ -7,7 +7,7 @@
 // ceiling meshes (rock is jittered, stone is straight), and the walkable cells double as collision (caveClamp) and as the minimap (drawCaveMap).
 // Light: the world goes black inside (client.js updateSky), the flashlight (one SpotLight, key L) and the torch light the way.
 import { BALANCE } from "/balance.js";
-import { makeKit } from "/zones.js";
+import { makeKit } from "/terrain.js";
 
 const CV = BALANCE.caves;
 const BOAT = () => !!(TL && TL.G && BALANCE.vehicle.boatMaps.includes(TL.G.map)); // the Lost Civilization builds a boat: the can is a can of pitch there

@@ -1,0 +1,13 @@
+{
+  "name": "Castaway Isle",
+  "short_name": "Castaway Isle",
+  "description": "A 3D island survival game.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "background_color": "#14425f",
+  "theme_color": "#0b0c0e",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

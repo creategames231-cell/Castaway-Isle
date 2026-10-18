@@ -30,6 +30,8 @@ const MIME = {
   ".glb": "model/gltf-binary",
   ".json": "application/json",
   ".css": "text/css",
+  ".webmanifest": "application/manifest+json",
+  ".svg": "image/svg+xml",
 };
 
 /** One in-memory room per name (this whole server is one process, that's fine
@@ -250,6 +252,10 @@ setInterval(() => { // forget rooms nobody is connected to any more
 }, 10 * 60 * 1000).unref();
 
 const restored = loadRooms();
+server.on("error", (err) => { // the usual cause: a previous run of the game is still open in another terminal
+  if (err.code === "EADDRINUSE") { console.error("\n  Port " + PORT + " is already in use: the game is probably already running.\n  Open http://localhost:" + PORT + " or close the other terminal (Ctrl+C) and try again.\n"); process.exit(1); }
+  throw err;
+});
 server.listen(PORT, () => {
   console.log("");
   console.log("  Castaway Isle — running locally");

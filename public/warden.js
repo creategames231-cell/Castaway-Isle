@@ -7,7 +7,7 @@
 // The cache is pushed into the game's ammoBoxes list, so pickup, prompt, minimap icon and the +ammo reward all use the existing
 // "pickup_ammo" action. All timing uses performance.now() timestamps checked in update (no setTimeout / setInterval to leak).
 import { BALANCE, wardenStageFor } from "/balance.js";
-import { ZN, solidAtPoint, solidBetween } from "/zones.js";
+import { ZN, solidAtPoint, solidBetween } from "/terrain.js";
 import { CAVE, doorInfo, shakeDoor, setDoorGlow, breakDoor, caveDust } from "/caves.js";
 
 const W = BALANCE.warden;
@@ -107,7 +107,229 @@ function makeResources(THREE) {
   const auraM = M(new THREE.SpriteMaterial({ map: soft("rgba(4,3,5,0.95)", "rgba(4,3,5,0)"), transparent: true, depthWrite: false, opacity: W.aura.opacity }));
   const groundM = M(new THREE.MeshBasicMaterial({ map: soft("rgba(0,0,0,0.9)", "rgba(0,0,0,0)"), transparent: true, depthWrite: false, opacity: W.aura.groundOpacity }));
   const dustM = M(new THREE.PointsMaterial({ map: soft("rgba(255,255,255,1)", "rgba(255,255,255,0)"), size: W.dust.size, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }));
-  return { geo, mat, tex, groundG, g: { limb, claw, vine, torso, rib, ball, box, cyl, gemG }, m: { bark, dark, moss, lmoss, bone, vineM, eye, lantern, wood, metal, beamM, gemM, glow, auraM, groundM, dustM } };
+  const X = makeWardenAssets(THREE, { Gm, M, tex }); // textures + shared geometry for the creature body (the creature's look section below)
+  return { geo, mat, tex, groundG, g: { limb, claw, vine, torso, rib, ball, box, cyl, gemG, ...X.g }, m: { bark, dark, moss, lmoss, bone, vineM, eye, lantern, wood, metal, beamM, gemM, glow, auraM, groundM, dustM, ...X.m } };
+}
+
+// ── the creature's look (was warden-model.js) ────────────────────────────────────────────────────────────────────────────────
+// The Hollow Warden's look: bark-scaled hide, reptilian skull with an open fanged maw, twig crown, mossy shoulders, long clawed arms.
+// Modelled on public/assets/hallow warden.png. Pure visuals: warden.js owns the rig animation (pose), AI, sounds and hit tests, and this file only
+// fills the same pivots (hips, torso, neck, legs[].thigh/knee, arms[].sh/el, vines, eyes, glows) with detailed meshes. Textures are drawn on small
+// canvases (no downloads); geometry is shared and lumpy (noise-displaced) so it reads as organic from every angle.
+
+function rng(seed) { return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const canvas = (w, h = w) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
+
+// ── textures ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+function skinTextures(THREE, tex) {
+  const N = 256, r = rng(7), alb = canvas(N), hgt = canvas(N), a = alb.getContext("2d"), h = hgt.getContext("2d");
+  a.fillStyle = "#1d1912"; a.fillRect(0, 0, N, N); h.fillStyle = "#1c1c1c"; h.fillRect(0, 0, N, N);
+  const offs = [-N, 0, N];
+  const wrap = (x, y, rad, fn) => { for (const dx of offs) for (const dy of offs) { const X = x + dx, Y = y + dy; if (X > -rad && X < N + rad && Y > -rad && Y < N + rad) fn(X, Y); } };
+  const poly = (c, x, y, rad, jit) => { c.beginPath(); jit.forEach((j, i) => { const an = (i / jit.length) * 6.2832, rr = rad * j; const px = x + Math.cos(an) * rr, py = y + Math.sin(an) * rr * 0.8; if (i) c.lineTo(px, py); else c.moveTo(px, py); }); c.closePath(); };
+  for (let i = 0; i < 300; i++) { // cracked scale plates
+    const x = r() * N, y = r() * N, rad = 6 + r() * 15, tone = r(), jit = Array.from({ length: 6 + ((r() * 3) | 0) }, () => 0.75 + r() * 0.35);
+    wrap(x, y, rad * 1.2, (X, Y) => {
+      a.fillStyle = "hsl(" + (28 + tone * 22) + "," + (16 + tone * 16) + "%," + (17 + tone * 20) + "%)"; poly(a, X, Y, rad, jit); a.fill();
+      a.strokeStyle = "rgba(5,4,2,.85)"; a.lineWidth = 2; a.stroke();
+      a.strokeStyle = "rgba(160,140,100,.10)"; a.lineWidth = 1; poly(a, X - 1, Y - 1, rad * 0.85, jit); a.stroke();
+      h.fillStyle = "rgb(" + (95 + tone * 90) + "," + (95 + tone * 90) + "," + (95 + tone * 90) + ")"; poly(h, X, Y, rad, jit); h.fill();
+      h.strokeStyle = "#000"; h.lineWidth = 3; h.stroke();
+    });
+  }
+  for (let i = 0; i < 16; i++) { const x = r() * N, y = r() * N, rad = 12 + r() * 26; wrap(x, y, rad, (X, Y) => { const g = a.createRadialGradient(X, Y, 0, X, Y, rad); g.addColorStop(0, "rgba(86,112,34,.62)"); g.addColorStop(1, "rgba(86,112,34,0)"); a.fillStyle = g; a.fillRect(X - rad, Y - rad, rad * 2, rad * 2); }); } // moss in the creases
+  for (let i = 0; i < 46; i++) { // fine cracks
+    let x = r() * N, y = r() * N, an = r() * 6.28; a.strokeStyle = "rgba(0,0,0,.6)"; h.strokeStyle = "#000"; a.lineWidth = 1; h.lineWidth = 1.5; a.beginPath(); h.beginPath(); a.moveTo(x, y); h.moveTo(x, y);
+    for (let k = 0; k < 7; k++) { an += (r() - 0.5) * 1.2; x += Math.cos(an) * 7; y += Math.sin(an) * 7; a.lineTo(x, y); h.lineTo(x, y); } a.stroke(); h.stroke();
+  }
+  for (let i = 0; i < 2600; i++) { a.fillStyle = "rgba(" + (r() < 0.5 ? "0,0,0" : "150,130,90") + "," + (0.04 + r() * 0.1) + ")"; a.fillRect(r() * N, r() * N, 1 + r() * 1.5, 1 + r() * 1.5); }
+  const hd = h.getImageData(0, 0, N, N).data, nrm = canvas(N), rgh = canvas(N), nc = nrm.getContext("2d"), rc = rgh.getContext("2d");
+  const ni = nc.createImageData(N, N), ri = rc.createImageData(N, N), H = (x, y) => hd[(((y + N) % N) * N + ((x + N) % N)) * 4];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = (H(x + 1, y) - H(x - 1, y)) / 255, dy = (H(x, y + 1) - H(x, y - 1)) / 255, k = 2.6, l = Math.hypot(dx * k, dy * k, 1), o = (y * N + x) * 4;
+    ni.data[o] = (-dx * k / l * 0.5 + 0.5) * 255; ni.data[o + 1] = (dy * k / l * 0.5 + 0.5) * 255; ni.data[o + 2] = (1 / l * 0.5 + 0.5) * 255; ni.data[o + 3] = 255;
+    const rv = 235 - H(x, y) * 0.45; ri.data[o] = ri.data[o + 1] = ri.data[o + 2] = rv; ri.data[o + 3] = 255;
+  }
+  nc.putImageData(ni, 0, 0); rc.putImageData(ri, 0, 0);
+  const mk = (c, srgb) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; tex.push(t); return t; };
+  return { map: mk(alb, true), normalMap: mk(nrm, false), roughnessMap: mk(rgh, false) };
+}
+function mossTexture(THREE, tex) {
+  const N = 128, r = rng(21), c = canvas(N), x = c.getContext("2d");
+  x.fillStyle = "#4b5e1a"; x.fillRect(0, 0, N, N);
+  for (let i = 0; i < 260; i++) { x.fillStyle = "hsla(" + (68 + r() * 28) + "," + (38 + r() * 30) + "%," + (14 + r() * 26) + "%," + (0.25 + r() * 0.5) + ")"; x.beginPath(); x.arc(r() * N, r() * N, 2 + r() * 7, 0, 6.28); x.fill(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; tex.push(t); return t;
+}
+function vineTexture(THREE, tex) { // hanging moss strands on a transparent card (alpha-tested)
+  const W = 64, Hh = 128, r = rng(33), c = canvas(W, Hh), x = c.getContext("2d");
+  for (let s = 0; s < 7; s++) {
+    const bx = 6 + s * 8.5 + r() * 3, len = 60 + r() * 62; x.strokeStyle = "hsl(" + (74 + r() * 18) + ",45%," + (18 + r() * 14) + "%)"; x.lineCap = "round";
+    for (let y = 0; y < len; y += 3) { x.lineWidth = Math.max(1.2, 4.2 * (1 - y / len)); x.beginPath(); x.moveTo(bx + Math.sin(y * 0.09 + s) * 2, y); x.lineTo(bx + Math.sin((y + 3) * 0.09 + s) * 2, y + 3.5); x.stroke(); }
+    for (let k = 0; k < 6; k++) { const y = r() * len, px = bx + Math.sin(y * 0.09 + s) * 2; x.fillStyle = "hsl(" + (78 + r() * 20) + ",50%," + (22 + r() * 16) + "%)"; x.beginPath(); x.ellipse(px + (r() - 0.5) * 6, y, 3, 2 + r() * 2, r() * 3, 0, 6.28); x.fill(); }
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; tex.push(t); return t;
+}
+
+// ── geometry helpers ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+function lumpy(geo, amp, f, seed) { // push every vertex along its normal by a smooth pseudo-noise (same position = same push, so seams stay closed)
+  geo.computeVertexNormals();
+  const p = geo.attributes.position, n = geo.attributes.normal;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const d = Math.sin(x * f + seed) * Math.sin(y * f * 1.3 + seed * 2) + Math.sin(z * f * 1.1 + seed * 3) * Math.sin(x * f * 0.7 + y * f * 0.5) + 0.5 * Math.sin((x + y + z) * f * 2.3 + seed);
+    p.setXYZ(i, x + n.getX(i) * d * amp, y + n.getY(i) * d * amp, z + n.getZ(i) * d * amp);
+  }
+  geo.computeVertexNormals(); return geo;
+}
+function tint(THREE, geo, stops, tOf) { // vertex colours: stops = [[t, hex], ...]
+  const p = geo.attributes.position, col = new Float32Array(p.count * 3), a = new THREE.Color(), b = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const t = clamp01(tOf(p.getX(i), p.getY(i), p.getZ(i)));
+    let k = 0; while (k < stops.length - 2 && t > stops[k + 1][0]) k++;
+    const u = clamp01((t - stops[k][0]) / (stops[k + 1][0] - stops[k][0])); a.set(stops[k][1]); b.set(stops[k + 1][1]); a.lerp(b, u);
+    col[i * 3] = a.r; col[i * 3 + 1] = a.g; col[i * 3 + 2] = a.b;
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(col, 3)); return geo;
+}
+
+function makeWardenAssets(THREE, reg) {
+  const { Gm, M, tex } = reg;
+  const skinT = skinTextures(THREE, tex), mossT = mossTexture(THREE, tex), vineT = vineTexture(THREE, tex);
+  skinT.map.repeat.set(1.6, 1.6); skinT.normalMap.repeat.set(1.6, 1.6); skinT.roughnessMap.repeat.set(1.6, 1.6);
+  const skin = M(new THREE.MeshStandardMaterial({ map: skinT.map, normalMap: skinT.normalMap, normalScale: new THREE.Vector2(1.3, 1.3), roughnessMap: skinT.roughnessMap, roughness: 1, metalness: 0.04, color: 0xffffff }));
+  const skinDk = M(new THREE.MeshStandardMaterial({ map: skinT.map, normalMap: skinT.normalMap, roughnessMap: skinT.roughnessMap, roughness: 1, metalness: 0.02, color: 0xb4ab98 })); // joints, plates in shadow
+  const mossM = M(new THREE.MeshStandardMaterial({ map: mossT, roughness: 1, metalness: 0, color: 0xbfd070 }));
+  const twig = M(new THREE.MeshStandardMaterial({ map: skinT.map, normalMap: skinT.normalMap, roughness: 0.9, color: 0xf2dfb0 }));
+  const fang = M(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.05 }));
+  const clawM = M(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.12 }));
+  const mouth = M(new THREE.MeshStandardMaterial({ color: 0x3a0c0e, roughness: 0.35, metalness: 0, emissive: 0x120203 }));
+  const socket = M(new THREE.MeshStandardMaterial({ color: 0x0b0906, roughness: 1 }));
+  const vineM2 = M(new THREE.MeshStandardMaterial({ map: vineT, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1, color: 0xc8d68a }));
+  const sph = (rx, amp, f, seed, w = 18, hh = 13) => Gm(lumpy(new THREE.SphereGeometry(rx, w, hh), amp, f, seed));
+  const lathe = (prof, amp, f, seed, seg = 14) => Gm(lumpy(new THREE.LatheGeometry(prof.map(([t, r]) => new THREE.Vector2(r, -t)).reverse(), seg), amp, f, seed)); // hangs down from its pivot
+  const g = {
+    lump: sph(1, 0.13, 4.5, 1), rock: sph(1, 0.24, 3, 4, 14, 10), skull: sph(1, 0.07, 6, 9, 22, 16),
+    thigh: lathe([[0, 0.78], [0.12, 1], [0.35, 0.92], [0.6, 0.62], [1, 0.5]], 0.07, 4, 2), shin: lathe([[0, 0.8], [0.18, 0.7], [0.45, 0.48], [0.8, 0.55], [1, 0.6]], 0.06, 5, 3),
+    arm: lathe([[0, 0.85], [0.14, 1], [0.4, 0.8], [0.75, 0.58], [1, 0.6]], 0.07, 4, 5), fore: lathe([[0, 0.75], [0.15, 0.95], [0.5, 0.7], [0.85, 0.52], [1, 0.62]], 0.06, 5, 6),
+    finger: lathe([[0, 1], [0.5, 0.82], [1, 0.7]], 0.04, 6, 7, 8),
+    claw: Gm(tint(THREE, (() => { const c = new THREE.ConeGeometry(0.075, 1, 7, 7); c.rotateX(Math.PI); c.translate(0, -0.5, 0); const p = c.attributes.position; for (let i = 0; i < p.count; i++) { const t = -p.getY(i); p.setZ(i, p.getZ(i) + 0.34 * t * t); p.setX(i, p.getX(i) * (1 + 0.5 * Math.sin(t * 3))); } c.computeVertexNormals(); return c; })(), [[0, 0x3d2018], [0.45, 0x7c5640], [0.8, 0xc4b08a], [1, 0xefe6c8]], (x, y) => -y)),
+    fang: Gm(tint(THREE, (() => { const c = new THREE.ConeGeometry(0.085, 1, 6, 4); c.rotateX(Math.PI); c.translate(0, -0.5, 0); const p = c.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + 0.12 * p.getY(i) * p.getY(i)); c.computeVertexNormals(); return c; })(), [[0, 0x6a4a30], [0.35, 0xd2c08a], [1, 0xf6efd2]], (x, y) => -y)),
+    twig: Gm((() => { const c = new THREE.ConeGeometry(0.5, 1, 5, 3); c.translate(0, 0.5, 0); const p = c.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setX(i, p.getX(i) + 0.12 * Math.sin(y * 4)); } return lumpy(c, 0.05, 7, 8); })()),
+    vineCard: Gm((() => { const c = new THREE.PlaneGeometry(1, 1, 1, 2); c.translate(0, -0.5, 0); return c; })()),
+  };
+  return { g, m: { skin, skinDk, mossM, twig, fang, clawM, mouth, socket, vineM2 } };
+}
+
+// ── the body ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Fills `rig` (hips, torso, neck, jaw, legs, arms, vines, eyes, glows, eyeBase) and attaches everything under `body`. Front is +z. Leg and arm
+// segment lengths are the ones pose() relies on (0.8 each; arms 0.8 x the length multiplier).
+function buildWardenBody(THREE, R, W, body, rig) {
+  const { g, m } = R;
+  const mk = (parent, geo, mat, x, y, z, sx, sy, sz) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.scale.set(sx, sy, sz); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  const grp = (parent, x, y, z) => { const o = new THREE.Group(); o.position.set(x, y, z); parent.add(o); return o; };
+  const rot = (o, x, y, z) => { o.rotation.set(x, y, z); return o; };
+  const r = rng(99);
+  const claw = (parent, x, y, z, len, rx, rz, ry = 0) => rot(mk(parent, g.claw, m.clawM, x, y, z, len, len, len), rx, ry, rz);
+  const tooth = (parent, x, y, z, len, up, rz = 0) => { const t = mk(parent, g.fang, m.fang, x, y, z, len, len, len); t.rotation.set(up ? Math.PI : 0, 0, rz); return t; };
+  const twigTree = (parent, x, y, z, rx, rz, len, thick, depth) => { // a branching twig; children sprout from the group, so the taper does not squash them
+    const grpT = grp(parent, x, y, z); grpT.rotation.set(rx, 0, rz);
+    mk(grpT, g.twig, m.twig, 0, 0, 0, thick, len, thick);
+    if (depth > 0) for (const s of [-1, 1]) twigTree(grpT, 0, len * (0.5 + r() * 0.25), 0, (r() - 0.5) * 0.8, s * (0.5 + r() * 0.5), len * (0.6 + r() * 0.2), thick * 0.7, depth - 1);
+    return grpT;
+  };
+  const mossAt = (parent, x, y, z, sx, sy, sz) => { const o = mk(parent, g.lump, m.mossM, x, y, z, sx, sy, sz); o.rotation.set(r() * 3, r() * 3, r() * 3); return o; };
+  const vine = (parent, x, y, z, w, len, ph) => { const o = mk(parent, g.vineCard, m.vineM2, x, y, z, w, len, 1); o.userData.ph = ph; o.castShadow = false; rig.vines.push(o); return o; };
+
+  // hips + legs: heavy thighs, bony knees, digitigrade clawed feet
+  const hips = grp(body, 0, 1.4, 0); rig.hips = hips;
+  mk(hips, g.lump, m.skin, 0, 0, 0, 0.36, 0.22, 0.27);
+  for (const sx of [-1, 1]) {
+    const thigh = grp(hips, sx * 0.27, -0.02, 0); mk(thigh, g.thigh, m.skin, 0, 0, 0, 0.27, 0.8, 0.29);
+    mk(thigh, g.lump, m.skin, sx * 0.04, -0.2, 0.1, 0.17, 0.26, 0.17); // quad bulge
+    mossAt(thigh, sx * 0.05, -0.12, -0.12, 0.13, 0.08, 0.1);
+    const knee = grp(thigh, 0, -0.8, 0); mk(knee, g.lump, m.skinDk, 0, 0, 0.05, 0.14, 0.13, 0.15);
+    const kspike = mk(knee, g.twig, m.twig, 0, 0.0, 0.1, 0.05, 0.16, 0.05); kspike.rotation.x = 1.2;
+    mk(knee, g.shin, m.skin, 0, 0, 0, 0.17, 0.8, 0.19);
+    const foot = grp(knee, 0, -0.8, 0); mk(foot, g.lump, m.skinDk, 0, 0.06, -0.02, 0.15, 0.1, 0.17); // heel
+    mk(foot, g.lump, m.skin, 0, 0.04, 0.17, 0.15, 0.065, 0.24);
+    for (let i = -1; i <= 1; i++) { mk(foot, g.lump, m.skin, i * 0.085, 0.035, 0.38, 0.045, 0.04, 0.12); claw(foot, i * 0.085, 0.04, 0.48, 0.3, -1.45, -i * 0.1); }
+    claw(foot, 0, 0.1, -0.1, 0.24, 1.9, 0); // heel claw
+    mossAt(foot, 0.0, 0.12, 0.08, 0.1, 0.05, 0.12);
+    rig.legs.push({ thigh, knee, sx });
+  }
+  // torso: hunched, deep chest, visible ribs, spine ridge, big back hump
+  const torso = grp(hips, 0, 0.1, 0); rig.torso = torso;
+  mk(torso, g.lump, m.skin, 0, 0.33, 0.02, 0.32, 0.4, 0.26); // belly
+  mk(torso, g.lump, m.skin, 0, 0.86, 0.02, 0.58, 0.4, 0.38); // chest
+  mk(torso, g.rock, m.skinDk, 0, 1.0, -0.22, 0.46, 0.3, 0.3); // hump
+  for (let i = 0; i < 4; i++) mk(torso, g.lump, m.skinDk, 0, 0.18 + i * 0.12, 0.2, 0.2 - i * 0.01, 0.026, 0.07).rotation.x = 0.15; // rib ridges on the belly
+  for (const sx of [-1, 1]) { mk(torso, g.lump, m.skinDk, sx * 0.22, 0.88, 0.28, 0.2, 0.15, 0.1); } // pecs
+  for (let i = 0; i < 8; i++) twigTree(torso, (r() - 0.5) * 0.14, 0.25 + i * 0.12, -0.2 - (i > 3 ? 0.1 : 0), -0.6 - i * 0.04, (r() - 0.5) * 0.4, 0.18 + (i > 3 ? 0.16 : 0.06) * r() + 0.04 * i, 0.1, i > 4 ? 1 : 0); // back spikes and twigs
+  mossAt(torso, -0.3, 1.1, -0.1, 0.24, 0.1, 0.2); mossAt(torso, 0.34, 1.12, -0.05, 0.2, 0.09, 0.18); mossAt(torso, 0, 1.2, -0.25, 0.26, 0.1, 0.2);
+  mossAt(torso, -0.25, 0.7, 0.3, 0.16, 0.1, 0.1); mossAt(torso, 0.2, 0.35, 0.22, 0.14, 0.08, 0.1);
+  // arms: huge shoulders, long uneven limbs, big hands with four long curved claws
+  for (const sx of [-1, 1]) {
+    const L = sx < 0 ? W.arms.left : W.arms.right;
+    mk(torso, g.rock, m.skinDk, sx * 0.62, 1.07, -0.02, 0.3, 0.22, 0.27); // pauldron
+    mk(torso, g.lump, m.skin, sx * 0.6, 1.17, -0.02, 0.2, 0.12, 0.2);
+    twigTree(torso, sx * 0.66, 1.2, -0.05, -0.3, sx * 0.55, 0.3, 0.06, 1);
+    mossAt(torso, sx * 0.6, 1.2, 0.04, 0.24, 0.09, 0.2);
+    const sh = grp(torso, sx * 0.64, 1.05, 0); mk(sh, g.arm, m.skin, 0, 0, 0, 0.21, 0.8 * L, 0.21);
+    mk(sh, g.lump, m.skin, sx * 0.03, -0.25 * L, 0.04, 0.18, 0.22 * L, 0.18); // bicep
+    const el = grp(sh, 0, -0.8 * L, 0); mk(el, g.lump, m.skinDk, 0, 0, -0.02, 0.15, 0.14, 0.15);
+    const es = mk(el, g.twig, m.twig, 0, 0, -0.1, 0.05, 0.2, 0.05); es.rotation.x = -1.4;
+    mk(el, g.fore, m.skin, 0, 0, 0, 0.15, 0.8 * L, 0.15);
+    const hand = grp(el, 0, -0.8 * L, 0); mk(hand, g.lump, m.skinDk, 0, -0.04, 0, 0.19, 0.15, 0.12);
+    for (let i = 0; i < 4; i++) {
+      const fx = (i - 1.5) * 0.075, fl = 0.2 + (i === 1 || i === 2 ? 0.05 : 0);
+      const f = mk(hand, g.finger, m.skinDk, fx, -0.07, 0.03, 0.04, fl, 0.04); f.rotation.set(-0.35, 0, (i - 1.5) * -0.08);
+      const tipY = -0.07 - fl * Math.cos(0.35), tipZ = 0.03 + fl * Math.sin(0.35);
+      claw(hand, fx, tipY, tipZ, 0.42 * W.arms.claw * (i === 1 || i === 2 ? 1.1 : 0.95), -0.25, (i - 1.5) * -0.08);
+    }
+    mk(hand, g.finger, m.skinDk, sx * 0.14, -0.04, 0.05, 0.04, 0.16, 0.04).rotation.set(-0.5, 0, sx * -0.9); // thumb
+    claw(hand, sx * 0.2, -0.17, 0.12, 0.3, -0.6, sx * -0.9);
+    mossAt(sh, sx * 0.04, -0.3 * L, -0.1, 0.13, 0.17, 0.11);
+    rig.arms.push({ sh, el, sx });
+  }
+  // head: bony skull, long snout, open jaw full of fangs, antler-like twig crown, amber eyes
+  const neck = grp(torso, 0, 1.14, 0.08); rig.neck = neck;
+  mk(neck, g.lump, m.skin, 0, 0.0, -0.06, 0.2, 0.26, 0.22); // thick neck
+  const head = grp(neck, 0, 0.16, 0.02); head.scale.setScalar(1.3);
+  mk(head, g.skull, m.skin, 0, 0.2, -0.02, 0.22, 0.2, 0.27); // cranium
+  mk(head, g.lump, m.skin, 0, 0.1, -0.16, 0.2, 0.17, 0.2); // back of the skull
+  mk(head, g.skull, m.skin, 0, 0.14, 0.3, 0.13, 0.09, 0.3); // upper snout
+  mk(head, g.lump, m.skinDk, 0, 0.19, 0.57, 0.1, 0.06, 0.07); // nose
+  for (const sx of [-1, 1]) {
+    mk(head, g.lump, m.socket, sx * 0.045, 0.2, 0.62, 0.02, 0.014, 0.014); // nostril
+    mk(head, g.lump, m.skin, sx * 0.15, 0.09, 0.0, 0.08, 0.11, 0.16); // cheek
+    mk(head, g.lump, m.skinDk, sx * 0.11, 0.29, 0.16, 0.1, 0.05, 0.13).rotation.z = -sx * 0.35; // heavy brow
+    mk(head, g.lump, m.socket, sx * 0.115, 0.235, 0.2, 0.066, 0.06, 0.055); // eye socket
+    const e = mk(head, g.lump, R.m.eye, sx * 0.122, 0.235, 0.228, W.eye.size * 0.55, W.eye.size * 0.42, W.eye.size * 0.55); e.castShadow = false; rig.eyes.push(e);
+    const s = new THREE.Sprite(R.m.glow); s.position.copy(e.position).multiplyScalar(1.3).add(head.position); s.raycast = () => { }; s.renderOrder = 4; neck.add(s); // on the neck, not the head: the head is scaled up and the glow size is set in pose()
+     rig.glows.push(s);
+    for (let i = 0; i < 3; i++) mk(head, g.lump, m.skinDk, sx * (0.05 + i * 0.005), 0.21, 0.28 + i * 0.12, 0.03, 0.025, 0.04); // snout studs
+  }
+  mk(head, g.lump, m.mouth, 0, 0.065, 0.3, 0.1, 0.05, 0.29); // palate
+  for (let i = 0; i < 8; i++) for (const sx of [-1, 1]) { const big = i === 4; tooth(head, sx * (0.097 - i * 0.002), 0.07, 0.1 + i * 0.062, big ? 0.24 : 0.09 + (i % 3) * 0.025, false, sx * 0.08); }
+  for (let i = -2; i <= 2; i++) tooth(head, i * 0.034, 0.075, 0.585, 0.09 + (i === 0 ? 0.02 : 0), false);
+  const jaw = grp(head, 0, 0.065, 0.0); rig.jaw = jaw;
+  mk(jaw, g.skull, m.skin, 0, -0.045, 0.26, 0.1, 0.05, 0.28); // lower jaw
+  mk(jaw, g.lump, m.skinDk, 0, -0.06, 0.5, 0.06, 0.045, 0.08); // chin
+  mk(jaw, g.lump, m.mouth, 0, -0.012, 0.26, 0.065, 0.026, 0.2).rotation.x = 0.0; // tongue
+  for (let i = 0; i < 7; i++) for (const sx of [-1, 1]) { const big = i === 5; tooth(jaw, sx * (0.075 - i * 0.002), -0.025, 0.14 + i * 0.054, big ? 0.21 : 0.075 + (i % 2) * 0.03, true, sx * -0.06); }
+  for (let i = 0; i < 4; i++) twigTree(jaw, (i - 1.5) * 0.04, -0.1, 0.34 + i * 0.05, 2.4 + r() * 0.4, (r() - 0.5) * 0.5, 0.12, 0.05, 0); // thorny chin
+  vine(jaw, 0.04, -0.06, 0.42, 0.1, 0.55, 2.0); vine(jaw, -0.05, -0.06, 0.3, 0.09, 0.45, 5.0);
+  for (let i = 0; i < 11; i++) { // crown of twigs and branches
+    const a = (i / 11) * 2 - 1, back = i % 2;
+    twigTree(head, a * 0.17, 0.34 + 0.02 * back, -0.14 + 0.1 * (1 - Math.abs(a)), -0.4 - 0.3 * back - r() * 0.3, -a * (0.5 + r() * 0.6), 0.34 + 0.2 * r(), 0.11, 2);
+  }
+  mossAt(head, 0, 0.4, -0.05, 0.2, 0.08, 0.2); mossAt(head, -0.12, 0.34, -0.12, 0.13, 0.07, 0.12); mossAt(head, 0.13, 0.36, 0.0, 0.1, 0.06, 0.1); mossAt(head, 0, 0.32, -0.22, 0.17, 0.09, 0.14);
+  vine(head, -0.2, 0.18, -0.12, 0.1, 0.7, 3.8); vine(head, 0.2, 0.2, -0.1, 0.09, 0.62, 1.3); vine(head, 0, 0.3, -0.25, 0.12, 0.8, 0.4);
+  // dripping moss and tattered strands
+  vine(torso, -0.3, 1.0, 0.3, 0.12, 0.9, 0.0); vine(torso, 0.25, 0.95, 0.3, 0.1, 0.75, 1.7); vine(torso, 0, 0.5, 0.26, 0.1, 0.7, 3.1); vine(torso, 0.1, 1.15, -0.4, 0.14, 1.0, 5.9); vine(torso, -0.2, 1.1, -0.4, 0.12, 0.9, 6.3);
+  for (let i = 0; i < 5; i++) vine(hips, -0.3 + i * 0.15, 0.02, 0.2 - Math.abs(i - 2) * 0.03, 0.1, 0.55 + 0.1 * (i % 2), 4.4 + i * 0.9); // loincloth of moss
+  vine(rig.arms[0].sh, -0.05, -0.2, 0.12, 0.12, 1.1, 5.2); vine(rig.arms[1].sh, 0.05, -0.15, 0.12, 0.1, 0.9, 0.9); vine(rig.arms[0].sh, 0.05, -0.8, -0.12, 0.1, 0.8, 2.7);
+  rig.body = body;
 }
 
 // ── the creature: one Group, 55 meshes, ~3 m tall when upright (player ~1.8 m); front is +z ───────────────
@@ -115,52 +337,7 @@ function buildCreature(THREE, R) {
   const { g, m } = R;
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const rig = { legs: [], arms: [], vines: [], eyes: [], glows: [], eyeBase: m.eye.color.clone() };
-  const mk = (parent, geo, mat, x, y, z, sx, sy, sz) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.scale.set(sx, sy, sz); parent.add(o); return o; };
-  const grp = (parent, x, y, z) => { const o = new THREE.Group(); o.position.set(x, y, z); parent.add(o); return o; };
-
-  const hips = grp(body, 0, 1.4, 0); rig.hips = hips;
-  mk(hips, g.ball, m.bark, 0, 0, 0, 0.3, 0.17, 0.2);
-  for (const sx of [-1, 1]) { // long, bent legs with knobbly knees and three-toed clawed feet
-    const thigh = grp(hips, sx * 0.22, -0.02, 0); mk(thigh, g.limb, m.bark, 0, 0, 0, 0.17, 0.8, 0.17);
-    const knee = grp(thigh, 0, -0.8, 0); mk(knee, g.ball, m.dark, 0, 0, 0.02, 0.11, 0.1, 0.11); mk(knee, g.limb, m.bark, 0, 0, 0, 0.13, 0.8, 0.13);
-    const foot = grp(knee, 0, -0.8, 0); mk(foot, g.box, m.dark, 0, 0.04, 0.1, 0.22, 0.1, 0.4);
-    for (let i = -1; i <= 1; i++) { const c = mk(foot, g.claw, m.bone, i * 0.07, 0.05, 0.3, 0.04, 0.2, 0.04); c.rotation.x = -Math.PI / 2; }
-    rig.legs.push({ thigh, knee, sx });
-  }
-  const torso = grp(hips, 0, 0.1, 0); rig.torso = torso; // thin, hunched, ribbed, concave
-  mk(torso, g.torso, m.bark, 0, 0, 0, 1.15, 1.1, 0.95);
-  for (let i = 0; i < 3; i++) mk(torso, g.rib, m.dark, 0, 0.3 + i * 0.2, 0, 1.15, 1, 0.98);
-  for (const sx of [-1, 1]) { // wide knobbly shoulders, very long arms, oversized hands with three long claws
-    const L = sx < 0 ? W.arms.left : W.arms.right; // the left arm hangs much longer than the right
-    mk(torso, g.ball, m.bark, sx * 0.5, 1.05, 0, 0.28, 0.2, 0.22);
-    const sh = grp(torso, sx * 0.56, 1.05, 0); mk(sh, g.limb, m.bark, 0, 0, 0, 0.14, 0.8 * L, 0.14);
-    const el = grp(sh, 0, -0.8 * L, 0); mk(el, g.limb, m.bark, 0, 0, 0, 0.12, 0.8 * L, 0.12); mk(el, g.ball, m.dark, 0, 0, 0.01, 0.09, 0.08, 0.09); // knobbly elbow
-    const hand = grp(el, 0, -0.8 * L, 0); mk(hand, g.ball, m.dark, 0, 0, 0, 0.2, 0.14, 0.14);
-    for (let i = -1; i <= 1; i++) { const c = mk(hand, g.claw, m.bone, i * 0.08, -0.02, 0.03, 0.045, 0.58 * W.arms.claw, 0.045); c.rotation.z = -i * 0.12; c.rotation.x = -0.25; }
-    rig.arms.push({ sh, el, sx });
-  }
-  const neck = grp(torso, 0, 1.12, 0.05); rig.neck = neck; // hooded, narrow, faceless
-  mk(neck, g.ball, m.bark, 0, 0.18, 0, 0.2, 0.28, 0.24);
-  mk(neck, g.ball, m.dark, 0, 0.15, 0.14, 0.1, 0.14, 0.08);
-  for (const sx of [-1, 1]) {
-    const e = mk(neck, g.ball, m.eye, sx * 0.055, 0.19, 0.235, W.eye.size, W.eye.size * 0.8, W.eye.size); rig.eyes.push(e);
-    const s = new THREE.Sprite(m.glow); s.position.copy(e.position); s.raycast = () => { }; s.renderOrder = 4; neck.add(s); rig.glows.push(s);
-  }
-  for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) { // antlers: bone-coloured spikes branching up and out of the hood
-    const c = mk(neck, g.claw, m.bone, sx * (0.1 + i * 0.05), 0.36 + i * 0.04, -0.02, 0.035, 0.4 - i * 0.07, 0.035); c.rotation.set(Math.PI, 0, sx * (0.45 + i * 0.3));
-  }
-  for (let i = -2; i <= 2; i++) mk(neck, g.claw, m.bone, i * 0.036, 0.075, 0.235, 0.014, 0.09, 0.014); // a row of teeth in the dark mouth
-  mk(neck, g.box, m.dark, 0, 0.275, 0.205, 0.26, 0.04, 0.07); // heavy brow over the eyes
-  const mossAt = (parent, mat, x, y, z, sx, sy, sz) => { const o = mk(parent, g.ball, mat, x, y, z, sx, sy, sz); o.rotation.set(0.6, 0.9, 0.2); };
-  mossAt(neck, m.moss, 0, 0.38, 0, 0.17, 0.07, 0.17); mossAt(neck, m.lmoss, 0.06, 0.34, -0.08, 0.1, 0.05, 0.1);
-  mossAt(torso, m.moss, -0.45, 1.13, 0, 0.17, 0.07, 0.15); mossAt(torso, m.lmoss, 0.45, 1.13, 0, 0.15, 0.06, 0.14);
-  mossAt(torso, m.moss, -0.1, 0.85, -0.2, 0.2, 0.12, 0.1); mossAt(torso, m.lmoss, 0.12, 0.6, -0.2, 0.16, 0.1, 0.09);
-  mossAt(rig.arms[0].sh, m.moss, -0.08, -0.3, 0, 0.1, 0.16, 0.1); mossAt(rig.arms[1].sh, m.lmoss, 0.08, -0.45, 0, 0.09, 0.14, 0.09);
-  const vine = (parent, x, y, z, w, len, ph) => { const o = mk(parent, g.vine, m.vineM, x, y, z, w, len, 1); o.userData.ph = ph; rig.vines.push(o); };
-  vine(torso, -0.2, 0.95, 0.2, 0.07, 0.8, 0.0); vine(torso, 0.15, 0.9, 0.2, 0.06, 0.65, 1.7); vine(torso, 0, 0.75, 0.17, 0.05, 0.7, 3.1);
-  vine(hips, -0.2, 0.02, 0.12, 0.07, 0.7, 4.4); vine(hips, 0.22, 0.02, 0.1, 0.06, 0.6, 2.2);
-  vine(rig.arms[0].sh, -0.08, -0.2, 0.05, 0.07, 0.9, 5.2); vine(rig.arms[1].sh, 0.08, -0.15, 0.05, 0.06, 0.8, 0.9); vine(neck, 0, 0.3, -0.12, 0.06, 0.6, 3.8);
-  rig.body = body;
+  buildWardenBody(THREE, R, W, body, rig); // the detailed look lives in the creature's look section; the rig pivots below are what pose() animates
   // dark fog: soft black sprites orbiting the body + a pool of shadow on the ground (all in root space, so they scale with it)
   const aura = [];
   for (let i = 0; i < W.aura.count; i++) { const s = new THREE.Sprite(m.auraM); s.raycast = () => { }; s.renderOrder = 1; root.add(s); aura.push({ s, a: (i / W.aura.count) * Math.PI * 2, r: 0.5 + (i % 3) * 0.28, y: 0.3 + (i * 0.37) % 2.9 }); }
@@ -533,6 +710,7 @@ function pose(dt, now) {
     for (let i = 0; i < aura.length; i++) { const a = aura[i], ang = a.a + t2 * orbit * (i % 2 ? 1 : -1); a.s.position.set(Math.cos(ang) * a.r, a.y + Math.sin(t2 * 0.7 + i) * 0.15, Math.sin(ang) * a.r); a.s.scale.setScalar(W.aura.size * (0.8 + 0.2 * Math.sin(t2 * 0.9 + i * 1.7))); }
     dustStep(dt);
   }
+  if (rg.jaw) rg.jaw.rotation.x = lerp(0.4, 0.72, Math.max(w, s)) + (st === DEAD ? -0.2 : 0) + Math.sin(tm * 1.7) * 0.03 + (S.moving ? 0.1 : 0); // maw: ajar, wide open when it winds up or strikes
   for (let i = 0; i < 2; i++) { rg.eyes[i].visible = on; rg.glows[i].visible = on; rg.glows[i].scale.setScalar(E.spriteSize * (0.4 + g)); }
 }
 

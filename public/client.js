@@ -8,8 +8,8 @@ import { BALANCE as B } from "/balance.js";
 let MAP_S = B.map.scale; // island size multiplier: set per map in buildWorld (balance.js map.scales)
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
 import { initCaves, buildCaves, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/caves.js";
-import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/zones.js";
-import { setOutdoorsVisible, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain.js";
+import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/terrain.js";
+import { setOutdoorsVisible, updateNearPlants, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain.js";
 import { forestHeight } from "/terrain.js";
 import { initWarden, updateWarden, resetWarden, hitWarden, flareShot, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/warden.js";
 import { wardenStageFor } from "/balance.js";
@@ -48,7 +48,7 @@ const G = {
 };
 
 const app = document.getElementById("app");
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: !isTouch }); // the post-processing composer does not use the screen MSAA anyway, so on phones it would only cost memory
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
@@ -100,7 +100,7 @@ fill.position.set(-25, 18, -18);
 scene.add(fill);
 
 function ruinsHeight(x, z) { return ruinsTerraceHeight(x, z); } // stepped terraces, stairs and walls: see terrain.js
-function islandHeight(x, z) { if (G.inCave) return 0; return zoneHeightMod(x, z, baseIslandHeight(x, z)); } // the natural terrain plus the levelled pads under the areas and the cliff plateau (zones.js)
+function islandHeight(x, z) { if (G.inCave) return 0; return zoneHeightMod(x, z, baseIslandHeight(x, z)); } // the natural terrain plus the levelled pads under the areas and the cliff plateau (terrain.js)
 function baseIslandHeight(x, z) { return G.map === "ruins" ? ruinsHeight(x, z) : forestHeight(x / MAP_S, z / MAP_S); } // forest: the same island shape, stretched. ruins: terrace radii are scaled inside terrain.js
 // Deterministic value noise (does NOT touch the seeded rnd() used for object placement,
 // so adding terrain variety never shifts where trees/water/parts spawn).
@@ -1600,7 +1600,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   resetTorch();
   resetHuts();
   resetZones();
-  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none"; G.shopOpen = false; if (shopEl) shopEl.style.display = "none"; G.lookout = null; G.climb = null; G.climbPose = null; G.rowPose = null; G.carried = {}; G.dropping = {}; closeSwap();
+  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none"; G.shopOpen = false; if (shopEl) shopEl.style.display = "none"; G.packOpen = false; if (packEl) packEl.style.display = "none"; G.lookout = null; G.climb = null; G.climbPose = null; G.rowPose = null; G.carried = {}; G.dropping = {}; closeSwap();
   scars.length = 0;
   if (island) scene.remove(island);
   if (player) scene.remove(player);
@@ -1617,7 +1617,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   geo.rotateX(-Math.PI / 2);
   const posAttr = geo.attributes.position;
   await stage("layout");
-  const colArr = new Float32Array(posAttr.count * 3), CHUNK = 6000; // the ground: ~300 000 points, each needs its height and colour
+  const colArr = new Float32Array(posAttr.count * 3), pathArr = new Float32Array(posAttr.count), CHUNK = 6000; // the ground: ~300 000 points, each needs its height and colour (and how much of a path it is: only the shader reads that)
   for (let i0 = 0; i0 < posAttr.count; i0 += CHUNK) {
     const i1 = Math.min(posAttr.count, i0 + CHUNK);
     for (let i = i0; i < i1; i++) {
@@ -1626,10 +1626,12 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
       posAttr.setY(i, h);
       const col = terrainColor(mapId, h, x, z);
       colArr[i * 3] = col.r; colArr[i * 3 + 1] = col.g; colArr[i * 3 + 2] = col.b;
+      pathArr[i] = pathFactor(x, z);
     }
     await stage("ground " + i1);
   }
   geo.setAttribute("color", new THREE.Float32BufferAttribute(colArr, 3));
+  geo.setAttribute("aPath", new THREE.Float32BufferAttribute(pathArr, 1)); // read by the ground shader (terrain.js patchGround) to lay the dirt-path photo
   geo.computeVertexNormals();
   island = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
   island.receiveShadow = true;
@@ -1769,7 +1771,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   const hutClear = placeHuts();
   await stage("huts"); // after the rocks exist (so huts avoid them), before the grass pass (so it keeps off the footprints)
   enhanceTerrain({
-    THREE, scene, island, islandHeight, pathFactor, fbm, smooth01, mapId, scatter, sun, hemi, camera, ocean, nodes, pillarSpots, woodCharges: B.wood.chargesPerTree, artifacts, campSpots,
+    THREE, scene, island, islandHeight, pathFactor, fbm, smooth01, mapId, scatter, sun, hemi, camera, ocean, nodes, pillarSpots, woodCharges: B.wood.chargesPerTree, artifacts, campSpots, gltfLoader, zoneBlocked,
     extraClear: [gunPickup && gunPickup.pos, ...ammoBoxes.map((a) => a.pos), boatSpot && boatSpot.pos, ...hutClear, ...zoneClearPoints()].filter(Boolean)
   });
 }
@@ -1945,7 +1947,7 @@ initTorch({ // buried torch + hidden spade (terrain.js)
   get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
   pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n), lootGate,
 });
-initZones({ // fixed areas (zones.js)
+initZones({ // fixed areas (terrain.js)
   THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, lootGate, softHide, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
   get player() { return player; },
 });
@@ -2506,16 +2508,32 @@ function useMedkit() { // key G: heal with a medkit from the backpack
 const bigEl = document.getElementById("bigmap"), bigCv = document.getElementById("bigmapCanvas"), bigCtx = bigCv ? bigCv.getContext("2d") : null;
 let bigTerrain = null;
 function buildBigTerrain() { // the whole island painted once (height shading + the same ground colours as the world)
-  const N = 300, cv = document.createElement("canvas"); cv.width = cv.height = N;
+  const N = 400, cv = document.createElement("canvas"); cv.width = cv.height = N; const forest = G.map !== "ruins";
   const c = cv.getContext("2d"), img = c.createImageData(N, N), half = 75 * MAP_S, sv = G.inCave; G.inCave = null;
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = (i / (N - 1) - 0.5) * 2 * half, z = (j / (N - 1) - 0.5) * 2 * half, h = islandHeight(x, z), o = (j * N + i) * 4;
     let r, g, b;
     if (h < -0.2) { const d = Math.min(1, (-0.2 - h) / 1.4); r = 26 - 10 * d; g = 86 - 24 * d; b = 128 - 24 * d; }
     else { const col = terrainColor(G.map, h, x, z), sh = THREE.MathUtils.clamp(1 + (islandHeight(x - 2, z - 2) - islandHeight(x + 2, z + 2)) * 0.11, 0.72, 1.3); r = Math.min(255, col.r * 255 * sh); g = Math.min(255, col.g * 255 * sh); b = Math.min(255, col.b * 255 * sh); }
+    if (forest && h > 0.9 && pathFactor(x, z) < 0.15) { // forest floor: mottled canopy light and shade, a little greener
+      const n1 = Math.sin(i * 0.9 + Math.sin(j * 0.7) * 2) * Math.sin(j * 0.8 + Math.cos(i * 0.6) * 2), n2 = Math.sin(i * 2.3 + j * 1.7) * Math.sin(j * 2.1 - i * 1.3), k = 0.82 + 0.16 * n1 + 0.08 * n2;
+      r = r * k * 0.9; g = g * (k + 0.06); b = b * k * 0.85;
+    }
     img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
   }
-  G.inCave = sv; c.putImageData(img, 0, 0); bigTerrain = cv;
+  c.putImageData(img, 0, 0);
+  if (forest) { // treetops: small round crowns scattered over the land, away from the dirt tracks
+    let sd = 12345; const rnd = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
+    for (let t = 0; t < 3800; t++) {
+      const i = rnd() * N, j = rnd() * N, x = (i / (N - 1) - 0.5) * 2 * half, z = (j / (N - 1) - 0.5) * 2 * half;
+      if (islandHeight(x, z) < 1.1 || pathFactor(x, z) > 0.12) continue;
+      const rad = 2 + rnd() * 2.2, tone = rnd();
+      c.fillStyle = "rgba(8,22,8,0.35)"; c.beginPath(); c.arc(i + 1, j + 1.5, rad, 0, 6.283); c.fill();
+      c.fillStyle = "rgb(" + (24 + tone * 22) + "," + (62 + tone * 40) + "," + (22 + tone * 14) + ")"; c.beginPath(); c.arc(i, j, rad, 0, 6.283); c.fill();
+      c.fillStyle = "rgba(150,200,90,0.28)"; c.beginPath(); c.arc(i - rad * 0.3, j - rad * 0.3, rad * 0.5, 0, 6.283); c.fill();
+    }
+  }
+  G.inCave = sv; bigTerrain = cv;
 }
 let _lblRects = []; // labels already placed on the big map this frame (cleared at the start of drawBigMap)
 const labelFree = (rects, r) => !rects.some((o) => r.x0 < o.x1 && r.x1 > o.x0 && r.y0 < o.y1 && r.y1 > o.y0);
@@ -2965,7 +2983,7 @@ function renderShop(v, force) {
   if (!force && sig === shopSig) return;
   shopSig = sig;
   const nx = nextLevelOf(v);
-  const rows = B.uc.shop.map((item) => {
+  const rows = B.uc.shop.filter((item) => !item.hidden).map((item) => { // hidden: still known to the server rules, just not listed in the shop
     const price = shopPrice(v, item), why = shopBlock(v, item);
     let desc;
     if (item.kind === "backpack") desc = nx === null ? "You own it: nothing is limited any more" : item.desc;
@@ -2992,6 +3010,76 @@ shopEl.addEventListener("click", (e) => {
   if (b.dataset.buy && !b.disabled) { send({ type: "action", action: { type: "buy_item", itemId: b.dataset.buy } }); sfxPickup(); }
 });
 { const sb = document.getElementById("shopBtn"); if (sb) sb.addEventListener("click", (e) => { e.stopPropagation(); toggleShop(); }); }
+// ── Backpack inventory panel (key I / the pack button in the HUD). Read-only view of the real game state (G.view, capacities from /backpack.js);
+// Eat / Drink / Medkit reuse triggerEat / triggerDrink / useMedkit, so nothing here has its own counts or rules. ──
+var packEl = document.createElement("div"); // var: the world reset (defined earlier in this file) may run before this line
+packEl.id = "pack";
+document.getElementById("app").appendChild(packEl);
+let packSig = "", packHint = "", packGearInfo = [];
+const PACK_ITEMS = [ // resources: count from the game state, limit from the backpack level
+  { res: "food", key: "food", icon: "\u{1F34E}", name: "Food", desc: "Wild fruit and rations. Eating restores hunger.", use: { label: "Eat [1]", fn: () => triggerEat() } },
+  { res: "water", key: "water", icon: "\u{1F4A7}", name: "Water", desc: "Fresh water. Drinking restores thirst.", use: { label: "Drink [2]", fn: () => triggerDrink() } },
+  { res: "wood", key: "wood", icon: "\u{1FAB5}", name: "Wood", desc: "Needed for shelters and for crafting a spear." },
+  { res: "stone", key: "stone", icon: "\u{1FAA8}", name: "Stone", desc: "Rough stone gathered on the island." },
+  { res: "medicine", key: "medkits", icon: "\u{1FA79}", name: "Medkit", desc: "Heals you when you are hurt.", use: { label: "Use [G]", fn: () => useMedkit() } },
+];
+const PACK_ACTIONS = [ // phones only: they replace the build / sit / craft / parts buttons on the game screen
+  { id: "build", icon: "🏕", name: "Build shelter", fn: () => triggerBuild() },
+  { id: "craft", icon: "🔨", name: "Craft spear", fn: () => triggerCraftSpear() },
+  { id: "sit", icon: "🪑", name: "Rest", fn: () => { G.sitting = !G.sitting; } },
+  { id: "parts", icon: "📋", name: "Vehicle parts", fn: () => { G.partsOpen = true; } },
+];
+function packGear(v) { // single items you carry (not counted): flare gun, spear, Bane, lights, shovel
+  const out = [];
+  if (v.hasGun) out.push({ icon: "\u{1F52B}", name: "Flare gun", desc: "Ammo: " + (v.ammo || 0) + ". Fires a flare." });
+  if (v.hasSpear) out.push({ icon: "\u{1F531}", name: "Spear", desc: "A crafted melee weapon." });
+  if (v.hasBane) out.push({ icon: "⚔️", name: "Warden's Bane", desc: "A weapon made to fight the Warden." });
+  if (v.hasTorch) out.push({ icon: "\u{1F526}", name: "Torch", desc: "A light. You can carry a torch or a flashlight, not both." });
+  if (v.hasFlashlight) out.push({ icon: "\u{1F4A1}", name: "Flashlight", desc: "A light for caves and the night." });
+  if (v.hasShovel) out.push({ icon: "⛏️", name: "Shovel", desc: "Digs up what is buried." });
+  return out;
+}
+function renderPack(v, force) {
+  const sig = [v.backpackLevel, v.food, v.water, v.wood, v.stone, v.medkits, v.ammo, v.hasGun, v.hasSpear, v.hasBane, v.hasTorch, v.hasFlashlight, v.hasShovel].join("|");
+  if (!force && sig === packSig) return;
+  packSig = sig;
+  const slots = PACK_ITEMS.map((it, i) => {
+    const n = Math.max(0, Math.floor(Number(v[it.key]) || 0)), cap = capacityOf(v, it.res), inf = cap === Infinity;
+    const cls = "pk-slot" + (n <= 0 ? " empty" : "") + (!inf && n >= cap ? " full" : "") + (it.use ? " use" : "");
+    return '<button type="button" class="' + cls + '" data-i="' + i + '"><span class="pk-ic">' + it.icon + '</span><span class="pk-nm">' + it.name + '</span><span class="pk-qty">' + n + "<i>/" + (inf ? "∞" : cap) + '</i></span><span class="pk-bar"><span style="width:' + (inf ? Math.min(100, n) : Math.min(100, n / cap * 100)) + '%"></span></span>' + (it.use ? '<span class="pk-use">' + (isTouch ? it.use.label.replace(/\s*\[[^\]]*\]$/, "") : it.use.label) + "</span>" : "") + "</button>";
+  }).join("");
+  const gear = packGear(v);
+  packGearInfo = gear;
+  const gearHtml = gear.length ? '<div class="pk-sec">Gear</div><div class="pk-grid">' + gear.map((g, i) => '<button type="button" class="pk-slot" data-g="' + i + '"><span class="pk-ic">' + g.icon + '</span><span class="pk-nm">' + g.name + "</span></button>").join("") + "</div>" : "";
+  const actionsHtml = isTouch ? '<div class="pk-sec">Actions</div><div class="pk-grid">' + PACK_ACTIONS.map((a) => '<button type="button" class="pk-slot use" data-act="' + a.id + '"><span class="pk-ic">' + a.icon + '</span><span class="pk-nm">' + a.name + "</span></button>").join("") + "</div>" : ""; // phones: the less used actions live here, not on the screen
+  packEl.innerHTML = '<div class="pk-box"><div class="pk-head"><div><h3>BACKPACK</h3><div class="pk-sub">' + (nextLevelOf(v) === null ? "Unlimited Backpack" : "Survival Pack") + '</div></div><button type="button" class="pk-x" data-close="1" aria-label="Close">✕</button></div>' +
+    '<div class="pk-sec">Supplies</div><div class="pk-grid">' + slots + "</div>" + gearHtml + actionsHtml +
+    '<div class="pk-info" id="pkInfo">' + (packHint || "Hover or tap an item to see what it is.") + '</div>' + (isTouch ? "" : '<div class="pk-foot">[I] or [Esc] to close</div>') + "</div>";
+}
+function packShowInfo(slot) {
+  const v = G.view; if (!v || !slot) return;
+  let html = "";
+  if (slot.dataset.i !== undefined) {
+    const it = PACK_ITEMS[+slot.dataset.i], n = Math.max(0, Math.floor(Number(v[it.key]) || 0)), cap = capacityOf(v, it.res);
+    html = "<b>" + it.name + "</b> — " + n + (cap === Infinity ? "" : " of " + cap) + ". " + it.desc;
+  } else if (slot.dataset.g !== undefined) { const g = packGearInfo[+slot.dataset.g]; if (g) html = "<b>" + g.name + "</b> — " + g.desc; }
+  packHint = html; const el = document.getElementById("pkInfo"); if (el && html) el.innerHTML = html;
+}
+function togglePack(force) {
+  const open = force !== undefined ? force : !G.packOpen;
+  if (open && (!G.view || !player || G.paused || G.escaping || G.view.gameOver || G.shopOpen || G.swapOpen)) return;
+  G.packOpen = open; packEl.style.display = open ? "flex" : "none";
+  if (open) { if (G.mapOpen) toggleBigMap(false); G.keys = {}; G.sprint = false; if (document.exitPointerLock) document.exitPointerLock(); packHint = ""; renderPack(G.view, true); }
+}
+packEl.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) { if (e.target === packEl) togglePack(false); return; }
+  if (b.dataset.close) return togglePack(false);
+  if (b.dataset.act) { const a = PACK_ACTIONS.find((x) => x.id === b.dataset.act); togglePack(false); if (a) a.fn(); return; } // an action closes the backpack, then does it
+  if (b.dataset.i !== undefined) { const it = PACK_ITEMS[+b.dataset.i]; packShowInfo(b); if (it.use) it.use.fn(); return; } // the panel redraws from the server view on the next update
+  packShowInfo(b);
+});
+packEl.addEventListener("mouseover", (e) => { const b = e.target.closest(".pk-slot"); if (b) packShowInfo(b); });
+{ const pb = document.getElementById("packBtn"); if (pb) pb.addEventListener("click", (e) => { e.stopPropagation(); togglePack(); }); }
 // Weapon / light carrying limits (BALANCE.backpack): returns why a pickup of this kind is refused right now, or null. "weapon" = flare gun, spear,
 // Warden's Bane; "light" = torch, flashlight. The Unlimited Backpack lifts the weapon limit; you can only ever carry one light.
 const CARRY_DEFS = {
@@ -3060,6 +3148,8 @@ function updateBackpackHud(v) {
   if (G.swapOpen && (v.gameOver || G.paused || G.escaping)) closeSwap();
   if (G.shopOpen && (v.gameOver || G.paused || G.escaping)) toggleShop(false); // never leave the shop on top of the end screen / pause menu
   if (G.shopOpen) renderShop(v);
+  if (G.packOpen && (v.gameOver || G.paused || G.escaping)) togglePack(false); // never leave the pack on top of the end screen / pause menu
+  if (G.packOpen) renderPack(v);
   for (const [id, key, res] of [["inv-wood", "wood", "wood"], ["inv-food", "food", "food"], ["inv-water", "water", "water"], ["inv-medkit", "medkits", "medicine"]]) {
     const el = document.getElementById(id); if (!el) continue;
     const n = v[key] || 0, cap = capacityOf(v, res), text = String(n); // the limit is enforced silently; only the count is shown (amber when at the limit)
@@ -3280,12 +3370,12 @@ function tutorialState(v) {
     hint = nearType === "wood" ? tap + " " + key.E + " to gather wood" : ""; // : "Walk to the glowing " + woodName + " to gather wood";
   } else if (!T.drank) {
     emph = "water";
-    if (v.water >= DRINK_NEED) hint = tap + " " + key[2] + " to drink";
+    if (v.water >= DRINK_NEED) hint = isTouch ? "Open your backpack and tap Drink" : tap + " " + key[2] + " to drink";
     else if (nearType === "water") hint = tap + " " + key.E + " to collect water (" + v.water + "/" + DRINK_NEED + ")";
     else hint = ""; // "Walk to the blue glow and collect water (" + v.water + "/" + DRINK_NEED + ") — creatures guard it!";
   } else if (!T.ate) {
     emph = "food";
-    if (v.food >= EAT_NEED) hint = tap + " " + key[1] + " to eat";
+    if (v.food >= EAT_NEED) hint = isTouch ? "Open your backpack and tap Eat" : tap + " " + key[1] + " to eat";
     else if (nearType === "food") hint = tap + " " + key.E + " to gather food (" + v.food + "/" + EAT_NEED + ")";
     else hint = ""; // "Walk to the red glow and gather food (" + v.food + "/" + EAT_NEED + ")";
   } else if (v.shelters.length === 0) {
@@ -3333,7 +3423,8 @@ function updateTutorial(dt, now) {
   objEl.style.display = "block";
 
   const st = allDone ? { hint: "", emph: null } : tutorialState(v);
-  if (st.hint) { hintEl.textContent = st.hint; hintEl.style.display = "block"; } else hintEl.style.display = "none";
+  let hintText = st.hint;
+  if (hintText) { hintEl.textContent = hintText; hintEl.style.display = "block"; } else hintEl.style.display = "none";
 
   // markers: re-target a few times a second, animate every frame
   if (now - T.scanAt > 300) {
@@ -3864,7 +3955,8 @@ function updateHud() {
   updatePartsPanel();
   if (isTouch) {
     const show = (id, on) => document.getElementById(id).classList.toggle("hidden", !on), nw = ownedWeapons(v).length;
-    show("btnFire", v.hasGun || v.hasSpear || G.hasBane);
+    const armed = !!(v.hasGun || v.hasSpear || G.hasBane);
+    show("btnFire", armed); show("btnCraft", !armed); // the tool button: attack when armed, otherwise craft a spear
     show("btnFlash", !!G.hasFlashlight); show("btnTorch", !!G.hasTorch); show("btnMed", (v.medkits || 0) > 0);
     show("btnSwitch", nw > 1); show("btnHolster", nw > 0);
   }
@@ -3882,7 +3974,8 @@ function updateHud() {
   else if (!v.isNight && v.nightIn > 0 && v.nightIn <= B.time.duskWarnSecs) {
     banner.textContent = "\u{1F305} Night falls in " + Math.ceil(v.nightIn) + "s \u2014 " + (v.shelters.length ? "get to your shelter!" : "build a shelter!");
     banner.className = "hud warn"; banner.style.display = "block";
-    if (G.duskWarnDay !== v.day) { G.duskWarnDay = v.day; showHint("Dusk is coming \u2014 night falls in " + Math.ceil(v.nightIn) + "s"); }
+    if (G.duskWarnDay !== v.day) { G.duskWarnDay = v.day; G.duskBannerAt = performance.now(); if (!isTouch) showHint("Dusk is coming \u2014 night falls in " + Math.ceil(v.nightIn) + "s"); }
+    if (isTouch && performance.now() - (G.duskBannerAt || 0) > 7000) banner.style.display = "none"; // phones: the dusk notice lasts a few seconds, it is not a permanent banner
   }
   else { banner.style.display = "none"; }
 
@@ -4115,6 +4208,11 @@ function updateMinimap() {
   ctx.beginPath(); ctx.arc(80, 80, 76, 0, Math.PI * 2); ctx.clip();
   ctx.fillStyle = "rgba(10,14,10,0.55)";
   ctx.fillRect(0, 0, 160, 160);
+  if (!G.inCave && bigTerrain) { // the real ground (forest floor, canopy, water) around you, darkened a little so the icons stay readable
+    const half2 = 75 * MAP_S, sw = (2 * MM_RANGE) * bigTerrain.width / (2 * half2), sx = (player.position.x / (2 * half2) + 0.5) * bigTerrain.width - sw / 2, sy = (player.position.z / (2 * half2) + 0.5) * bigTerrain.width - sw / 2;
+    ctx.drawImage(bigTerrain, sx, sy, sw, sw, 80 - MM_R, 80 - MM_R, MM_R * 2, MM_R * 2);
+    ctx.fillStyle = "rgba(6,12,6,0.14)"; ctx.fillRect(0, 0, 160, 160);
+  }
   ctx.strokeStyle = "rgba(255,255,255,0.08)"; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(80, 80, MM_R / 2, 0, Math.PI * 2); ctx.moveTo(4, 80); ctx.lineTo(156, 80); ctx.moveTo(80, 4); ctx.lineTo(80, 156); ctx.stroke();
   const scale = MM_R / MM_RANGE, px = player.position.x, pz = player.position.z, placed = []; // placed: label boxes already drawn (no two names on top of each other)
@@ -4124,7 +4222,7 @@ function updateMinimap() {
     const len = Math.hypot(dx, dz);
     if (len > MM_R) { if (!pin) return; dx = (dx / len) * MM_R; dz = (dz / len) * MM_R; }
     drawIcon(ctx, kind, 80 + dx, 80 + dz, s);
-    if (label) { // names are only for places (areas, the vehicle), never for food / water / weapons
+    if (label && !isTouch) { // names are only for places (areas, the vehicle), never for food / water / weapons
       ctx.font = "bold 9px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineWidth = 2.5; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#f6edcf";
       const hw = ctx.measureText(label).width / 2;
       for (const off of [s + 1, -s - 11, s + 11, -s - 21]) { // under the icon, above it, then further away; skipped when there is no room
@@ -4896,8 +4994,10 @@ function triggerAttack() {
 window.addEventListener("keydown", (e) => {
   if (G.codeOpen) return;
   if (G.swapOpen) { if (e.key === "Escape") { e.preventDefault(); closeSwap(); } return; } // the swap panel swallows the game keys too
+  if (G.packOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "i") { e.preventDefault(); togglePack(false); } return; } // the backpack panel swallows the game keys too
   if (G.shopOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "u") { e.preventDefault(); toggleShop(false); } return; } // the shop swallows the game keys while it is open
   if (e.key.toLowerCase() === "u" && !e.repeat && started && !G.paused) { toggleShop(true); return; }
+  if (e.key.toLowerCase() === "i" && !e.repeat && started && !G.paused) { togglePack(true); return; }
   G.keys[e.key.toLowerCase()] = true;
   if (e.key === "Shift") G.sprint = true;
   if (e.key.toLowerCase() === "e") triggerInteract();
@@ -5041,11 +5141,32 @@ document.getElementById("backFromInstructions").addEventListener("click", () => 
 document.getElementById("btnPauseHowTo").addEventListener("click", () => showScreen("screen-instructions"));
 document.getElementById("backFromStory").addEventListener("click", () => showScreen("screen-menu"));
 document.getElementById("menuSettings").addEventListener("click", () => showScreen("screen-settings"));
+// Full screen (phones / tablets): hides the browser bars. Android Chrome and iPad can do it from a button; an iPhone cannot, there the game has to be
+// added to the Home Screen (the manifest and the apple meta tags in index.html make that launch full screen).
+{
+  const btn = document.getElementById("fsBtn"), label = document.getElementById("fsLabel"), tip = document.getElementById("fsTip");
+  const root = document.documentElement, canFs = !!(root.requestFullscreen || root.webkitRequestFullscreen);
+  const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const standalone = () => window.navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches);
+  const sync = () => { if (label) label.textContent = isFs() ? "Exit full screen" : "Full screen"; if (btn && standalone()) btn.style.display = "none"; };
+  let tipTimer = 0;
+  const showTip = (text) => { if (!tip) return; tip.textContent = text; tip.classList.add("show"); clearTimeout(tipTimer); tipTimer = setTimeout(() => tip.classList.remove("show"), 9000); };
+  if (btn) btn.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (isFs()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+    if (!canFs) { showTip("To play full screen on iPhone: tap the Share button in Safari, choose Add to Home Screen, then open Castaway Isle from the new icon."); return; }
+    try { await (root.requestFullscreen ? root.requestFullscreen({ navigationUI: "hide" }) : root.webkitRequestFullscreen()); }
+    catch { showTip("Your browser did not allow full screen. Try the browser menu: Add to Home screen."); return; }
+    try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock("landscape"); } catch { /* not allowed on this device: the player can still rotate it */ }
+  });
+  document.addEventListener("fullscreenchange", sync); document.addEventListener("webkitfullscreenchange", sync); sync();
+}
 function openPauseMenu() {
   if (!started || G.escaping || (G.view && G.view.gameOver)) return;
   G.paused = true;
   document.getElementById("overlay").classList.remove("hidden");
   document.getElementById("app").classList.remove("playing");
+  const skipBtn = document.getElementById("btnPauseSkipTut"); if (skipBtn) skipBtn.style.display = isTouch && T.active ? "" : "none"; // phones: the tutorial can be skipped from here
   showScreen("screen-pause");
 }
 function closePauseMenu() {
@@ -5079,6 +5200,7 @@ document.getElementById("btnQuitToMenu").addEventListener("click", () => {
 });
 document.getElementById("backFromSettings").addEventListener("click", () => showScreen("screen-menu"));
 document.getElementById("tutSkip").addEventListener("click", () => endTutorial(true));
+{ const b = document.getElementById("btnPauseSkipTut"); if (b) b.addEventListener("click", () => { endTutorial(true); closePauseMenu(); }); }
 document.getElementById("tutOn").addEventListener("click", () => { T.enabled = true; saveTutorialPref(true); syncTutorialToggle(); });
 document.getElementById("tutOff").addEventListener("click", () => { T.enabled = false; saveTutorialPref(false); syncTutorialToggle(); if (T.active) endTutorial(false); });
 syncTutorialToggle();
@@ -5359,6 +5481,16 @@ function buildMenuScene() {
   const dg = new THREE.BufferGeometry(); dg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   menu.dust = new THREE.Points(dg, new THREE.PointsMaterial({ size: 0.16, map: makeDotTexture(), color: 0xffd79a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
   sc.add(menu.dust);
+  // a wrecked ship out on the water and a jagged mountain behind it (as in the key art)
+  { const hullM = new THREE.MeshStandardMaterial({ color: 0x2c241c, roughness: 1, flatShading: true }), woodM = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1, flatShading: true });
+    const ship = new THREE.Group(); ship.position.set(-2, -0.4, -62); ship.rotation.set(0.05, 0.55, 0.32); ship.scale.setScalar(0.85); sc.add(ship);
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(11, 2.4, 3.4), hullM); hull.position.y = 1; ship.add(hull);
+    const bow = new THREE.Mesh(new THREE.ConeGeometry(1.9, 4, 4), hullM); bow.rotation.set(0, Math.PI / 4, -Math.PI / 2); bow.position.set(7.2, 1.1, 0); bow.scale.set(1, 1, 0.8); ship.add(bow);
+    for (const [x, h, lean] of [[-1.5, 8, 0.12], [2.4, 5.5, -0.4]]) { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, h, 5), woodM); m.position.set(x, 2 + h / 2 - 0.4, 0); m.rotation.z = lean; ship.add(m); }
+    const sail = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 4.2), new THREE.MeshStandardMaterial({ color: 0x6b5f4c, roughness: 1, side: THREE.DoubleSide })); sail.position.set(-1.1, 6.2, 0.1); sail.rotation.set(0.1, 0.3, 0.15); ship.add(sail);
+    const peak = new THREE.MeshStandardMaterial({ color: 0x5c5a66, roughness: 1, flatShading: true });
+    for (const [x, z, r, h] of [[-30, -150, 20, 44], [-12, -158, 14, 62], [-46, -146, 16, 30], [-20, -144, 10, 34]]) { const p = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), peak); p.position.set(x, h / 2 - 1, z); p.rotation.y = x; sc.add(p); }
+  }
   addMenuProps();
   menu.cam.position.set(0, 1.7, 10);
   menu.ready = true;
@@ -5413,14 +5545,21 @@ function layoutMenu() {
   const xOff = portrait ? Math.max(0.9, halfW * 0.5) : Math.min(4.4, Math.max(1.6, halfW * 0.62));
   const s = portrait ? Math.min(1, aspect * 1.7) : 1;
   for (const c of menu.chars) {
+    if (!portrait) { // wide: the title block is on the left, so both castaways stand on the right by the sunset (the man in front, the woman behind him), looking out to sea
+      const man = c.userData.side > 0;
+      c.userData.baseX = halfW * (man ? 0.4 : 0.72); c.userData.s = man ? 1 : 0.92;
+      c.position.set(c.userData.baseX, 0, man ? 0.8 : -1.5); c.rotation.y = -0.42;
+      continue;
+    }
     c.userData.baseX = c.userData.side * xOff;
     c.userData.s = s;
-    c.position.set(c.userData.baseX, 0, portrait ? 1.5 : 0);
+    c.position.set(c.userData.baseX, 0, 1.5);
     c.rotation.y = -c.userData.side * 0.42;
   }
   if (menu.propsL) { // campfire camp at the left edge, chest + lantern at the right edge (closer to the camera than the castaways)
     const halfAt = Math.tan((menu.cam.fov * Math.PI) / 360) * 7 * aspect, X = portrait ? halfAt * 0.55 : halfAt * 0.9;
-    menu.propsL.position.set(-X, 0, 3); menu.propsR.position.set(X, 0, 2.6);
+    if (portrait) menu.propsL.position.set(-X, 0, 3); else menu.propsL.position.set(halfW * 1.12, 0, -3.5); // wide: the campfire camp moves to the right, behind the woman
+    menu.propsR.position.set(X, 0, 2.6);
     menu.propsL.visible = menu.propsR.visible = !portrait || aspect > 0.7;
   }
   menu.camY = portrait ? 2.9 : 2.0;
@@ -5474,6 +5613,7 @@ function setMenuMode(on) {
   G.menuMode = on;
   if (on) { resetWarden(); resetWardenStory(); resetTorch(); }
   app.classList.toggle("menu-bg", on);
+  if (on) { partsPanel.style.display = "none"; partsPanelKey = ""; G.partsOpen = false; } // the vehicle-parts list lives outside #app and the HUD update does not run on the menu screens: hide it here, or it stays on top of the menu after you leave a game
   if (!on) renderer.domElement.style.opacity = "1";
 }
 renderer.domElement.style.opacity = "0"; // no black WebGL flash: the CSS sunset shows until the first menu frame
@@ -5494,12 +5634,12 @@ function menuLoop() { // runs until the first game starts; animate() takes over 
 const PERF = { slow: 0, ignoreUntil: 0 };
 document.addEventListener("visibilitychange", () => { PERF.ignoreUntil = performance.now() + 2000; PERF.slow = 0; }); // the first frames after a hidden tab are always long
 function watchFrameTime(rawMs, now) {
-  if (document.hidden || loadingBusy || G.paused || now < PERF.ignoreUntil || !polish) return;
+  if (document.hidden || window.__noWatch || loadingBusy || G.paused || now < PERF.ignoreUntil || !polish) return; // window.__noWatch: set by test tooling only
   if (rawMs > 70) PERF.slow += Math.min(rawMs, 1500); else PERF.slow = Math.max(0, PERF.slow - 40);
   if (PERF.slow < 5000) return;
   PERF.slow = 0; PERF.ignoreUntil = now + 3000; // let the new level settle before judging again
   const order = ["high", "medium", "low"], at = order.indexOf(polish.level);
-  if (at >= 0 && at < order.length - 1) { polish.setQuality(order[at + 1]); showHint("Graphics lowered to keep the game smooth (Settings > Graphics)."); }
+  if (at >= 0 && at < order.length - 1) { polish.setQuality(order[at + 1], true); showHint("Graphics lowered to keep the game smooth (Settings > Graphics)."); }
 }
 function animate() {
   requestAnimationFrame(animate);
@@ -5535,6 +5675,7 @@ function animate() {
   updateWardenStory(dt); updateWarden(dt); // the Warden's signs / escape scene, then the Warden itself (it only waits outside a cave you are in)
   updateTorch(dt);
   updateSeaRoute(dt);
+  if (player) updateNearPlants(player.position.x, player.position.z, !G.inCave); // real grass tufts and ferns around you (forest)
   updateCaves(dt);
   if (!G.inCave) { updateHuts(); updateZones(); }
   updateKnockbacks(dt);

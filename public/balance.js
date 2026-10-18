@@ -94,7 +94,7 @@ export const BALANCE = {
     // of `resource` (a limit name from BALANCE.backpack.levels) for `price` UC; it is only sold if all of it fits in the backpack. Placeholder prices.
     shop: [
       { id: "backpack", kind: "backpack", name: "Unlimited Backpack", desc: "No limit on food, water, wood and medicine, and carry as many weapons as you find.", icon: "\u{1F392}" },
-      { id: "medkit", kind: "resource", resource: "medicine", qty: 1, price: 25, name: "Medkit", icon: "\u{1FA79}" },
+      { id: "medkit", kind: "resource", resource: "medicine", qty: 1, price: 25, name: "Medkit", hidden: true, icon: "\u{1FA79}" },
     ],
     packs: [],               // future UC packs for sale, e.g. { id: "uc_60", uc: 60, priceUsd: 0.99 }: filled in when payments are set up
   },
@@ -145,7 +145,7 @@ export const BALANCE = {
     eye: { patrol: 0.9, hidden: 0, alert: 1.3, stalk: 1.5, windup: 2.4, strike: 2.6, cooldown: 0.9, nightMult: 1.35, spriteSize: 0.15, fadeRate: 5, size: 0.075 },
     eyeColor: { calm: [1.0, 0.5, 0.08], hunting: [1.0, 0.03, 0.02], redRate: 4 }, // dim amber while it patrols, burning red the moment it has noticed you
     arms: { left: 1.32, right: 1.05, claw: 1.25 }, // length multipliers: the arms are long and uneven, the hands nearly drag
-    aura: { count: 7, size: 5.2, opacity: 0.55, orbitSecs: 16, groundSize: 7.5, groundOpacity: 0.5 }, // dark fog around it
+    aura: { count: 7, size: 5.2, opacity: 0.22, orbitSecs: 16, groundSize: 7.5, groundOpacity: 0.5 }, // dark fog around it
     dust: { count: 40, ratePerSec: 26, life: 1.2, size: 0.6, color: 0x7a6548, rise: 0.9, spread: 1.1 }, // kicked up by its feet while it walks
     fear: {
       heartbeatRange: 30, bpmFar: 54, bpmNear: 132, heartbeatGain: 0.4,  // lub-dub heartbeat from 30 m, faster and louder as it closes in
@@ -235,7 +235,7 @@ export const BALANCE = {
       torch: "Torch found! It lights the night \u2014 but the Warden can see the light too.",
     },
   },
-  zones: {                   // fixed areas on both islands (public/zones.js). a = angle in degrees (x = cos a, z = sin a), r = distance from the island centre in unscaled metres (multiplied by map.scale). The player always starts at (10, 18).
+  zones: {                   // fixed areas on both islands (public/terrain.js). a = angle in degrees (x = cos a, z = sin a), r = distance from the island centre in unscaled metres (multiplied by map.scale). The player always starts at (10, 18).
     pad: { radius: 12, blend: 8 }, // ground is levelled to the area centre height within radius, then blends back over blend metres
     cliff: { radius: 11, height: 7.5, edge: 4, ramp: 26, rampWidth: 0.6, steepBlock: 1.9 }, // a plateau with a steep face everywhere except one long gentle ramp; slopes steeper than steepBlock stop the player
     maps: {
