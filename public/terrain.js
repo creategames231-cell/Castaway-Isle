@@ -3482,61 +3482,92 @@ function moundGeometry(THREE) { // a lumpy dome: weathered rock low down and on 
     for (let v = 0; v < 3; v++) {
       const x = sp.getX(t + v), y = sp.getY(t + v), z = sp.getZ(t + v), k = 1 + 0.1 * Math.sin(x * 3.3 + z * 2.1) * Math.cos(y * 2.7 + x) + 0.06 * Math.sin((x - z) * 6.3 + y * 3), yy = Math.max(y * k, -0.08);
       tv[v] = [x * k, yy, z * k]; cx += x * k * SX; cy += yy * SY + CY; cz += z * k * SZ + CZ;
-      const top = sm(0.1, 0.45, y + 0.14 * Math.sin(x * 5.1) * Math.cos(z * 4.3)), patch = 0.5 + 0.5 * Math.sin(x * 9.1 + z * 7.3) * Math.cos(y * 8.7 - x * 3.1), rk = 0.34 + 0.08 * patch;
-      tc[v] = [rk * (1 - top) + 0.16 * top * (0.8 + 0.4 * patch), rk * 0.98 * (1 - top) + (0.27 + 0.1 * patch) * top, rk * 0.88 * (1 - top) + 0.1 * top];
+      const top = sm(0.1, 0.45, y + 0.14 * Math.sin(x * 5.1) * Math.cos(z * 4.3)), patch = 0.5 + 0.5 * Math.sin(x * 9.1 + z * 7.3) * Math.cos(y * 8.7 - x * 3.1), rk = 0.62 + 0.1 * patch; // (multiplied with the rock texture, when it is loaded)
+      tc[v] = [rk * (1 - top) + 0.34 * top * (0.8 + 0.4 * patch), rk * 0.98 * (1 - top) + (0.56 + 0.12 * patch) * top, rk * 0.9 * (1 - top) + 0.24 * top];
     }
     cx /= 3; cy /= 3; cz /= 3;
     if (cz > -3.4 && Math.abs(cx) < 2.4 && cy > -0.25 && cy < 1.9 + Math.sqrt(Math.max(0, 2.4 * 2.4 - cx * cx))) continue; // inside the arch: no hill here
     for (let v = 0; v < 3; v++) { pos.push(tv[v][0], tv[v][1], tv[v][2]); col.push(tc[v][0], tc[v][1], tc[v][2]); }
   }
-  const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals(); return geo;
+  const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  const uv = []; for (let i = 0; i < pos.length; i += 3) uv.push(pos[i] * 1.75 + pos[i + 2] * 0.55, pos[i + 1] * 1.1 + pos[i + 2] * 0.75); // a simple projection so the rock texture can cover it
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); geo.computeVertexNormals(); return geo;
+}
+// Real stone for the cave mounds: two photoscanned rock formations (rock_face_01 / 02) and a mossy rock texture, both from Poly Haven (CC0), loaded by client.js (TLZ.caveAssets).
+// Without them (not loaded yet) the mound falls back to the plain lumpy rocks, so a cave is never missing.
+function caveStone(THREE) { // a mossy photo-textured material for the lumpy rocks and boulders (one per world, disposed with the zones)
+  if (ZN.caveStone) return ZN.caveStone;
+  const T = TLZ.caveAssets && TLZ.caveAssets.tex; if (!T) return null;
+  const m = new THREE.MeshStandardMaterial({ map: T.rock.map, normalMap: T.rock.nor, roughnessMap: T.rock.rough, roughness: 1, color: 0xdfe8cc }); ZN.res.mat.push(m); ZN.caveStone = m; return m;
+}
+const FACE_CENTRE = { rock_face_01: [0.35, -1.55], rock_face_02: [-0.9, -0.12] }; // x / z middle of each formation's footprint (model units)
+function placeFace(g, name, scale, cx, cz, ry, y) { // a clone of a real rock formation, standing with the middle of its footprint at (cx, cz) in the cave's frame
+  const src = TLZ.caveAssets && TLZ.caveAssets.faces[name]; if (!src) return null;
+  const o = src.clone(true), c = FACE_CENTRE[name], ox = c[0] * scale, oz = c[1] * scale, cs = Math.cos(ry), sn = Math.sin(ry);
+  o.scale.setScalar(scale); o.rotation.y = ry; o.position.set(cx - (ox * cs + oz * sn), y || -0.03 * scale, cz - (-ox * sn + oz * cs)); g.add(o); return o;
 }
 // opts: { noHill: true } leaves the hill out (the cliff cave: the cliff is the hill)
 function caveFacade(K, g, R, opts) {
-  const { THREE, box, cyl } = K, o = opts || {};
+  const { THREE, box, cyl } = K, o = opts || {}, stone = caveStone(THREE);
   const rockA = [0x9a9486, 0x8b8678, 0x8a9272, 0x7a8466, 0xa49e8f].map((c) => K.mat(c, 1, 0, { flatShading: true })), mossM = [0x5f8f3a, 0x4f7a32, 0x6fa043].map((c) => K.mat(c, 1, 0, { flatShading: true }));
   const vineM = K.mat(0x4a7a30, 1, 0, { side: THREE.DoubleSide }), fernM = K.mat(0x4b7d2c, 1, 0, { side: THREE.DoubleSide }), fern2 = K.mat(0x5f9a38, 1, 0, { side: THREE.DoubleSide }), rootM = K.mat(0x4a3622, 1);
   const lumpy = K.geo("sboulder", () => lumpyBoulder(THREE));
   const rock = (m, r, x, y, z, sx = 1, sy = 1, sz = 1) => K.put(g, lumpy, m, x, y, z, R() * 0.5, R() * 6, R() * 0.5, r * sx, r * sy, r * sz);
-  // the hill itself, vertex-coloured: moss and grass on top, rock lower down
-  if (!o.noHill) { const hill = K.put(g, K.geo("cmound", () => moundGeometry(THREE)), K.mat(0xffffff, 1, 0, { vertexColors: true }), 0, -0.1, -4.4, 0, 0, 0, 8.4, 5.6, 5.6); hill.castShadow = false; }
-  // arch stones and big flank rocks, each with a moss cap (the weathered stacked look of the reference)
-  const arch = [];
-  for (let a = 18; a <= 162; a += 18) { const rad = a * Math.PI / 180; arch.push([Math.cos(rad) * 2.75, 1.9 + Math.sin(rad) * 2.45, -0.15, 0.62 + R() * 0.2]); }
-  for (const [x, y, z, r] of arch) rock(rockA[(R() * 5) | 0], r, x, y, z, 1.05, 0.95, 1);
-  for (const sg of [-1, 1]) for (const [x, y, z, r] of [[3.9, 1.1, -0.4, 1.4], [5.1, 1.0, -0.8, 1.7], [4.4, 2.6, -0.9, 1.5], [6.3, 1.4, -1.6, 1.5], [3.6, 4.0, -1.5, 1.3], [5.4, 3.0, -1.7, 1.4], [7.2, 1.0, -2.2, 1.3]]) {
-    const xx = sg * (x + (R() - 0.5) * 0.4); rock(rockA[(R() * 5) | 0], r, xx, y, z, 1, 0.92, 1.05); if (y > 1.2 || R() < 0.8) rock(mossM[(R() * 3) | 0], r * 0.7, xx + (R() - 0.5) * 0.4, y + r * 0.7, z, 1.2, 0.34, 1.2);
+  const pick = () => stone || rockA[(R() * 5) | 0];
+  // the hill behind everything (vertex-coloured, moss on top, the arch cut out of its front): it also closes every gap, so you never see sky or sea through the rocks
+  if (!o.noHill) {
+    if (!ZN.hillMat) { const T = TLZ.caveAssets && TLZ.caveAssets.tex; ZN.hillMat = T ? new THREE.MeshStandardMaterial({ map: T.rock.map, normalMap: T.rock.nor, roughnessMap: T.rock.rough, roughness: 1, vertexColors: true }) : new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: true }); ZN.res.mat.push(ZN.hillMat); }
+    const hill = K.put(g, K.geo("cmound", () => moundGeometry(THREE)), ZN.hillMat, 0, -0.1, -5.2, 0, 0, 0, 10.5, 6.6, 6.6); hill.castShadow = false;
   }
-  rock(rockA[1], 1.9, 0, 5.3, -1.3, 1.9, 0.75, 1); rock(mossM[1], 1.3, 0, 6.0, -1.3, 1.8, 0.3, 1); for (const [x, y] of [[-1.8, 5.8], [1.9, 5.7]]) rock(mossM[(R() * 3) | 0], 1.0, x, y, -1.6, 1.2, 0.35, 1);
-  // the dark arch (rounded top) in front of the hill
+  // real rock formations: a wall on each side of the arch, a heavy brow above it, and a mass behind
+  const real = !!(TLZ.caveAssets && TLZ.caveAssets.faces.rock_face_01 && TLZ.caveAssets.faces.rock_face_02);
+  if (real) {
+    placeFace(g, "rock_face_01", 1.5, -6.1, -1.7, 0.15); placeFace(g, "rock_face_02", 2.3, 5.9, -1.3, -0.25);
+    placeFace(g, "rock_face_02", 1.55, 0, -1.9, 0.6, 3.75);
+    if (!o.noHill) { placeFace(g, "rock_face_01", 2.1, 0, -6.4, 0.4); placeFace(g, "rock_face_01", 1.2, -8.6, -3.6, -0.6); placeFace(g, "rock_face_02", 1.9, 8.4, -3.8, 0.9); }
+  }
+  // arch stones and flank rocks (textured with the same mossy rock), each with a moss cap: the stacked, weathered look
+  for (let a = 18; a <= 162; a += 18) { const rad = a * Math.PI / 180; rock(pick(), 0.62 + R() * 0.2, Math.cos(rad) * 2.75, 1.9 + Math.sin(rad) * 2.45, -0.15, 1.05, 0.95, 1); }
+  for (const sg of [-1, 1]) for (const [x, y, z, r] of (real ? [[3.1, 0.7, 0.3, 0.9], [3.5, 1.9, 0.0, 0.8], [3.9, 3.1, -0.3, 0.8]] : [[3.9, 1.1, -0.4, 1.4], [5.1, 1.0, -0.8, 1.7], [4.4, 2.6, -0.9, 1.5], [6.3, 1.4, -1.6, 1.5], [3.6, 4.0, -1.5, 1.3], [5.4, 3.0, -1.7, 1.4], [7.2, 1.0, -2.2, 1.3]])) {
+    const xx = sg * (x + (R() - 0.5) * 0.3); rock(pick(), r, xx, y, z, 1, 0.92, 1.05); if (y > 1.2 || R() < 0.8) rock(mossM[(R() * 3) | 0], r * 0.7, xx + (R() - 0.5) * 0.4, y + r * 0.7, z, 1.2, 0.34, 1.2);
+  }
+  if (!real) { rock(pick(), 1.9, 0, 5.3, -1.3, 1.9, 0.75, 1); rock(mossM[1], 1.3, 0, 6.0, -1.3, 1.8, 0.3, 1); for (const [x, y] of [[-1.8, 5.8], [1.9, 5.7]]) rock(mossM[(R() * 3) | 0], 1.0, x, y, -1.6, 1.2, 0.35, 1); }
+  else for (const [x, y, z, s] of [[-5.5, 4.6, -1.7, 1.3], [5.8, 5.0, -1.4, 1.5], [0, 7.0, -2.0, 1.6], [-2.4, 6.2, -2.2, 1.0], [2.6, 6.4, -2.3, 1.1], [-7.4, 3.6, -2.4, 1.2], [7.6, 3.9, -2.5, 1.2]]) rock(mossM[(R() * 3) | 0], s, x, y, z, 1.2, 0.3, 1.2); // moss on top of the formations
+  // the dark arch cut into the front: a flat arch-shaped plane, and an arch-shaped tunnel behind it
   const sh = new THREE.Shape(); sh.moveTo(-2.2, 0); sh.lineTo(-2.2, 1.9); sh.absarc(0, 1.9, 2.2, Math.PI, 0, true); sh.lineTo(2.2, 0); sh.lineTo(-2.2, 0);
   const archM = new THREE.Mesh(K.geo("carch", () => new THREE.ShapeGeometry(sh, 16)), K.basic(0x020202)); archM.position.set(0, 0, -0.4); g.add(archM);
-  const tunnel = new THREE.Mesh(K.geo("ctunnel", () => new THREE.ExtrudeGeometry(sh, { depth: 3, bevelEnabled: false, curveSegments: 16 })), K.basic(0x030303)); tunnel.position.set(0, 0, -3.4); g.add(tunnel); // the dark behind it, arch-shaped: a deep hole whichever way you look in
-  // growth: ferns and big leaves around the foot, vines and moss hanging off the arch and the hill
+  const tunnel = new THREE.Mesh(K.geo("ctunnel", () => new THREE.ExtrudeGeometry(sh, { depth: 3, bevelEnabled: false, curveSegments: 16 })), K.basic(0x030303)); tunnel.position.set(0, 0, -3.4); g.add(tunnel); // the dark behind it
+  // growth: ferns and big leaves around the foot, vines and moss hanging off the arch and the rocks
   const vines = [];
   for (let i = 0; i < 18; i++) { const x = -3.2 + R() * 6.4, len = 0.9 + R() * 2.0, v = cyl(g, 0.015, 0.04, len, vineM, x, 4.7 - len / 2 - R() * 0.4, 0.2 + R() * 1.0, 0, 0, 0, 5); vines.push(v); }
-  for (let i = 0; i < 8; i++) { const x = -3.8 + R() * 7.6, y = 1 + R() * 3.4; cyl(g, 0.05, 0.1, 0.8 + R() * 0.8, rootM, x, y, 0.5 + R() * 0.6, R() * 0.5, R() * 3, 0.5 + R() * 1.2, 5); }
-  for (let c = 0; c < 16; c++) { // a fern: fronds fanning out from one point, low
+  for (let i = 0; i < 6; i++) { const x = -3.8 + R() * 7.6, y = 1 + R() * 3.4; cyl(g, 0.05, 0.1, 0.8 + R() * 0.8, rootM, x, y, 0.5 + R() * 0.6, R() * 0.5, R() * 3, 0.5 + R() * 1.2, 5); }
+  for (let c = 0; c < 18; c++) { // a fern: fronds fanning out from one point, low
     const a0 = R() * Math.PI * 2, rr = 3.2 + R() * 5.5, cx = Math.cos(a0) * rr, cz = Math.sin(a0) * rr * 0.55 + 0.8, n = 6 + ((R() * 4) | 0), mat = R() < 0.5 ? fernM : fern2;
     for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + R(), tilt = 0.9 + R() * 0.5; cyl(g, 0.0, 0.1, 1.1 + R() * 0.7, mat, cx + Math.cos(a) * 0.35, 0.45, cz + Math.sin(a) * 0.35, Math.sin(a) * tilt, 0, -Math.cos(a) * tilt, 4); }
   }
-  for (let i = 0; i < 14; i++) { const x = -7 + R() * 14, z = -0.6 + R() * 2.4, lf = K.plane(g, 0.55 + R() * 0.4, 1.0 + R() * 0.7, R() < 0.5 ? fernM : fern2, x, 0.6, z, -0.5 - R() * 0.7, R() * 6.28, 0); void lf; }
-  // the muddy track out of the arch, with puddles: soft-edged patches painted from a radial gradient, so there is no hard outline
-  const soft = (hex, alpha) => K.geo("csoft" + hex + alpha, () => { const cv = document.createElement("canvas"); cv.width = cv.height = 64; const x = cv.getContext("2d"), gr = x.createRadialGradient(32, 32, 2, 32, 32, 31), rgb = ((hex >> 16) & 255) + "," + ((hex >> 8) & 255) + "," + (hex & 255); gr.addColorStop(0, "rgba(" + rgb + "," + alpha + ")"); gr.addColorStop(0.55, "rgba(" + rgb + "," + alpha * 0.85 + ")"); gr.addColorStop(1, "rgba(" + rgb + ",0)"); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t; });
-  const patch = (hex, alpha, x, z, sx, sz, rough, rot) => { const mat = new THREE.MeshStandardMaterial({ map: soft(hex, alpha), transparent: true, depthWrite: false, roughness: rough, metalness: rough < 0.3 ? 0.25 : 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); const m = new THREE.Mesh(K.geo("cpatch", () => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), mat); m.position.set(x, 0.045, z); m.rotation.y = rot || 0; m.scale.set(sx, 1, sz); m.renderOrder = 1; g.add(m); };
-  patch(0x5c4a34, 0.95, 0, 5.2, 5.4, 11, 1, 0); patch(0x4a3a28, 0.7, 0.3, 3.4, 4.2, 4.2, 1, 0.5); patch(0x6b5a40, 0.8, -0.6, 8.8, 4, 5, 1, 0.9); // the worn, muddy ground
-  for (const [x, z, sx, sz, rot] of [[1.3, 4.6, 2.2, 1.4, 0.3], [-1.1, 7.4, 2.8, 1.8, -0.4], [0.7, 9.6, 2, 1.3, 0.8], [-1.7, 3.7, 1.5, 1.0, 0.1]]) patch(0x7fa2b4, 0.85, x, z, sx, sz, 0.12, rot); // the puddles
+  for (let i = 0; i < 14; i++) { const x = -7 + R() * 14, z = -0.6 + R() * 2.4; K.plane(g, 0.55 + R() * 0.4, 1.0 + R() * 0.7, R() < 0.5 ? fernM : fern2, x, 0.6, z, -0.5 - R() * 0.7, R() * 6.28, 0); }
+  // the muddy track out of the arch (Poly Haven mud, soft at the edges) and puddles
+  const gradient = (hex, alpha, asAlphaMap) => K.geo("cgrad" + hex + alpha + asAlphaMap, () => { const cv = document.createElement("canvas"); cv.width = cv.height = 64; const x = cv.getContext("2d"), gr = x.createRadialGradient(32, 32, 2, 32, 32, 31), rgb = ((hex >> 16) & 255) + "," + ((hex >> 8) & 255) + "," + (hex & 255); if (asAlphaMap) { gr.addColorStop(0, "rgb(255,255,255)"); gr.addColorStop(0.55, "rgb(200,200,200)"); gr.addColorStop(1, "rgb(0,0,0)"); } else { gr.addColorStop(0, "rgba(" + rgb + "," + alpha + ")"); gr.addColorStop(0.55, "rgba(" + rgb + "," + alpha * 0.85 + ")"); gr.addColorStop(1, "rgba(" + rgb + ",0)"); } x.fillStyle = gr; x.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t; });
+  const mudT = TLZ.caveAssets && TLZ.caveAssets.tex && TLZ.caveAssets.tex.mud;
+  const patch = (hex, alpha, x, z, sx, sz, rough, rot, mud) => {
+    const base = { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
+    const mat = mud && mudT ? new THREE.MeshStandardMaterial(Object.assign({ map: mudT.map, normalMap: mudT.nor, roughnessMap: mudT.rough, alphaMap: gradient(0xffffff, 1, true), roughness: 1 }, base)) : new THREE.MeshStandardMaterial(Object.assign({ map: gradient(hex, alpha, false), roughness: rough, metalness: rough < 0.3 ? 0.25 : 0 }, base));
+    ZN.res.mat.push(mat);
+    const m = new THREE.Mesh(K.geo("cpatch", () => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), mat); m.position.set(x, 0.045, z); m.rotation.y = rot || 0; m.scale.set(sx, 1, sz); m.renderOrder = 1; g.add(m);
+  };
+  patch(0x5c4a34, 0.95, 0, 5.2, 5.6, 11.5, 1, 0, true); patch(0x4a3a28, 0.7, 0.3, 3.2, 4.4, 4.4, 1, 0.5, true); patch(0x6b5a40, 0.8, -0.6, 9.4, 4.2, 5.2, 1, 0.9, true); // the worn, muddy ground
+  for (const [x, z, sx, sz, rot] of [[1.3, 4.6, 2.2, 1.4, 0.3], [-1.1, 7.4, 2.8, 1.8, -0.4], [0.7, 9.6, 2, 1.3, 0.8], [-1.7, 3.7, 1.5, 1.0, 0.1]]) patch(0x7fa2b4, 0.85, x, z, sx, sz, 0.12, rot, false); // the puddles
   return { vines };
 }
 
 function buildSealedSite(K, P, s, key) {
   const { THREE } = K, g = new THREE.Group(), R = mkRand(key === "hidden" ? 137 : 131), C = BALANCE.sealedCave, site = SCS[key] = { key, boulders: [], order: [], work: false, nextAt: 0, struck: 0, state: "sealed", synced: false, lastT: 0, info: null, finishAt: 0, entry: null };
-  const rockA = [0x9a9486, 0x8b8678, 0xa49e8f, 0x827d70].map((c) => K.mat(c, 1, 0, { flatShading: true })), mossM = K.mat(0x5f8f3a, 1, 0, { flatShading: true }), lumpy = K.geo("sboulder", () => lumpyBoulder(THREE));
+  const stone = caveStone(THREE), rockA = [0x9a9486, 0x8b8678, 0xa49e8f, 0x827d70].map((c) => K.mat(c, 1, 0, { flatShading: true })), mossM = K.mat(0x5f8f3a, 1, 0, { flatShading: true }), lumpy = K.geo("sboulder", () => lumpyBoulder(THREE));
   const fc = caveFacade(K, g, R, null); // the hill, the arch, the runes, the growth, the muddy track
   // the boulders in the mouth: the bottom row of four, then two, then one on top. order = the way they come down (top first). Each wears a moss cap
   const spec = [[-1.8, 1.0, 0.5, 1.25], [-0.6, 1.0, 0.95, 1.3], [0.6, 1.0, 0.7, 1.25], [1.8, 1.0, 0.4, 1.2], [-1.1, 2.3, 0.55, 1.15], [1.1, 2.3, 0.5, 1.15], [0, 3.3, 0.4, 1.1]];
   site.boulders = spec.slice(0, C.boulders).map(([x, y, z, r], i) => {
-    const m = K.put(g, lumpy, rockA[i % 4], x, y, z, 0, 0, 0, r * 1.05, r * 0.9, r), b = { mesh: m, lx: x, ly: y, lz: z, r, alive: true, fall: null };
+    const m = K.put(g, lumpy, stone || rockA[i % 4], x, y, z, 0, 0, 0, r * 1.05, r * 0.9, r), b = { mesh: m, lx: x, ly: y, lz: z, r, alive: true, fall: null };
     K.put(m, lumpy, mossM, 0, 0.8, 0, 0, i, 0, 0.62, 0.3, 0.62); // the moss cap is a child mesh, so it falls with the boulder
     solidAt(s, x, z, r * 2, r * 1.8, () => b.alive); return b;
   });
@@ -3631,7 +3662,7 @@ export function resetZones() {
   ZN.groups.length = 0;
   for (const g of ZN.res.geo) g.dispose(); for (const m of ZN.res.mat) m.dispose();
   ZN.res.geo.length = 0; ZN.res.mat.length = 0; ZN.entrances.length = 0; ZN.gates = {}; ZN.anims = []; ZN.solids = []; ZN.lookoutTop = null;
-  for (const k in SCS) delete SCS[k]; breakerGroup = null; breakerEntry = null;
+  for (const k in SCS) delete SCS[k]; breakerGroup = null; breakerEntry = null; ZN.caveStone = null; ZN.hillMat = null;
 }
 
 export function buildZones(mapId) {

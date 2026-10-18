@@ -1,6 +1,7 @@
 # Changelog
 
 ## One look for the three forest caves
+- The cave entrances are built from real Poly Haven (CC0) assets, `public/models/cave/` (about 13 MB): rock_face_01 and rock_face_02 (Dario Barresi; processing by Rico Cilliers on 02), mossy_rock and brown_mud_leaves_01 (Rob Tuytel). A solid rocky mass with no see-through gaps; the open arch shows an arch-shaped dark tunnel.
 - The Sealed cave, the Hidden cave and the cliff cave (Deep cave) entrances on the Whispering Forest now share one look: a mossy hill of rock with a dark arch cut into it (open to see into once the boulders are broken), ferns, vines and a muddy track with puddles (after `assets/caves.jpg`). No glowing marks on the stones. The two sealed caves still need the boulders broken first; the cliff cave stays open.
 
 ## The Hidden cave is sealed too; more, scarier zombies

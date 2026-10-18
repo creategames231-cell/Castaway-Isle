@@ -948,6 +948,18 @@ gltfLoader.load(
   undefined,
   (err) => { console.warn("creature model failed to load, using primitive fallback", err); creatureDone(); }
 );
+// The cave entrances use two real rock formations and a few textures from Poly Haven (CC0), public/models/cave/. A new game waits for them (modelsLoading), like the tree and the creature.
+const caveAssets = { faces: {}, tex: null };
+{
+  const tl = new THREE.TextureLoader();
+  const tex = (path, srgb, rx, ry) => new Promise((res) => tl.load(path, (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; res(t); }, undefined, () => res(null)));
+  const set = (dir, id, rx, ry) => Promise.all([tex("/models/cave/" + dir + "/" + id + "_diff_1k.jpg", true, rx, ry), tex("/models/cave/" + dir + "/" + id + "_nor_1k.jpg", false, rx, ry), tex("/models/cave/" + dir + "/" + id + "_rough_1k.jpg", false, rx, ry)]).then(([map, nor, rough]) => (map ? { map, nor, rough } : null));
+  modelsLoading.push(Promise.all([set("mossy_rock", "mossy_rock", 2, 2), set("brown_mud_leaves_01", "brown_mud_leaves_01", 2, 3)]).then(([rock, mud]) => { if (rock) caveAssets.tex = { rock, mud }; }));
+  for (const n of ["rock_face_01", "rock_face_02"]) {
+    let done; modelsLoading.push(new Promise((r) => { done = r; }));
+    gltfLoader.load("/models/cave/" + n + "/" + n + ".gltf", (g) => { g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; o.material = o.material.clone(); o.material.color.setHex(0xb2b8a2); } }); caveAssets.faces[n] = g.scene; done(); } /* the grey-green tint takes some of the red out of the photographed rock so it sits with the forest */, undefined, (err) => { console.warn(n + " failed to load, using plain rocks", err); done(); });
+  }
+}
 const EYE_GEO = new THREE.SphereGeometry(0.05, 8, 6);
 function createCreaturePrimitive() {
   const g = new THREE.Group();
@@ -1997,7 +2009,7 @@ initTorch({ // buried torch + hidden spade (terrain.js)
   pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n), lootGate,
 });
 initZones({ // fixed areas (terrain.js)
-  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, lootGate, softHide, get sealed() { return sealedHooks; }, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
+  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, lootGate, softHide, get sealed() { return sealedHooks; }, get caveAssets() { return caveAssets; }, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
   get player() { return player; },
 });
 initCaves({ // the three caves (caves.js)
