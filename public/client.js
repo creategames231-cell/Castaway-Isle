@@ -42,7 +42,7 @@ const G = {
   keys: {}, sprint: false, resting: false, sitting: false,
   pointerLocked: false, yaw: 0, pitch: 0,
   lastSync: performance.now(), lastFrame: performance.now(),
-  nearNode: null, nearCampSpot: null, nearArtifact: null, nearGun: null, accumDt: 0,
+  pickT: 0, nearNode: null, nearCampSpot: null, nearArtifact: null, nearGun: null, accumDt: 0,
   character: "castaway",
   masterVolume: 1, sensitivity: 1,
 };
@@ -744,6 +744,12 @@ const JUMP_RIGS = {
   castaway: { thigh: 1, knee: -1, ankle: 1, spine: 1, arm: 1, armSide: 0.4, lean: 1 },
   castaway2: { thigh: 1, knee: -1, ankle: 1, spine: 1, arm: 1, armSide: 0.4, lean: 1 },
 };
+// Picking something up: the body bends at the knees and waist, the right hand reaches forward and down for the item, then straightens up (G.pickT counts down from PICK_SECS).
+const PICK_SECS = 0.8;
+function startPickupAnim() {
+  if (G.pickT > 0 || G.sitting || G.climb || G.lookout || G.jumpY > 0 || G.jumpWind > 0 || G.landT > 0 || (G.rowPose && G.rowPose.amt > 0.01)) return;
+  G.pickT = PICK_SECS;
+}
 const jEase = (x) => x * x * (3 - 2 * x);
 const jStep = (x, a, b) => jEase(Math.min(1, Math.max(0, (x - a) / (b - a))));
 function applyJumpPose(tpl, dt) {
@@ -787,6 +793,12 @@ function applyJumpPose(tpl, dt) {
     const u = 1 - G.landT / LAND_SECS, s = Math.sin(Math.PI * Math.pow(u, 0.7));
     crouch = s * 1.05; lean = s; armsUp = s * 0.45; brace = s;
   }
+  let pickArm = 0, pickOff = 0;
+  if (G.pickT > 0) { // D. pick-up: bend down, reach, hold a moment, come back up
+    G.pickT = Math.max(0, G.pickT - dt);
+    const u = 1 - G.pickT / PICK_SECS, env = jStep(u, 0, 0.38) * (1 - jStep(u, 0.62, 1));
+    crouch += 0.5 * env; lean += 1.45 * env; pickArm = env; pickOff = env;
+  }
   const R_ = rig;
   // angles in radians about the model's left-right axis: thighs swing forward (negative), knees bend so the heel goes back (positive), toes up (positive)
   // rowing (G.rowPose): seated, leaning back and forward with the stroke, the arms reaching for the catch and pulling in
@@ -810,13 +822,13 @@ function applyJumpPose(tpl, dt) {
   holdPoseStep(dt);
   const hp = gear.pose;
   const side = R_.armSide * 0.55 * armsOut;               // arms open outwards a little at the top of the jump
-  const arm = (k, sgn, hpa, climbUp) => { // pitch about the left-right axis, abduct about the forward axis, then the hold-pose offset (gun / torch arm)
+  const arm = (k, sgn, hpa, climbUp, pickAdd) => { // pitch about the left-right axis, abduct about the forward axis, then the hold-pose offset (gun / torch arm)
     const b = jb[k]; if (!b) return;
-    const q = boneAxisQ(_jqA, b, "x", -(armX + R_.arm * 2.1 * climbUp)).multiply(boneAxisQ(_jqB, b, "z", sgn * side)).multiply(_jqC.setFromEuler(_jqE.set(hpa[0], hpa[1], hpa[2])));
+    const q = boneAxisQ(_jqA, b, "x", -(armX + R_.arm * (2.1 * climbUp + (pickAdd || 0)))).multiply(boneAxisQ(_jqB, b, "z", sgn * side)).multiply(_jqC.setFromEuler(_jqE.set(hpa[0], hpa[1], hpa[2])));
     setBoneQ(b, q);
   };
-  arm("aL", 1, hp.l, reachL); arm("aR", -1, hp.r, reachR);                // left arm opens towards +X (the character's left), right towards -X
-  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp)).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
+  arm("aL", 1, hp.l, reachL, 0.35 * pickArm); arm("aR", -1, hp.r, reachR, 1.25 * pickArm); // the right hand does the reaching, the left swings a little for balance                // left arm opens towards +X (the character's left), right towards -X
+  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp + (k === "eR" ? -0.25 * pickOff : 0))).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
   elbow("eL", hp.lf, reachL); elbow("eR", hp.rf, reachR);
   tpl.scene.position.y = tpl.baseY - 0.28 * crouch;       // the hips sink with the crouch
 }
@@ -3002,6 +3014,7 @@ function lootGate(action) {
   const c = lootContents(v, action); if (!c) return false;
   const p = planLoot(v, c);
   if (!p.any) { notifyPackFull(Object.keys(c).find((r) => roomFor(v, r) <= 0) || Object.keys(c)[0]); return true; }
+  startPickupAnim(); // crates and cave finds: the pack takes at least part of it
   if (p.rest) { send({ type: "action", action }); pushToast("Your pack is full: you took what fits. The rest stays here.", true); return true; }
   return false;
 }
@@ -4325,6 +4338,7 @@ function isNearAnyShelter() {
   return false;
 }
 function takeGun(gp) {
+  startPickupAnim();
   send({ type: "action", action: { type: "pickup_gun" } });
   pickupFx(gp.pos.x, gp.pos.y, gp.pos.z, FX_COLORS.gun);
   rememberCarried("gun", gp.mesh, null);
@@ -4333,7 +4347,8 @@ function takeGun(gp) {
   if (G.nearGun === gp) G.nearGun = null; // the pickup sound plays in trackGains once the server confirms the gun
 }
 function takeAmmoItem(ab) {
-  if (ab.onTake && ab.onTake() === false) return; // hidden pickups (Bane, spade, torch) have their own action; false = not taken yet (e.g. still digging)
+  if (ab.onTake && ab.onTake() === false) return;
+  startPickupAnim(); // hidden pickups (Bane, spade, torch) have their own action; false = not taken yet (e.g. still digging)
   if (!ab.onTake) send({ type: "action", action: { type: "pickup_ammo", amount: ab.amount || 5 } });
   pickupFx(ab.pos.x, ab.pos.y, ab.pos.z, FX_COLORS.ammo);
   softHide(ab.mesh);
@@ -4346,6 +4361,7 @@ function triggerInteract() {
   if (G.climb) return; // busy climbing
   if (G.lookout) { toggleLookout(); return; } // on top of the watchtower: E climbs down
   if (G.nearArtifact) {
+    startPickupAnim();
     send({ type: "action", action: { type: "find_artifact", id: G.nearArtifact.id } });
     pickupFx(G.nearArtifact.pos.x, G.nearArtifact.pos.y, G.nearArtifact.pos.z, FX_COLORS.part); // the pickup sound plays in trackGains once the server counts the part
   } else if (G.nearGun) {
@@ -4367,6 +4383,7 @@ function triggerInteract() {
     if (stamina < GATHER_STAMINA_COST) { showHint("Too exhausted to gather — rest a moment"); sfxDenied(); return; }
     if (G.spectator) { showHint("Another session holds this game — see the red notice"); sfxDenied(); return; }
     if (G.pendingNode === node && performance.now() - G.pendingAt < 1500) return; // already waiting on the server
+    startPickupAnim();
     send({ type: "action", action: node.left > 0 ? { type: "gather", resource: node.type, want: node.left } : { type: "gather", resource: node.type } }); // node.left: what a node I could only partly empty still holds
     pickupFx(node.pos.x, node.pos.y, node.pos.z, FX_COLORS[node.type]);
     if (node.type !== "water") { G.pendingNode = node; G.pendingAt = performance.now(); } // removed in trackGains once the gain arrives (which also plays the pickup sound)

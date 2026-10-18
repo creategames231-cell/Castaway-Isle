@@ -1,5 +1,8 @@
 # Changelog
 
+## Pick-up animation
+- Picking something up (gathering wood / food / water, parts, ammo, the flare gun, crates) now plays a short body animation: the knees and waist bend, the right hand reaches forward and down, then the character straightens up (`startPickupAnim` / the pick-up channel in `applyJumpPose`, `client.js`). It is skipped while jumping, sitting, climbing or rowing.
+
 ## Item pickup sound
 - Every pickup (food, wood, water, ammo, flares, medkits, vehicle parts, the flare gun, torch, spade) plays one short leaf-litter sound, `public/assets/audio/item-pickup.wav` (volume `PICKUP_GAIN` in `client.js`). It plays only when the server confirms the gain, so a full pack or a failed pickup is silent. If the file is missing the game falls back to a synthesised rustle.
 - Sound credit: cut from "20 Rustles of Dry Leaves" by qubodup (CC0, opengameart.org/content/20-rustles-dry-leaves), with a small synthesised thump added.
