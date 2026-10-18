@@ -642,6 +642,9 @@ export function buildCaves(mapId) {
     buildProps(K, def, mapId, R); idx++;
   }
 }
+export function cavePoint(key, planCell) { // world position of a cell of a cave plan (the zombies inside the Hidden cave stand on these)
+  const def = CAVE.list[key]; if (!def) return null; const k = CV.scale, p = cellPos(def, snapFloor(def, [planCell[0] * k + (k >> 1), planCell[1] * k + (k >> 1)])); return { x: p.x, z: p.z };
+}
 export function cavePartSpot(partName) { for (const k in CV.parts) if (CV.parts[k] === partName && CAVE.anchors[k]) return CAVE.anchors[k]; return null; }
 
 // ── collision, camera, map ──────────────────────────────────────────────────────────────────────────────────

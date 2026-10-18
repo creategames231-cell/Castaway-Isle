@@ -8,7 +8,7 @@ import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postpro
 import { BALANCE as B } from "/balance.js";
 let MAP_S = B.map.scale; // island size multiplier: set per map in buildWorld (balance.js map.scales)
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
-import { initCaves, buildCaves, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/caves.js";
+import { initCaves, buildCaves, cavePoint, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/caves.js";
 import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/terrain.js";
 import { setOutdoorsVisible, updateNearPlants, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain.js";
 import { forestHeight, solidBetween } from "/terrain.js";
@@ -2454,7 +2454,7 @@ function sfxMelee() {
 // The server remembers that the cave was opened (sealedOpen), that the escape already happened (zombieEvent) and which zombies died (zombiesDead): after a refresh the survivors
 // are put back around the cave mouth (their exact spots are not saved) and the event never plays twice. A zombie that has left the cave stays where it is, day and night.
 const zombies = [];
-let zombieEvent = null; // { t0, info, done: Set of roster ids already out }
+const zombieEvents = {}; // site key ("sealed" / "hidden") -> { t0, info, growled }
 const ZOMBIE_GEO = {};
 function zombieKit() {
   if (ZOMBIE_GEO.torso) return ZOMBIE_GEO;
@@ -2502,12 +2502,13 @@ function zombieSkinTexture(srcMap) {
   for (let p = 0, k = 0; p < d.length; p += 4, k++) {
     const x = k % N, y = (k / N) | 0, r = d[p] / 255, g = d[p + 1] / 255, b = d[p + 2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), lum = 0.3 * r + 0.59 * g + 0.11 * b;
     if (mx < 0.03) continue; // the black gutters between the pieces
-    let R, G, B;
+    let R, G, B, cloth = true;
     if (b > r * 1.02 && b > g * 0.93 && mx - mn > 0.035) { const q = 0.42 + lum * 0.8; R = 0.64 * q; G = 0.6 * q; B = 0.5 * q; }                  // blue shirt -> grey-beige rags
-    else if (r > b * 1.3 && r > g * 1.12) { const q = 0.5 + lum * 0.85; R = 0.6 * q + 0.03; G = 0.58 * q + 0.03; B = 0.48 * q; }                      // orange skin -> pale, sickly
-    else if (mx < 0.2) { R = r * 0.8; G = g * 0.8; B = b * 0.8; }                                                                                       // hair, shadows
+    else if (r > b * 1.3 && r > g * 1.12) { cloth = false; const q = 0.5 + lum * 0.85; R = 0.6 * q + 0.03; G = 0.58 * q + 0.03; B = 0.48 * q; }                      // orange skin -> pale, sickly
+    else if (mx < 0.2) { cloth = false; R = r * 0.8; G = g * 0.8; B = b * 0.8; }                                                                                       // hair, shadows
     else { const q = 0.18 + lum * 0.5; R = 0.2 * q * 1.6; G = 0.2 * q * 1.6; B = 0.24 * q * 1.6; }                                                     // tan trousers and boots -> dark, dirty denim
     const f1 = 0.55 * vn(x, y, 150, 1) + 0.3 * vn(x, y, 55, 2) + 0.15 * vn(x, y, 19, 3), f2 = 0.6 * vn(x, y, 110, 4) + 0.4 * vn(x, y, 33, 5);
+    if (cloth) { const tear = ss(0.7, 0.745, 0.55 * vn(x, y, 46, 9) + 0.45 * vn(x, y, 17, 10)); if (tear > 0.02) { const q = 0.5 + lum * 0.7; R += (0.56 * q - R) * tear; G += (0.4 * q - G) * tear; B += (0.36 * q - B) * tear; } } // rips: the cloth is gone, wounded skin shows through
     const bl = ss(0.6, 0.7, f1) * (0.75 + 0.25 * vn(x, y, 7, 6)), dirt = ss(0.5, 0.78, f2) * 0.4;                                                       // blood, and grime
     R *= 1 - dirt; G *= 1 - dirt; B *= 1 - dirt;
     const bk = 0.55 + 0.6 * lum; R += (0.42 * bk - R) * bl; G += (0.035 * bk - G) * bl; B += (0.035 * bk - B) * bl;
@@ -2520,8 +2521,15 @@ function zombieMaterial(srcMat, kind) { // one material per kind: the shared zom
   if (!zombieSkinTex && srcMat.map && srcMat.map.image) zombieSkinTex = zombieSkinTexture(srcMat.map);
   const key = kind; if (zombieMats[key]) return zombieMats[key];
   const m = srcMat.clone(); if (zombieSkinTex) m.map = zombieSkinTex;
-  m.color.setHex(kind === "runner" ? 0xe6e2da : kind === "heavy" ? 0xa9a39a : 0xcfcabf); m.roughness = 1; m.metalness = 0; m.metalnessMap = null; m.emissive.setHex(0x1c1b18); // never pure black in the shade
+  m.color.setHex(kind === "runner" ? 0xe6e2da : kind === "heavy" ? 0xa9a39a : 0xcfcabf); m.roughness = 1; m.metalness = 0; m.metalnessMap = null; m.emissive.setHex(DEBUG && window.__zlit ? 0x3d3b36 : 0x1c1b18); // never pure black in the shade
   zombieMats[key] = m; return m;
+}
+let zombieFace = null;
+function zombieFaceKit() { // shared geometry and materials for every zombie's face
+  if (zombieFace) return zombieFace;
+  const flat = (hex) => new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  zombieFace = { disc: new THREE.CircleGeometry(1, 14), ball: new THREE.SphereGeometry(1, 8, 6), box: new THREE.BoxGeometry(1, 1, 1), dark: flat(0x1b0d0c), mouth: flat(0x2a0707), blood: flat(0x8f0f0f), tooth: new THREE.MeshBasicMaterial({ color: 0xcfc6a2 }) };
+  return zombieFace;
 }
 function zombieBoneAxes(clone) { // the model's own left-right / forward axes in every bone's local frame (same trick as applyJumpPose)
   const names = { sp: /Spine$/, s1: /Spine(1|01)$/, s2: /Spine(2|02)$/, hd: /Head$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, nk: /(Neck|neck)$/ };
@@ -2542,12 +2550,21 @@ function createZombie(kindName, id) {
   const srcMat = (() => { let m = null; tpl.scene.traverse((o) => { if (!m && o.isMesh && o.material) m = Array.isArray(o.material) ? o.material[0] : o.material; }); return m; })();
   const mat = srcMat ? zombieMaterial(srcMat, kindName) : null;
   clone.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; if (mat) o.material = mat; } });
+  clone.traverse((o) => { if (o.isBone) for (const c of o.children.slice()) if (!c.isBone) o.remove(c); }); // no rucksack, no weapon, no torch
   const jb = zombieBoneAxes(clone);
   const mixer = new THREE.AnimationMixer(clone), walk = mixer.clipAction(tpl.acts.walk.getClip()); walk.play(); walk.time = Math.random() * walk.getClip().duration;
   const eyeM = new THREE.MeshBasicMaterial({ color: 0xeef2e4, fog: false });
-  if (jb.hd) { // pale, clouded eyes (placed relative to the head at rest, in world units of the unscaled model)
-    const hw = new THREE.Vector3(); jb.hd.getWorldPosition(hw);
-    for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 5), eyeM), wp = hw.clone().add(new THREE.Vector3(sx * 0.022, 0.012, 0.045)); e.position.copy(jb.hd.worldToLocal(wp)); e.scale.setScalar(1 / Math.max(1e-4, clone.scale.x)); jb.hd.add(e); }
+  if (jb.hd) { // the face: sized from the head bone to the top of the head, so it fits whatever the model's scale is
+    let top = null; clone.traverse((o) => { if (!top && o.isBone && /HeadTop_End$/.test(o.name)) top = o; });
+    const hw = new THREE.Vector3(), tw = new THREE.Vector3(); jb.hd.getWorldPosition(hw);
+    const H = top ? top.getWorldPosition(tw).distanceTo(hw) : 0.05, hq = jb.hd.getWorldQuaternion(new THREE.Quaternion()).invert(), hs = jb.hd.getWorldScale(new THREE.Vector3()).x || 1;
+    const part = (geo, mat, x, y, z, sx, sy, sz) => { const m = new THREE.Mesh(geo, mat); m.position.copy(jb.hd.worldToLocal(hw.clone().add(new THREE.Vector3(x * H, y * H, z * H)))); m.quaternion.copy(hq); m.scale.set(sx * H / hs, sy * H / hs, sz * H / hs); m.frustumCulled = false; jb.hd.add(m); return m; };
+    const kit = zombieFaceKit(), dark = kit.dark, blood = kit.blood, tooth = kit.tooth;
+    for (const sx of [-1, 1]) { part(kit.disc, dark, sx * 0.16, 0.56, 0.47, 0.082, 0.066, 1); part(kit.ball, eyeM, sx * 0.16, 0.555, 0.482, 0.034, 0.034, 0.02); } // sunken sockets, pale clouded eyes
+    part(kit.disc, kit.mouth, 0, 0.2, 0.475, 0.15, 0.065, 1);                                                              // an open mouth
+    for (let i = -3; i <= 3; i++) part(kit.box, tooth, i * 0.04, 0.245 - Math.abs(i) * 0.004, 0.482, 0.024, 0.03, 0.02); // upper teeth
+    for (let i = -2; i <= 2; i++) part(kit.box, tooth, i * 0.04, 0.158 + Math.abs(i) * 0.004, 0.482, 0.022, 0.026, 0.02);  // lower teeth
+    part(kit.disc, blood, 0.03, 0.07, 0.472, 0.04, 0.13, 1); part(kit.disc, blood, -0.12, 0.2, 0.472, 0.03, 0.09, 1); part(kit.disc, blood, -0.14, 0.64, 0.468, 0.05, 0.08, 1);       // blood down the chin and across the brow
   }
   const root = new THREE.Group(); root.add(clone); root.scale.set(K.scale, K.scale, K.scale);
   root.userData = { isZombie: true, id, kind: kindName, health: K.health, maxHealth: K.health, speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, skinned: { mixer, walk, jb, tPass: tpl.acts.idle ? tpl.acts.idle.time : 0, dur: walk.getClip().duration }, eyeM, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
@@ -2581,37 +2598,49 @@ function zombieHome(entry, info, idx) { // where a zombie of this roster entry b
 function spawnZombie(entry, info, emerge, idx) {
   if (zombies.some((q) => q.userData.id === entry.id)) return null;
   const z = createZombie(entry.kind, entry.id), ud = z.userData, m = info.mouth;
-  ud.role = entry.role; ud.home.copy(zombieHome(entry, info, idx));
+  ud.role = entry.role; ud.site = info.key; ud.home.copy(zombieHome(entry, info, idx));
   if (emerge) { // starts in the dark of the cave mouth and walks out through it (the way the player will walk in)
     ud.state = "emerge"; ud.from = new THREE.Vector3(m.x - info.outX * 1.1, 0, m.z - info.outZ * 1.1); ud.to = new THREE.Vector3(m.x + info.outX * 5.5, 0, m.z + info.outZ * 5.5);
     z.position.set(ud.from.x, m.h, ud.from.z); ud.emT = 0;
   } else { ud.state = "wander"; const sx = ud.home.x + (Math.random() - 0.5) * 4, sz = ud.home.z + (Math.random() - 0.5) * 4; z.position.set(sx, islandHeight(sx, sz) + 0.02, sz); }
   z.rotation.y = Math.atan2(info.outX, info.outZ); scene.add(z); zombies.push(z); return z;
 }
-function clearZombies() { for (const z of zombies) scene.remove(z); zombies.length = 0; zombieEvent = null; }
+function clearZombies() { for (const z of zombies) scene.remove(z); zombies.length = 0; for (const k in zombieEvents) delete zombieEvents[k]; }
 function rosterEntries(info) { // the zombies that are still alive (the server keeps the dead ones)
   const dead = (G.view && G.view.zombiesDead) || [];
-  return B.sealedCave.zombies.map((e, i) => ({ e, i })).filter((o) => !dead.includes(o.e.id));
+  return B.sealedCave.sites[info.key].zombies.map((e, i) => ({ e, i })).filter((o) => !dead.includes(o.e.id));
+}
+// the zombies that live inside the Hidden cave itself: they stand on cells of the cave plan and only wake while you are in that cave
+function spawnInside(info) {
+  const S = B.sealedCave.sites[info.key], dead = (G.view && G.view.zombiesDead) || [];
+  for (const e of S.inside || []) {
+    if (dead.includes(e.id) || zombies.some((q) => q.userData.id === e.id)) continue;
+    const p = cavePoint("cave1", e.cell); if (!p) continue;
+    const z = createZombie(e.kind, e.id), ud = z.userData; ud.site = info.key; ud.inCave = "cave1"; ud.role = "inside"; ud.state = "wander"; ud.home.set(p.x, 0, p.z);
+    z.position.set(p.x, 0.02, p.z); z.rotation.y = Math.random() * 6.28; z.visible = false; scene.add(z); zombies.push(z);
+  }
 }
 // The boulders came down for good (terrain.js calls this): rumble, dust, a growl from inside, then the zombies come out one after another
 function startZombieEvent(info) {
-  if (zombieEvent) return;
-  const now = performance.now(); zombieEvent = { t0: now, info, growled: false };
-  send({ type: "action", action: { type: "zombie_event" } });
+  if (zombieEvents[info.key]) return;
+  const now = performance.now(); zombieEvents[info.key] = { t0: now, info, growled: false };
+  send({ type: "action", action: { type: "zombie_event", site: info.key } });
+  spawnInside(info);
   const m = info.mouth;
   for (let i = 0; i < 4; i++) setTimeout(() => { burst(m.x + (Math.random() - 0.5) * 4, m.h + 0.3, m.z + (Math.random() - 0.5) * 4, 0x9a9288, 14); }, i * 260);
   sfxCollapse(); shakeCamera(1.4, 0.45); showHint(B.sealedCave.text.opened);
 }
 function updateZombieEvent() {
-  const ev = zombieEvent; if (!ev) return;
-  const t = (performance.now() - ev.t0) / 1000;
-  if (!ev.growled && t > 0.9) { ev.growled = true; sfxZombieGrowlFar(); }
-  let pending = 0;
-  for (const { e, i } of rosterEntries(ev.info)) {
-    if (zombies.some((q) => q.userData.id === e.id)) continue;
-    if (t >= e.at) { const z = spawnZombie(e, ev.info, true, i); if (z) sfxZombieGrowlAt(z, 0.8, true); } else pending++;
+  for (const key in zombieEvents) {
+    const ev = zombieEvents[key], t = (performance.now() - ev.t0) / 1000;
+    if (!ev.growled && t > 0.9) { ev.growled = true; sfxZombieGrowlFar(); }
+    let pending = 0;
+    for (const { e, i } of rosterEntries(ev.info)) {
+      if (zombies.some((q) => q.userData.id === e.id)) continue;
+      if (t >= e.at) { const z = spawnZombie(e, ev.info, true, i); if (z) sfxZombieGrowlAt(z, 0.8, true); } else pending++;
+    }
+    if (!pending && t > 40) ev.done = true; // everyone is out (kept in the table so the same event cannot start again this session)
   }
-  if (!pending && t > 25) zombieEvent = null;
 }
 const sealedHooks = {
   strike(w, last) { sfxRockStrike(); burst(w.x, w.y, w.z, 0x8c8f90, last ? 20 : 12); shakeCamera(0.5, 0.2); },
@@ -2620,6 +2649,7 @@ const sealedHooks = {
   restore(info, eventDone) { // a saved game where the cave is already open
     if (!eventDone) { startZombieEvent(info); return; }
     for (const { e, i } of rosterEntries(info)) spawnZombie(e, info, false, i);
+    spawnInside(info);
   },
 };
 function shakeCamera(secs, mag) { // the camera shake of the game lasts 0.42 s: a longer rumble is a few of them in a row, fading
@@ -2645,8 +2675,8 @@ function zombieStep(z, tx, tz, spd, dt) { // one step towards (tx, tz) under the
   if (l < 0.05) return 0;
   let a = Math.atan2(dx, dz) + ud.side; const step = spd * dt;
   p.x += Math.sin(a) * step; p.z += Math.cos(a) * step;
-  cliffClamp(p, px, pz); hutCollide(p, 0.4); zoneCollide(p, px, pz);
-  if (islandHeight(p.x, p.z) < 0.3) { p.x = px; p.z = pz; } // never into the sea
+  if (ud.inCave) caveClamp(p, px, pz); // inside a cave the cave walls are the only limit
+  else { cliffClamp(p, px, pz); hutCollide(p, 0.4); zoneCollide(p, px, pz); if (islandHeight(p.x, p.z) < 0.3) { p.x = px; p.z = pz; } } // never into the sea
   const moved = Math.hypot(p.x - px, p.z - pz);
   if (moved < step * 0.35) { ud.stuckT += dt; if (ud.stuckT > 0.45) { ud.side = (Math.random() < 0.5 ? -1 : 1) * (0.9 + Math.random() * 0.8); ud.sideUntil = performance.now() + 1100; ud.stuckT = 0; } }
   else ud.stuckT = 0;
@@ -2672,14 +2702,17 @@ function updateZombies(dt) {
   const builtIds = (v && v.shelters) || [], builtSpots = campSpots.filter((s) => builtIds.includes(s.id));
   let inShelter = false; for (const spot of builtSpots) if (player.position.distanceTo(spot.pos) < SAFE_RADIUS) { inShelter = true; break; }
   for (let i = zombies.length - 1; i >= 0; i--) {
-    const z = zombies[i], ud = z.userData;
+    const z = zombies[i], ud = z.userData, isIn = !!ud.inCave;
+    if (isIn && G.inCave !== ud.inCave) { z.visible = false; continue; }  // a zombie inside a cave sleeps unless you are in that cave
+    if (!isIn && inCave) continue;                                       // and the ones outside stand still while you are underground
     if (ud.state === "dead") { // fall over, lie there a while, then sink away
       const u = Math.min(1, (now - ud.deadAt) / 700); z.rotation.x = -Math.PI / 2 * (1 - Math.pow(1 - u, 2)); z.position.y = islandHeight(z.position.x, z.position.z) + 0.14 * u;
       if (now - ud.deadAt > 9000) { z.scale.multiplyScalar(0.96); if (z.scale.x < 0.1) { scene.remove(z); zombies.splice(i, 1); } }
       continue;
     }
-    const dx = player.position.x - z.position.x, dz = player.position.z - z.position.z, dist = inCave ? 1e6 : Math.hypot(dx, dz);
-    if (!inCave) nearestThreatDist = Math.min(nearestThreatDist, dist);
+    const dx = player.position.x - z.position.x, dz = player.position.z - z.position.z, dist = Math.hypot(dx, dz);
+    nearestThreatDist = Math.min(nearestThreatDist, dist);
+    z.visible = isIn || dist < 85; if (!z.visible) continue; // far zombies are neither drawn nor animated (the skinned bodies are the costly part)
     if (ud.hitFlash > 0) ud.hitFlash -= dt;
     if (ud.state === "emerge") { // the scripted walk out of the cave mouth
       ud.emT += dt; const u = Math.min(1, ud.emT / 2.6), x = ud.from.x + (ud.to.x - ud.from.x) * u, zz = ud.from.z + (ud.to.z - ud.from.z) * u;
@@ -2689,7 +2722,7 @@ function updateZombies(dt) {
       continue;
     }
     if (now < ud.stunUntil) { animateZombie(z, dt, false, 0, now); continue; }
-    const detect = sc.detect * (v && v.isNight ? 1.15 : 1), homeD = Math.hypot(z.position.x - ud.home.x, z.position.z - ud.home.z);
+    const detect = isIn ? 13 : sc.detect * (v && v.isNight ? 1.15 : 1), homeD = Math.hypot(z.position.x - ud.home.x, z.position.z - ud.home.z);
     if (ud.state === "wander" && dist < detect && !inShelter && !(ud.role !== "chase" && homeD > sc.giveUp)) { ud.state = "chase"; ud.sawAt = now; if (now - ud.growlAt > 5000) { ud.growlAt = now; sfxZombieGrowlAt(z, 1); } }
     if (ud.state === "chase" && (dist > sc.giveUp || (inShelter && now - (ud.shelterSince = ud.shelterSince || now) > 6000))) { ud.state = "wander"; ud.shelterSince = 0; if (ud.role === "chase") ud.home.copy(z.position); }
     if (!inShelter) ud.shelterSince = 0;

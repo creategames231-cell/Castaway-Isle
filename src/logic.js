@@ -32,6 +32,9 @@ const MAPS = {
   ruins: { name: "Lost Civilization", artifactsTotal: B.parts.length, partWord: "boat part" },
 };
 
+// the two sealed caves (BALANCE.sealedCave.sites): which state flags belong to which, and every zombie id there is
+const sealedKeys = (site) => (site === "hidden" ? { open: "hiddenOpen", event: "hiddenEvent" } : { open: "sealedOpen", event: "zombieEvent" });
+const allZombieIds = () => { const out = []; for (const k in B.sealedCave.sites) { const S = B.sealedCave.sites[k]; for (const z of S.zombies) out.push(z.id); for (const z of S.inside || []) out.push(z.id); } return out; };
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 const newCode = () => [0, 1, 2].map(() => Math.floor(Math.random() * 10)).join(""); // a new keypad code for every run
 
@@ -71,7 +74,7 @@ export function setup(players) {
     playerId: players[0],
     day: 1, time: B.time.startTime, isNight: false, nightIn: nightInSecs(1, B.time.startTime),
     health: 100, stamina: 100, hunger: 100, thirst: 100,
-    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, gunAmmoGiven: false, hasSpear: false, hasTorch: false, hasFlashlight: false, hasBane: false, hasShovel: false, hasBreaker: false, sealedOpen: false, zombieEvent: false, zombiesDead: [], boatBuilt: false, hasFuel: false, ammo: 0,
+    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, gunAmmoGiven: false, hasSpear: false, hasTorch: false, hasFlashlight: false, hasBane: false, hasShovel: false, hasBreaker: false, sealedOpen: false, zombieEvent: false, hiddenOpen: false, hiddenEvent: false, zombiesDead: [], boatBuilt: false, hasFuel: false, ammo: 0,
     clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], medkits: 0,
     uc: B.uc.startBalance, ucReceipts: [], // UC wallet: credited only by creditUc() (server side), spent by upgrade_backpack
     backpackLevel: B.backpack.startLevel, lootLeft: {}, gatherSeq: 0, lastGather: null, // carrying limits: BALANCE.backpack
@@ -208,16 +211,20 @@ export function validateAction(state, playerId, action) {
       if (String(action.code) !== state.code) return { ok: false, error: "wrong code" };
       return { ok: true };
     }
-    case "open_sealed": // the Heavy Rock Breaker brings the last boulder of the sealed cave down
+    case "open_sealed": { // the Heavy Rock Breaker brings the last boulder of a sealed cave down ("sealed" = the new cave, "hidden" = the Hidden cave)
+      const k = sealedKeys(action.site);
       if (!state.hasBreaker) return { ok: false, error: "needs the Heavy Rock Breaker" };
-      if (state.sealedOpen) return { ok: false, error: "already open" };
+      if (state[k.open]) return { ok: false, error: "already open" };
       return { ok: true };
-    case "zombie_event": // the zombies come out: once per game
-      if (!state.sealedOpen) return { ok: false, error: "still sealed" };
-      if (state.zombieEvent) return { ok: false, error: "already happened" };
+    }
+    case "zombie_event": { // the zombies come out: once per game and cave
+      const k = sealedKeys(action.site);
+      if (!state[k.open]) return { ok: false, error: "still sealed" };
+      if (state[k.event]) return { ok: false, error: "already happened" };
       return { ok: true };
+    }
     case "zombie_dead": // one zombie killed: saved, so it does not come back after a refresh
-      if (!(B.sealedCave.zombies || []).some((z) => z.id === action.id)) return { ok: false, error: "unknown zombie" };
+      if (!allZombieIds().includes(action.id)) return { ok: false, error: "unknown zombie" };
       if ((state.zombiesDead || []).includes(action.id)) return { ok: false, error: "already dead" };
       return { ok: true };
     case "warden_door": // the player forces the Ancient Cave's stone door
@@ -468,8 +475,8 @@ export function applyAction(state, playerId, action) {
   }
   if (action.type === "collect_item") { s.items = [...(s.items || []), action.id]; return s; }
   if (action.type === "solve_code") { s.items = [...(s.items || []), "solved-" + action.key]; s.message = "The lock clicks open."; return s; }
-  if (action.type === "open_sealed") { s.sealedOpen = true; s.message = B.sealedCave.text.opened; return s; }
-  if (action.type === "zombie_event") { s.zombieEvent = true; return s; }
+  if (action.type === "open_sealed") { s[sealedKeys(action.site).open] = true; s.message = B.sealedCave.text.opened; return s; }
+  if (action.type === "zombie_event") { s[sealedKeys(action.site).event] = true; return s; }
   if (action.type === "zombie_dead") { s.zombiesDead = [...(s.zombiesDead || []), action.id]; return s; }
   if (action.type === "warden_door") { escapeWarden(s, "door"); return s; }
   if (action.type === "warden_hit") {

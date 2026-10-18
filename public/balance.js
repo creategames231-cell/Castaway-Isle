@@ -372,12 +372,23 @@ export const BALANCE = {
       runner: { health: 2, speed: 3.5, bite: [6, 10], scale: 0.94, tint: 0x7d6f5c },
       heavy: { health: 7, speed: 1.35, bite: [14, 22], scale: 1.2, tint: 0x5b6358 },
     },
-    // The roster. at = seconds after the last boulder falls; role: "chase" goes for you at once, "door" lingers around the cave mouth, "forest" wanders off into the woods (ang = degrees off the mouth direction, dist = metres from the mouth)
-    zombies: [
-      { id: "z0", kind: "walker", at: 1.8, role: "chase" }, { id: "z1", kind: "walker", at: 3.0, role: "chase" }, { id: "z2", kind: "runner", at: 4.2, role: "chase" },
-      { id: "z3", kind: "walker", at: 7.0, role: "door", dist: 6 }, { id: "z4", kind: "heavy", at: 9.5, role: "door", dist: 9 },
-      { id: "z5", kind: "walker", at: 12, role: "forest", ang: 40, dist: 38 }, { id: "z6", kind: "runner", at: 15, role: "forest", ang: -55, dist: 52 }, { id: "z7", kind: "walker", at: 18, role: "forest", ang: 110, dist: 30 },
-    ],
+    // The rosters, per cave. at = seconds after the last boulder falls; role: "chase" goes for you at once, "door" lingers around the cave mouth, "forest" wanders off into the woods (ang = degrees off the mouth direction, dist = metres from the mouth).
+    // "inside" zombies are in the cave itself (only the Hidden cave has them): cell = a cell of the cave plan; they wake when you walk in.
+    sites: {
+      sealed: { zombies: [
+        { id: "z0", kind: "walker", at: 1.8, role: "chase" }, { id: "z1", kind: "walker", at: 3.0, role: "chase" }, { id: "z2", kind: "runner", at: 4.2, role: "chase" }, { id: "z3", kind: "walker", at: 5.4, role: "chase" }, { id: "z4", kind: "runner", at: 6.6, role: "chase" },
+        { id: "z5", kind: "walker", at: 8, role: "door", dist: 6 }, { id: "z6", kind: "heavy", at: 9.5, role: "door", dist: 9 }, { id: "z7", kind: "walker", at: 11, role: "door", dist: 12 },
+        { id: "z8", kind: "walker", at: 13, role: "forest", ang: 40, dist: 38 }, { id: "z9", kind: "runner", at: 15, role: "forest", ang: -55, dist: 52 }, { id: "z10", kind: "walker", at: 17, role: "forest", ang: 110, dist: 30 },
+        { id: "z11", kind: "heavy", at: 19, role: "forest", ang: -120, dist: 40 }, { id: "z12", kind: "walker", at: 21, role: "forest", ang: 170, dist: 46 }, { id: "z13", kind: "runner", at: 23, role: "forest", ang: 75, dist: 58 },
+      ] },
+      hidden: { zombies: [
+        { id: "h0", kind: "walker", at: 1.8, role: "chase" }, { id: "h1", kind: "walker", at: 3.2, role: "chase" }, { id: "h2", kind: "runner", at: 4.6, role: "chase" },
+        { id: "h3", kind: "walker", at: 7, role: "door", dist: 6 }, { id: "h4", kind: "heavy", at: 9, role: "door", dist: 9 },
+        { id: "h5", kind: "walker", at: 11, role: "forest", ang: 35, dist: 34 }, { id: "h6", kind: "runner", at: 13, role: "forest", ang: -60, dist: 44 }, { id: "h7", kind: "walker", at: 15, role: "forest", ang: 100, dist: 30 },
+      ], inside: [
+        { id: "i0", kind: "walker", cell: [14, 10] }, { id: "i1", kind: "walker", cell: [14, 5] }, { id: "i2", kind: "runner", cell: [24, 16] }, { id: "i3", kind: "heavy", cell: [26, 19] },
+      ] },
+    },
     text: {
       breakerLabel: "[E] Take the Heavy Rock Breaker", breakerTaken: "Heavy Rock Breaker! It could shatter big boulders.", breakerName: "Heavy Rock Breaker", breakerDesc: "A heavy iron-headed breaker. Shatters boulders.",
       examine: "[E] Examine the boulders", noTool: "Huge boulders are wedged in the cave mouth, far too heavy to move by hand. You need something heavy to break them. The old lumber camp might have a tool.",
