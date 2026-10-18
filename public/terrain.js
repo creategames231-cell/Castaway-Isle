@@ -3470,33 +3470,86 @@ function lumpyBoulder(THREE) {
 }
 const scText = () => BALANCE.sealedCave.text;
 function sealedWorld(site, lx, ly, lz) { const s = site.info.s, p = worldAt(s, lx, lz); return { x: p.x, y: s.h + ly, z: p.z }; }
-function buildSealedSite(K, P, s, key) {
-  const { THREE, box, cyl } = K, g = new THREE.Group(), R = mkRand(key === "hidden" ? 137 : 131), C = BALANCE.sealedCave, site = SCS[key] = { key, boulders: [], order: [], work: false, nextAt: 0, struck: 0, state: "sealed", synced: false, lastT: 0, info: null, finishAt: 0, entry: null };
-  const greys = [0x9aa0a4, 0x8a9094, 0xa6acae, 0x828a90].map((c) => K.mat(c, 1, 0, { flatShading: true })), dkRock = K.mat(0x5f6366, 1, 0, { flatShading: true });
-  const mossM = K.mat(0x54803a, 1, 0, { flatShading: true }), vineM = K.mat(0x3f6a2e, 1, 0, { side: THREE.DoubleSide }), rootM = K.mat(0x4a3622, 1), black = K.basic(0x020202);
+// ── the cave mound (the look of all three cave entrances, after public/assets/caves.jpg) ───────────────────────────
+// A grassy, moss-covered hill of old rock with a dark arch in the front, carved glowing runes on the big stones, ferns and hanging vines, and a muddy track with puddles
+// leading up to it. The Sealed cave and the Hidden cave block the arch with boulders (see buildSealedSite); the cliff cave (the Deep cave) leaves it open.
+function moundGeometry(THREE) { // a lumpy dome: grey rock low down and on the steep sides, thick green moss and grass on top
+  const geo = new THREE.IcosahedronGeometry(1, 4), p = geo.attributes.position, n = p.count, col = new Float32Array(n * 3);
+  const sm = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < n; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + 0.1 * Math.sin(x * 3.3 + z * 2.1) * Math.cos(y * 2.7 + x) + 0.06 * Math.sin((x - z) * 6.3 + y * 3);
+    const yy = Math.max(y * k, -0.08); p.setXYZ(i, x * k, yy, z * k);
+    const top = sm(0.12, 0.5, y + 0.12 * Math.sin(x * 5.1) * Math.cos(z * 4.3)), patch = 0.5 + 0.5 * Math.sin(x * 9.1 + z * 7.3) * Math.cos(y * 8.7 - x * 3.1);
+    const g = 0.36 + 0.14 * patch, rock = 0.5 + 0.1 * patch; // moss green vs weathered grey-brown
+    col[i * 3] = rock * (1 - top) + 0.3 * top * (0.8 + 0.4 * patch); col[i * 3 + 1] = (rock * 0.97) * (1 - top) + g * top * 1.25; col[i * 3 + 2] = (rock * 0.9) * (1 - top) + 0.16 * top;
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(col, 3)); geo.computeVertexNormals(); return geo;
+}
+function runeAt(K, g, x, y, z, s, kind) { // a carved rune that glows orange (a ring, bars and dots, a different one per stone); it faces out of the cave (+z)
+  const { THREE, box, torus } = K, m = K.basic(0xffa23a), r = new THREE.Group(); r.position.set(x, y, z); g.add(r);
+  const bar = (w, h, px, py, rz) => box(r, w * s, h * s, 0.02, m, px * s, py * s, 0, 0, 0, rz || 0);
+  if (kind === 0) { torus(r, 0.26 * s, 0.022 * s, m, 0, 0, 0, 0, 0, 0); bar(0.05, 0.36, 0, 0); bar(0.3, 0.05, 0, 0.02); }
+  else if (kind === 1) { bar(0.05, 0.5, 0, 0); bar(0.05, 0.34, -0.14, 0.1, 0.7); bar(0.05, 0.34, 0.14, 0.1, -0.7); torus(r, 0.12 * s, 0.02 * s, m, 0, -0.24 * s, 0, 0, 0, 0, Math.PI); }
+  else if (kind === 2) { bar(0.34, 0.05, 0, 0.12); bar(0.34, 0.05, 0, -0.12); bar(0.05, 0.3, -0.12, 0); bar(0.05, 0.3, 0.12, 0); box(r, 0.07 * s, 0.07 * s, 0.02, m, 0, 0, 0); }
+  else { torus(r, 0.2 * s, 0.02 * s, m, 0, 0.06 * s, 0, 0, 0, 0); bar(0.05, 0.26, 0, -0.2); bar(0.2, 0.05, 0, -0.26); }
+  return r;
+}
+// opts: { runes: [[x, y, z, size], ...] extra rune spots (the blocking boulders add theirs) }
+function caveFacade(K, g, R, opts) {
+  const { THREE, box, cyl } = K, o = opts || {};
+  const rockA = [0x9a9486, 0x8b8678, 0x8a9272, 0x7a8466, 0xa49e8f].map((c) => K.mat(c, 1, 0, { flatShading: true })), mossM = [0x5f8f3a, 0x4f7a32, 0x6fa043].map((c) => K.mat(c, 1, 0, { flatShading: true }));
+  const vineM = K.mat(0x4a7a30, 1, 0, { side: THREE.DoubleSide }), fernM = K.mat(0x4b7d2c, 1, 0, { side: THREE.DoubleSide }), fern2 = K.mat(0x5f9a38, 1, 0, { side: THREE.DoubleSide }), rootM = K.mat(0x4a3622, 1);
   const lumpy = K.geo("sboulder", () => lumpyBoulder(THREE));
   const rock = (m, r, x, y, z, sx = 1, sy = 1, sz = 1) => K.put(g, lumpy, m, x, y, z, R() * 0.5, R() * 6, R() * 0.5, r * sx, r * sy, r * sz);
-  // the rock face around the mouth (never moves) and the dark opening behind the boulders
-  box(g, 11, 5.4, 2.4, dkRock, 0, 2.7, -3.4); for (const [x, y, z, r] of [[-3, 3.2, -3.2, 2.6], [3.2, 3.4, -3.3, 2.7], [0, 5.6, -3.0, 2.8], [-6.4, 1.8, -2.4, 2.4], [6.8, 1.9, -2.6, 2.4]]) rock(greys[(R() * 4) | 0], r, x, y, z, 1.1, 0.9, 1.1); // a hill of rock behind
-  for (const sg of [-1, 1]) for (const [x, y, z, r] of [[3.7, 1.6, -0.7, 2.1], [5.6, 1.4, -1.0, 2.4], [4.1, 3.7, -1.3, 2.0], [6.4, 3.0, -1.5, 1.9], [3.0, 4.6, -1.7, 1.6], [7.6, 1.2, -1.6, 2.0]]) rock(greys[(R() * 4) | 0], r, sg * (x + (R() - 0.5) * 0.4), y, z, 1, 0.95, 1.1);
-  rock(greys[1], 2.2, 0, 5.0, -1.2, 2.3, 0.7, 1); rock(greys[2], 1.6, -1.8, 6.0, -1.7); rock(greys[0], 1.7, 1.9, 5.8, -1.5); rock(greys[3], 1.4, 0.2, 6.6, -2.2);
-  box(g, 4.4, 3.7, 0.3, black, 0, 1.85, -1.5);                                                                          // the dark opening
-  // the boulders in the mouth: the bottom row of four, then two, then one on top. order = the way they come down (top first)
+  // the hill itself, vertex-coloured: moss and grass on top, rock lower down
+  if (!o.noHill) { const hill = K.put(g, K.geo("cmound", () => moundGeometry(THREE)), K.mat(0xffffff, 1, 0, { vertexColors: true }), 0, -0.1, -4.4, 0, 0, 0, 8.4, 5.6, 5.6); hill.castShadow = false; }
+  // arch stones and big flank rocks, each with a moss cap (the weathered stacked look of the reference)
+  const arch = [];
+  for (let a = 18; a <= 162; a += 18) { const rad = a * Math.PI / 180; arch.push([Math.cos(rad) * 2.75, 1.9 + Math.sin(rad) * 2.45, -0.15, 0.62 + R() * 0.2]); }
+  for (const [x, y, z, r] of arch) rock(rockA[(R() * 5) | 0], r, x, y, z, 1.05, 0.95, 1);
+  for (const sg of [-1, 1]) for (const [x, y, z, r] of [[3.9, 1.1, -0.4, 1.4], [5.1, 1.0, -0.8, 1.7], [4.4, 2.6, -0.9, 1.5], [6.3, 1.4, -1.6, 1.5], [3.6, 4.0, -1.5, 1.3], [5.4, 3.0, -1.7, 1.4], [7.2, 1.0, -2.2, 1.3]]) {
+    const xx = sg * (x + (R() - 0.5) * 0.4); rock(rockA[(R() * 5) | 0], r, xx, y, z, 1, 0.92, 1.05); if (y > 1.2 || R() < 0.8) rock(mossM[(R() * 3) | 0], r * 0.7, xx + (R() - 0.5) * 0.4, y + r * 0.7, z, 1.2, 0.34, 1.2);
+  }
+  rock(rockA[1], 1.9, 0, 5.3, -1.3, 1.9, 0.75, 1); rock(mossM[1], 1.3, 0, 6.0, -1.3, 1.8, 0.3, 1); for (const [x, y] of [[-1.8, 5.8], [1.9, 5.7]]) rock(mossM[(R() * 3) | 0], 1.0, x, y, -1.6, 1.2, 0.35, 1);
+  // the dark arch (rounded top) in front of the hill
+  const sh = new THREE.Shape(); sh.moveTo(-2.2, 0); sh.lineTo(-2.2, 1.9); sh.absarc(0, 1.9, 2.2, Math.PI, 0, true); sh.lineTo(2.2, 0); sh.lineTo(-2.2, 0);
+  const archM = new THREE.Mesh(K.geo("carch", () => new THREE.ShapeGeometry(sh, 16)), K.basic(0x020202)); archM.position.set(0, 0, -0.4); g.add(archM);
+  box(g, 5.2, 4.8, 3.0, K.basic(0x050505), 0, 2.4, -2.2); // the dark behind it: a deep hole whichever way you look in
+  // carved runes on the big stones
+  const runeSpots = [[-3.9, 1.5, 1.05, 0.9], [-4.6, 2.9, 0.4, 0.8], [4.1, 1.7, 1.0, 0.95], [4.9, 3.1, 0.2, 0.8], [-5.6, 1.6, 0.2, 0.75], [5.7, 1.6, 0.1, 0.8]].concat(o.runes || []).filter((q) => Math.abs(q[0]) <= (o.runeMax || 99));
+  runeSpots.forEach(([x, y, z, s], i) => runeAt(K, g, x, y, z + 0.35, s, i % 4));
+  // growth: ferns and big leaves around the foot, vines and moss hanging off the arch and the hill
+  const vines = [];
+  for (let i = 0; i < 18; i++) { const x = -3.2 + R() * 6.4, len = 0.9 + R() * 2.0, v = cyl(g, 0.015, 0.04, len, vineM, x, 4.7 - len / 2 - R() * 0.4, 0.2 + R() * 1.0, 0, 0, 0, 5); vines.push(v); }
+  for (let i = 0; i < 8; i++) { const x = -3.8 + R() * 7.6, y = 1 + R() * 3.4; cyl(g, 0.05, 0.1, 0.8 + R() * 0.8, rootM, x, y, 0.5 + R() * 0.6, R() * 0.5, R() * 3, 0.5 + R() * 1.2, 5); }
+  for (let c = 0; c < 16; c++) { // a fern: fronds fanning out from one point, low
+    const a0 = R() * Math.PI * 2, rr = 3.2 + R() * 5.5, cx = Math.cos(a0) * rr, cz = Math.sin(a0) * rr * 0.55 + 0.8, n = 6 + ((R() * 4) | 0), mat = R() < 0.5 ? fernM : fern2;
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + R(), tilt = 0.9 + R() * 0.5; cyl(g, 0.0, 0.1, 1.1 + R() * 0.7, mat, cx + Math.cos(a) * 0.35, 0.45, cz + Math.sin(a) * 0.35, Math.sin(a) * tilt, 0, -Math.cos(a) * tilt, 4); }
+  }
+  for (let i = 0; i < 14; i++) { const x = -7 + R() * 14, z = -0.6 + R() * 2.4, lf = K.plane(g, 0.55 + R() * 0.4, 1.0 + R() * 0.7, R() < 0.5 ? fernM : fern2, x, 0.6, z, -0.5 - R() * 0.7, R() * 6.28, 0); void lf; }
+  // the muddy track out of the arch, with puddles: soft-edged patches painted from a radial gradient, so there is no hard outline
+  const soft = (hex, alpha) => K.geo("csoft" + hex + alpha, () => { const cv = document.createElement("canvas"); cv.width = cv.height = 64; const x = cv.getContext("2d"), gr = x.createRadialGradient(32, 32, 2, 32, 32, 31), rgb = ((hex >> 16) & 255) + "," + ((hex >> 8) & 255) + "," + (hex & 255); gr.addColorStop(0, "rgba(" + rgb + "," + alpha + ")"); gr.addColorStop(0.55, "rgba(" + rgb + "," + alpha * 0.85 + ")"); gr.addColorStop(1, "rgba(" + rgb + ",0)"); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t; });
+  const patch = (hex, alpha, x, z, sx, sz, rough, rot) => { const mat = new THREE.MeshStandardMaterial({ map: soft(hex, alpha), transparent: true, depthWrite: false, roughness: rough, metalness: rough < 0.3 ? 0.25 : 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); const m = new THREE.Mesh(K.geo("cpatch", () => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), mat); m.position.set(x, 0.045, z); m.rotation.y = rot || 0; m.scale.set(sx, 1, sz); m.renderOrder = 1; g.add(m); };
+  patch(0x5c4a34, 0.95, 0, 5.2, 5.4, 11, 1, 0); patch(0x4a3a28, 0.7, 0.3, 3.4, 4.2, 4.2, 1, 0.5); patch(0x6b5a40, 0.8, -0.6, 8.8, 4, 5, 1, 0.9); // the worn, muddy ground
+  for (const [x, z, sx, sz, rot] of [[1.3, 4.6, 2.2, 1.4, 0.3], [-1.1, 7.4, 2.8, 1.8, -0.4], [0.7, 9.6, 2, 1.3, 0.8], [-1.7, 3.7, 1.5, 1.0, 0.1]]) patch(0x7fa2b4, 0.85, x, z, sx, sz, 0.12, rot); // the puddles
+  return { vines };
+}
+
+function buildSealedSite(K, P, s, key) {
+  const { THREE } = K, g = new THREE.Group(), R = mkRand(key === "hidden" ? 137 : 131), C = BALANCE.sealedCave, site = SCS[key] = { key, boulders: [], order: [], work: false, nextAt: 0, struck: 0, state: "sealed", synced: false, lastT: 0, info: null, finishAt: 0, entry: null };
+  const rockA = [0x9a9486, 0x8b8678, 0xa49e8f, 0x827d70].map((c) => K.mat(c, 1, 0, { flatShading: true })), mossM = K.mat(0x5f8f3a, 1, 0, { flatShading: true }), lumpy = K.geo("sboulder", () => lumpyBoulder(THREE));
+  const fc = caveFacade(K, g, R, null); // the hill, the arch, the runes, the growth, the muddy track
+  // the boulders in the mouth: the bottom row of four, then two, then one on top. order = the way they come down (top first). Each wears a moss cap and a glowing rune
   const spec = [[-1.8, 1.0, 0.5, 1.25], [-0.6, 1.0, 0.95, 1.3], [0.6, 1.0, 0.7, 1.25], [1.8, 1.0, 0.4, 1.2], [-1.1, 2.3, 0.55, 1.15], [1.1, 2.3, 0.5, 1.15], [0, 3.3, 0.4, 1.1]];
   site.boulders = spec.slice(0, C.boulders).map(([x, y, z, r], i) => {
-    const m = rock(greys[i % 4], r, x, y, z, 1.05, 0.9, 1.0), b = { mesh: m, lx: x, ly: y, lz: z, r, alive: true, fall: null };
+    const m = K.put(g, lumpy, rockA[i % 4], x, y, z, 0, 0, 0, r * 1.05, r * 0.9, r), b = { mesh: m, lx: x, ly: y, lz: z, r, alive: true, fall: null };
+    K.put(m, lumpy, mossM, 0, 0.8, 0, 0, i, 0, 0.62, 0.3, 0.62); runeAt(K, m, 0, 0.05, 0.92, 0.75 / r, i % 4); // child meshes fall with the boulder
     solidAt(s, x, z, r * 2, r * 1.8, () => b.alive); return b;
   });
   site.order = [6, 5, 4, 3, 2, 1, 0].filter((i) => i < site.boulders.length);
-  // the face and the opening can never be walked into, with or without the boulders
+  // the hill and the arch can never be walked into, with or without the boulders
   solidAt(s, -5.4, -0.8, 6, 3.4); solidAt(s, 5.4, -0.8, 6, 3.4); solidAt(s, 0, -2.4, 6, 2);
-  // growth: hanging vines, roots draped over the rock, moss on top of the boulders, grass and ferns at the foot
-  const vines = [];
-  for (let i = 0; i < 14; i++) { const x = -2.6 + R() * 5.2, len = 0.9 + R() * 1.7, v = cyl(g, 0.015, 0.035, len, vineM, x, 4.9 - len / 2 - R() * 0.2, 0.6 + R() * 0.9, 0, 0, 0, 5); vines.push(v); }
-  for (let i = 0; i < 5; i++) { const x = -3.4 + R() * 6.8, y = 1 + R() * 3.4; cyl(g, 0.05, 0.1, 0.9 + R() * 0.8, rootM, x, y, 0.8 + R() * 0.5, R() * 0.5, R() * 3, 0.5 + R() * 1.2, 5); }
-  for (const b of site.boulders) if (b.ly > 1.5 || R() < 0.4) rock(mossM, 0.5 + R() * 0.3, b.lx + (R() - 0.5) * 0.5, b.ly + b.r * 0.78, b.lz, 1, 0.3, 1);
-  const fern = K.mat(0x4d7a35, 1);
-  for (let i = 0; i < 26; i++) { const a = R() * Math.PI * 2, x = Math.cos(a) * (2 + R() * 5.2), z = 0.4 + R() * 2.2; cyl(g, 0.0, 0.1, 0.5 + R() * 0.6, fern, x, 0.28, z, (R() - 0.5) * 0.4, 0, (R() - 0.5) * 0.5, 5); }
+  const vines = fc.vines;
   placeGroup(g, s);
   // where things are in the world (client.js uses it for the dust, the shaking, and to let the zombies out)
   const ox = Math.sin(s.yaw), oz = Math.cos(s.yaw);
@@ -3513,6 +3566,16 @@ function buildSealedSite(K, P, s, key) {
     });
   ZN.entrances.push({ key, x: s.x + ox * 0.5, z: s.z + oz * 0.5, h: s.h, outX: ox, outZ: oz, big: true });
   ZN.anims.push((t) => { vines.forEach((v, i) => { v.rotation.z = Math.sin(t * 0.8 + i * 1.3) * 0.05; }); sealedTick(site, t); });
+}
+function buildCliffMouth(K, P, x, z, h, outX, outZ) { // the Deep cave: the same hill and arch as the sealed caves, but open (no boulders)
+  const { THREE } = K, g = new THREE.Group(), R = mkRand(67), s = { x, z, h, yaw: Math.atan2(outX, outZ) }, fc = caveFacade(K, g, R, { noHill: true, runeMax: 3.95 });
+  placeGroup(g, s);
+  solidAt(s, -5.4, -0.8, 6, 3.4); solidAt(s, 5.4, -0.8, 6, 3.4); solidAt(s, 0, -2.2, 5.2, 2.6);
+  const open = new THREE.Mesh(K.geo("open", () => new THREE.BoxGeometry(1, 1, 1)), K.basic(0x000000, { transparent: true, opacity: 0 })); // invisible mesh for the pickup entry
+  open.position.set(x + outX * 1.6, h + 1, z + outZ * 1.6); TLZ.scene.add(open); ZN.groups.push(open);
+  TLZ.ammoBoxes.push({ mesh: open, pos: new THREE.Vector3(x + outX * 1.8, h, z + outZ * 1.8), taken: false, hidden: true, label: TLZ.enterCave ? BALANCE.caves.text.enter : Z.text.sealedLabel, onTake: () => { if (TLZ.enterCave) { TLZ.enterCave("cliffs"); return false; } TLZ.pushToast(Z.text.sealed, true); return false; } });
+  ZN.entrances.push({ key: "cliffs", x, z, h, outX, outZ, big: true });
+  ZN.anims.push((t) => { fc.vines.forEach((v, i) => { v.rotation.z = Math.sin(t * 0.8 + i * 1.3) * 0.05; }); });
 }
 function strikeSealed(site, t) { // one blow of the Heavy Rock Breaker: shake the next boulder, dust, then it tumbles away
   const k = site.order[site.struck]; if (k === undefined) return;
@@ -3592,7 +3655,7 @@ export function buildZones(mapId) {
     let d = C.radius;
     for (; d < C.radius + C.edge + 12; d += 0.25) if (TLZ.islandHeight(c.x + dx * d, c.z + dz * d) < c.h + 0.5) break; // first point where the face reaches the ground
     const x = c.x + dx * (d - 0.4), z = c.z + dz * (d - 0.4), h = TLZ.islandHeight(x, z);
-    sealedEntrance(K, P, x, z, h, dx, dz, true, "cliffs");
+    if (mapId === "forest") buildCliffMouth(K, P, x, z, h, dx, dz); else sealedEntrance(K, P, x, z, h, dx, dz, true, "cliffs"); // the Whispering Forest's caves share one look
     const fp = worldAt({ x, z, yaw: Math.atan2(dx, dz) }, -3.2, 3.2); ZN.anchors.cliffs = new THREE.Vector3(fp.x, TLZ.islandHeight(fp.x, fp.z) + 0.05, fp.z); // the Fuel component lies at the foot, until Cave 2 exists
   }
 }
