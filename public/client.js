@@ -356,6 +356,25 @@ function sfxFootstep(sprinting) { playNoiseBurst({ duration: 0.08, filterType: "
 function sfxDrink() { playTone({ freq: 500, duration: 0.18, gain: 0.25, slideTo: 700 }); playTone({ freq: 350, duration: 0.22, gain: 0.15, slideTo: 550 }); }
 function sfxEat() { playNoiseBurst({ duration: 0.09, filterType: "highpass", freq: 1800, q: 0.7, gain: 0.3 }); playNoiseBurst({ duration: 0.09, filterType: "highpass", freq: 2200, q: 0.7, gain: 0.25 }); }
 function sfxPickup() { playTone({ freq: 660, type: "triangle", duration: 0.12, gain: 0.3, slideTo: 990 }); setTimeout(() => playTone({ freq: 990, type: "triangle", duration: 0.15, gain: 0.25, slideTo: 1320 }), 90); }
+// Item pickup: a real recording (public/assets/audio/item-pickup.mp3) played on the effects bus, so the Sound effects slider and the limiter apply.
+// Until the file is there (or if it fails to load) a soft synthesised rustle is used instead. One sound per 160 ms, however many gains arrive together.
+const PICKUP_SRC = "/assets/audio/item-pickup.mp3", PICKUP_GAIN = 0.55;
+let pickupBuf = null, pickupLoad = null, pickupLastAt = -1e9;
+function loadPickupSound() {
+  if (pickupLoad || !actx) return;
+  pickupLoad = fetch(PICKUP_SRC).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error("HTTP " + r.status)))).then((ab) => actx.decodeAudioData(ab)).then((b) => { pickupBuf = b; }).catch(() => { /* no file: the synthesised rustle is used */ });
+}
+function sfxItemPickup() {
+  const now = performance.now(); if (now - pickupLastAt < 160) return; pickupLastAt = now;
+  ensureAudio(); if (!actx || !masterGain) return;
+  if (!pickupLoad) loadPickupSound();
+  if (pickupBuf) {
+    const src = actx.createBufferSource(), g = actx.createGain(); src.buffer = pickupBuf; g.gain.value = PICKUP_GAIN;
+    src.connect(g).connect(masterGain); src.start(); return;
+  }
+  playNoiseBurst({ duration: 0.11, filterType: "bandpass", freq: 1500, q: 0.6, gain: 0.1 }); // fallback: a soft rustle and a small low thump, nothing musical
+  setTimeout(() => { playNoiseBurst({ duration: 0.09, filterType: "bandpass", freq: 2300, q: 0.7, gain: 0.07 }); playTone({ freq: 150, type: "sine", duration: 0.1, gain: 0.08, slideTo: 95 }); }, 70);
+}
 function sfxHurt() { playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 700, q: 0.6, gain: 0.5 }); playTone({ freq: 180, type: "sawtooth", duration: 0.25, gain: 0.3, slideTo: 60 }); }
 function sfxBuild() { for (let i = 0; i < 4; i++) setTimeout(() => playNoiseBurst({ duration: 0.06, filterType: "bandpass", freq: 900, q: 3, gain: 0.35 }), i * 180); }
 function sfxGrowl(intensity) {
@@ -2952,8 +2971,10 @@ function trackGains() {
     if (v.hasGun && !p.gun) { floatText("Flare gun!", "#ffffff"); G.wpnHintUntil = performance.now() + 4000; }
     if (v.hasSpear && !p.spear) { floatText("Spear crafted!", "#ffffff"); G.wpnHintUntil = performance.now() + 4000; }
     if (v.shelters.length > p.shelters) { floatText("Shelter built!", "#c8fa4b"); RUN.shelters++; }
+    const gained = v.wood > p.wood || v.food > p.food || v.water > p.water || v.ammo > p.ammo || v.artifactsFound > p.parts || (v.hasGun && !p.gun) || (v.medkits || 0) > (p.medkits || 0);
+    if (gained && performance.now() - (G.shopBuyAt || -1e9) > 2000) sfxItemPickup(); // only a real gain from the server (a refused or full-pack pickup changes nothing); buying has its own sound
   }
-  G.inv = { gatherSeq: (v.lastGather && v.lastGather.seq) || 0, wood: v.wood, food: v.food, water: v.water, ammo: v.ammo, parts: v.artifactsFound, gun: v.hasGun, spear: v.hasSpear, shelters: v.shelters.length };
+  G.inv = { gatherSeq: (v.lastGather && v.lastGather.seq) || 0, wood: v.wood, food: v.food, water: v.water, ammo: v.ammo, medkits: v.medkits || 0, parts: v.artifactsFound, gun: v.hasGun, spear: v.hasSpear, shelters: v.shelters.length };
 }
 // brief flash on the stamina bar when a sprint starts
 const staminaBarEl = document.getElementById("stamina");
@@ -2975,7 +2996,7 @@ function lootGate(action) {
   const c = lootContents(v, action); if (!c) return false;
   const p = planLoot(v, c);
   if (!p.any) { notifyPackFull(Object.keys(c).find((r) => roomFor(v, r) <= 0) || Object.keys(c)[0]); return true; }
-  if (p.rest) { send({ type: "action", action }); pushToast("Your pack is full: you took what fits. The rest stays here.", true); sfxPickup(); return true; }
+  if (p.rest) { send({ type: "action", action }); pushToast("Your pack is full: you took what fits. The rest stays here.", true); return true; }
   return false;
 }
 // ── UC shop (key U / the cart in the HUD). Items and prices: BALANCE.uc.shop. The server re-checks every purchase (buy_item). ──
@@ -3012,7 +3033,7 @@ shopEl.addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) { if (e.target === shopEl) toggleShop(false); return; }
   if (b.dataset.close) return toggleShop(false);
   if (b.dataset.testuc) return send({ type: "action", action: { type: "credit_uc", amount: 100 } });
-  if (b.dataset.buy && !b.disabled) { send({ type: "action", action: { type: "buy_item", itemId: b.dataset.buy } }); sfxPickup(); }
+  if (b.dataset.buy && !b.disabled) { send({ type: "action", action: { type: "buy_item", itemId: b.dataset.buy } }); G.shopBuyAt = performance.now(); sfxPickup(); }
 });
 { const sb = document.getElementById("shopBtn"); if (sb) sb.addEventListener("click", (e) => { e.stopPropagation(); toggleShop(); }); }
 // ── Backpack inventory panel (key I / the pack button in the HUD). Read-only view of the real game state (G.view, capacities from /backpack.js);
@@ -4303,8 +4324,7 @@ function takeGun(gp) {
   rememberCarried("gun", gp.mesh, null);
   scene.remove(gp.mesh);
   if (gunPickup === gp) gunPickup = null;
-  if (G.nearGun === gp) G.nearGun = null;
-  sfxPickup();
+  if (G.nearGun === gp) G.nearGun = null; // the pickup sound plays in trackGains once the server confirms the gun
 }
 function takeAmmoItem(ab) {
   if (ab.onTake && ab.onTake() === false) return; // hidden pickups (Bane, spade, torch) have their own action; false = not taken yet (e.g. still digging)
@@ -4314,15 +4334,14 @@ function takeAmmoItem(ab) {
   ab.taken = true;
   if (ab.carryKey) rememberCarried(ab.carryKey, ab.mesh, ab);
   if (G.nearAmmo === ab) G.nearAmmo = null;
-  sfxPickup();
+  if (ab.onTake) sfxItemPickup(); // torch / spade / Bane: taken for sure (ammo boxes play it in trackGains, once the pack really took the rounds)
 }
 function triggerInteract() {
   if (G.climb) return; // busy climbing
   if (G.lookout) { toggleLookout(); return; } // on top of the watchtower: E climbs down
   if (G.nearArtifact) {
     send({ type: "action", action: { type: "find_artifact", id: G.nearArtifact.id } });
-    pickupFx(G.nearArtifact.pos.x, G.nearArtifact.pos.y, G.nearArtifact.pos.z, FX_COLORS.part);
-    sfxPickup();
+    pickupFx(G.nearArtifact.pos.x, G.nearArtifact.pos.y, G.nearArtifact.pos.z, FX_COLORS.part); // the pickup sound plays in trackGains once the server counts the part
   } else if (G.nearGun) {
     const gp = G.nearGun;
     if (carryBlock("weapon")) { openSwap("weapon", "flare gun", () => takeGun(gp)); sfxDenied(); return; } // already carrying the most weapons the backpack allows
@@ -4344,8 +4363,7 @@ function triggerInteract() {
     if (G.pendingNode === node && performance.now() - G.pendingAt < 1500) return; // already waiting on the server
     send({ type: "action", action: node.left > 0 ? { type: "gather", resource: node.type, want: node.left } : { type: "gather", resource: node.type } }); // node.left: what a node I could only partly empty still holds
     pickupFx(node.pos.x, node.pos.y, node.pos.z, FX_COLORS[node.type]);
-    if (node.type !== "water") { G.pendingNode = node; G.pendingAt = performance.now(); } // removed in trackGains once the gain arrives
-    sfxPickup();
+    if (node.type !== "water") { G.pendingNode = node; G.pendingAt = performance.now(); } // removed in trackGains once the gain arrives (which also plays the pickup sound)
   }
 }
 function triggerEat() {

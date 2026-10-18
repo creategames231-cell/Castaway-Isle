@@ -28,6 +28,7 @@ const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".glb": "model/gltf-binary",
+  ".mp3": "audio/mpeg",
   ".json": "application/json",
   ".css": "text/css",
   ".webmanifest": "application/manifest+json",
