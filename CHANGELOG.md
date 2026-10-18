@@ -7,7 +7,7 @@
 ## The Hidden cave is sealed too; more, scarier zombies
 - The Whispering Forest's Hidden cave is blocked by boulders like the Sealed cave (same Heavy Rock Breaker). Breaking them lets 8 zombies out, and 4 more wait inside the cave. Nothing else in the cave changed. Server flags `hiddenOpen`, `hiddenEvent`.
 - The Sealed cave now lets 14 zombies out (was 8).
-- Zombie look: torn bloody clothes, sunken eyes, an open bloody mouth, no rucksack (see `overview.md`).
+- Zombie look: torn bloody clothes, no rucksack, and the survivor's own human face (the red tongue and white eyes were removed).
 
 ## The sealed cave and the zombies
 - New Whispering Forest area `sealed`: a cave blocked by 7 boulders. The **Heavy Rock Breaker** (lumber camp) breaks them one strike at a time; then 8 zombies come out of the cave, once, and stay in the world. See "The sealed cave and the zombies" in `overview.md`.

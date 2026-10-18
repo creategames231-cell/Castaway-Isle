@@ -2536,13 +2536,6 @@ function zombieMaterial(srcMat, kind) { // one material per kind: the shared zom
   m.color.setHex(kind === "runner" ? 0xe6e2da : kind === "heavy" ? 0xa9a39a : 0xcfcabf); m.roughness = 1; m.metalness = 0; m.metalnessMap = null; m.emissive.setHex(DEBUG && window.__zlit ? 0x3d3b36 : 0x1c1b18); // never pure black in the shade
   zombieMats[key] = m; return m;
 }
-let zombieFace = null;
-function zombieFaceKit() { // shared geometry and materials for every zombie's face
-  if (zombieFace) return zombieFace;
-  const flat = (hex) => new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  zombieFace = { disc: new THREE.CircleGeometry(1, 14), ball: new THREE.SphereGeometry(1, 8, 6), box: new THREE.BoxGeometry(1, 1, 1), dark: flat(0x1b0d0c), mouth: flat(0x2a0707), blood: flat(0x8f0f0f), tooth: new THREE.MeshBasicMaterial({ color: 0xcfc6a2 }) };
-  return zombieFace;
-}
 function zombieBoneAxes(clone) { // the model's own left-right / forward axes in every bone's local frame (same trick as applyJumpPose)
   const names = { sp: /Spine$/, s1: /Spine(1|01)$/, s2: /Spine(2|02)$/, hd: /Head$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, nk: /(Neck|neck)$/ };
   const jb = {}; clone.traverse((o) => { if (!o.isBone) return; for (const k in names) if (!jb[k] && names[k].test(o.name)) jb[k] = o; });
@@ -2565,21 +2558,8 @@ function createZombie(kindName, id) {
   clone.traverse((o) => { if (o.isBone) for (const c of o.children.slice()) if (!c.isBone) o.remove(c); }); // no rucksack, no weapon, no torch
   const jb = zombieBoneAxes(clone);
   const mixer = new THREE.AnimationMixer(clone), walk = mixer.clipAction(tpl.acts.walk.getClip()); walk.play(); walk.time = Math.random() * walk.getClip().duration;
-  const eyeM = new THREE.MeshBasicMaterial({ color: 0xeef2e4, fog: false });
-  if (jb.hd) { // the face: sized from the head bone to the top of the head, so it fits whatever the model's scale is
-    let top = null; clone.traverse((o) => { if (!top && o.isBone && /HeadTop_End$/.test(o.name)) top = o; });
-    const hw = new THREE.Vector3(), tw = new THREE.Vector3(); jb.hd.getWorldPosition(hw);
-    const H = top ? top.getWorldPosition(tw).distanceTo(hw) : 0.05, hq = jb.hd.getWorldQuaternion(new THREE.Quaternion()).invert(), hs = jb.hd.getWorldScale(new THREE.Vector3()).x || 1;
-    const part = (geo, mat, x, y, z, sx, sy, sz) => { const m = new THREE.Mesh(geo, mat); m.position.copy(jb.hd.worldToLocal(hw.clone().add(new THREE.Vector3(x * H, y * H, z * H)))); m.quaternion.copy(hq); m.scale.set(sx * H / hs, sy * H / hs, sz * H / hs); m.frustumCulled = false; jb.hd.add(m); return m; };
-    const kit = zombieFaceKit(), dark = kit.dark, blood = kit.blood, tooth = kit.tooth;
-    for (const sx of [-1, 1]) { part(kit.disc, dark, sx * 0.16, 0.56, 0.47, 0.082, 0.066, 1); part(kit.ball, eyeM, sx * 0.16, 0.555, 0.482, 0.034, 0.034, 0.02); } // sunken sockets, pale clouded eyes
-    part(kit.disc, kit.mouth, 0, 0.2, 0.475, 0.15, 0.065, 1);                                                              // an open mouth
-    for (let i = -3; i <= 3; i++) part(kit.box, tooth, i * 0.04, 0.245 - Math.abs(i) * 0.004, 0.482, 0.024, 0.03, 0.02); // upper teeth
-    for (let i = -2; i <= 2; i++) part(kit.box, tooth, i * 0.04, 0.158 + Math.abs(i) * 0.004, 0.482, 0.022, 0.026, 0.02);  // lower teeth
-    part(kit.disc, blood, 0.03, 0.07, 0.472, 0.04, 0.13, 1); part(kit.disc, blood, -0.12, 0.2, 0.472, 0.03, 0.09, 1); part(kit.disc, blood, -0.14, 0.64, 0.468, 0.05, 0.08, 1);       // blood down the chin and across the brow
-  }
   const root = new THREE.Group(); root.add(clone); root.scale.set(K.scale, K.scale, K.scale);
-  root.userData = { isZombie: true, id, kind: kindName, health: K.health, maxHealth: K.health, speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, skinned: { mixer, walk, jb, tPass: tpl.acts.idle ? tpl.acts.idle.time : 0, dur: walk.getClip().duration }, eyeM, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
+  root.userData = { isZombie: true, id, kind: kindName, health: K.health, maxHealth: K.health, speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, skinned: { mixer, walk, jb, tPass: tpl.acts.idle ? tpl.acts.idle.time : 0, dur: walk.getClip().duration }, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
   return root;
 }
 const _zq = new THREE.Quaternion();
