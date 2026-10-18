@@ -358,7 +358,7 @@ function sfxEat() { playNoiseBurst({ duration: 0.09, filterType: "highpass", fre
 function sfxPickup() { playTone({ freq: 660, type: "triangle", duration: 0.12, gain: 0.3, slideTo: 990 }); setTimeout(() => playTone({ freq: 990, type: "triangle", duration: 0.15, gain: 0.25, slideTo: 1320 }), 90); }
 // Item pickup: a real recording (public/assets/audio/item-pickup.mp3) played on the effects bus, so the Sound effects slider and the limiter apply.
 // Until the file is there (or if it fails to load) a soft synthesised rustle is used instead. One sound per 160 ms, however many gains arrive together.
-const PICKUP_SRC = "/assets/audio/item-pickup.mp3", PICKUP_GAIN = 0.55;
+const PICKUP_SRC = "/assets/audio/item-pickup.mp3", PICKUP_GAIN = 0.9;
 let pickupBuf = null, pickupLoad = null, pickupLastAt = -1e9;
 function loadPickupSound() {
   if (pickupLoad || !actx) return;
@@ -372,8 +372,10 @@ function sfxItemPickup() {
     const src = actx.createBufferSource(), g = actx.createGain(); src.buffer = pickupBuf; g.gain.value = PICKUP_GAIN;
     src.connect(g).connect(masterGain); src.start(); return;
   }
-  playNoiseBurst({ duration: 0.11, filterType: "bandpass", freq: 1500, q: 0.6, gain: 0.1 }); // fallback: a soft rustle and a small low thump, nothing musical
-  setTimeout(() => { playNoiseBurst({ duration: 0.09, filterType: "bandpass", freq: 2300, q: 0.7, gain: 0.07 }); playTone({ freq: 150, type: "sine", duration: 0.1, gain: 0.08, slideTo: 95 }); }, 70);
+  // fallback, built to sound like picking something up off the ground: a crisp leaf / cloth rustle, a second softer rustle, and a small low "tup" of the item landing in the pack
+  playNoiseBurst({ duration: 0.09, filterType: "highpass", freq: 2200, q: 0.7, gain: 0.34 });
+  setTimeout(() => playNoiseBurst({ duration: 0.12, filterType: "bandpass", freq: 3200, q: 0.9, gain: 0.26 }), 45);
+  setTimeout(() => { playTone({ freq: 230, type: "sine", duration: 0.09, gain: 0.2, slideTo: 130 }); playNoiseBurst({ duration: 0.05, filterType: "bandpass", freq: 900, q: 1.2, gain: 0.22 }); }, 95);
 }
 function sfxHurt() { playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 700, q: 0.6, gain: 0.5 }); playTone({ freq: 180, type: "sawtooth", duration: 0.25, gain: 0.3, slideTo: 60 }); }
 function sfxBuild() { for (let i = 0; i < 4; i++) setTimeout(() => playNoiseBurst({ duration: 0.06, filterType: "bandpass", freq: 900, q: 3, gain: 0.35 }), i * 180); }
