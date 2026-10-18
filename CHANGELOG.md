@@ -1,7 +1,7 @@
 # Changelog
 
 ## One look for the three forest caves
-- The Sealed cave, the Hidden cave and the cliff cave (Deep cave) entrances on the Whispering Forest now share one look: a mossy hill of rock with a dark arch, glowing carved runes, ferns, vines and a muddy track with puddles (after `assets/caves.jpg`). The two sealed caves still need the boulders broken first; the cliff cave stays open.
+- The Sealed cave, the Hidden cave and the cliff cave (Deep cave) entrances on the Whispering Forest now share one look: a mossy hill of rock with a dark arch cut into it (open to see into once the boulders are broken), ferns, vines and a muddy track with puddles (after `assets/caves.jpg`). No glowing marks on the stones. The two sealed caves still need the boulders broken first; the cliff cave stays open.
 
 ## The Hidden cave is sealed too; more, scarier zombies
 - The Whispering Forest's Hidden cave is blocked by boulders like the Sealed cave (same Heavy Rock Breaker). Breaking them lets 8 zombies out, and 4 more wait inside the cave. Nothing else in the cave changed. Server flags `hiddenOpen`, `hiddenEvent`.
