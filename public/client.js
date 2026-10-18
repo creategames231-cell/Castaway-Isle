@@ -359,7 +359,7 @@ function sfxEat() { playNoiseBurst({ duration: 0.09, filterType: "highpass", fre
 function sfxPickup() { playTone({ freq: 660, type: "triangle", duration: 0.12, gain: 0.3, slideTo: 990 }); setTimeout(() => playTone({ freq: 990, type: "triangle", duration: 0.15, gain: 0.25, slideTo: 1320 }), 90); }
 // Item pickup: a real recording (public/assets/audio/item-pickup.mp3) played on the effects bus, so the Sound effects slider and the limiter apply.
 // Until the file is there (or if it fails to load) a soft synthesised rustle is used instead. One sound per 160 ms, however many gains arrive together.
-const PICKUP_SRCS = ["/assets/audio/item-pickup.mp3", "/assets/audio/item-pickup.ogg", "/assets/audio/item-pickup.wav"], PICKUP_GAIN = 0.4; // the first file that exists is used
+const PICKUP_SRCS = ["/assets/audio/item-pickup.wav", "/assets/audio/item-pickup.mp3", "/assets/audio/item-pickup.ogg"], PICKUP_GAIN = 0.6; // the first file that exists is used
 let pickupBuf = null, pickupLoad = null, pickupLastAt = -1e9;
 function loadPickupSound() { // called once the audio graph exists (first click / key), so the file is decoded long before the first pickup
   if (pickupLoad || !actx) return;

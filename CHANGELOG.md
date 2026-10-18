@@ -1,5 +1,9 @@
 # Changelog
 
+## Item pickup sound
+- Every pickup (food, wood, water, ammo, flares, medkits, vehicle parts, the flare gun, torch, spade) plays one short leaf-litter sound, `public/assets/audio/item-pickup.wav` (volume `PICKUP_GAIN` in `client.js`). It plays only when the server confirms the gain, so a full pack or a failed pickup is silent. If the file is missing the game falls back to a synthesised rustle.
+- Sound credit: cut from "20 Rustles of Dry Leaves" by qubodup (CC0, opengameart.org/content/20-rustles-dry-leaves), with a small synthesised thump added.
+
 ## Phone HUD redesign (uncommitted)
 - Slim translucent status panel, thin compass, day / parts pills, minimap + round menu button; essential action buttons only; build / craft / rest / parts moved into the backpack Actions section; one tutorial hint at a time (skip from the pause menu); temporary dusk notice. Touch devices only. See overview.md.
 
