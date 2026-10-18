@@ -694,6 +694,49 @@
       @keyframes promptIn { from { opacity:0; transform:translateX(-50%) translateY(6px) scale(.96); } to { opacity:1; transform:translateX(-50%); } }
       .screen { scrollbar-width:thin; scrollbar-color:#2a2f36 transparent; }
       @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; } #loading .spin { animation-duration:1.4s !important; animation-iteration-count:infinite !important; } }
+      /* Compact landscape play layout: reserve the centre for the 3D scene and keep each HUD cluster in its own corner. */
+      @media (orientation:landscape) and (max-height:600px) and (max-width:1100px) {
+        html.touch {
+          --ls:clamp(8px, 1.8vw, 14px); --lstats:clamp(144px, 22vw, 184px);
+          --lmini:clamp(76px, 24vh, 104px); --ljoy:clamp(82px, 24vh, 108px);
+          --lmain:clamp(44px, 12vh, 54px); --lsmall:clamp(36px, 9.5vh, 42px); --lgap:5px;
+          --lactions:calc(4 * var(--lsmall) + 3 * var(--lgap));
+        }
+        html.touch, html.touch body, html.touch #app { width:100%; height:100%; height:100dvh; overflow:hidden; }
+        .touch #stats { top:calc(8px + env(safe-area-inset-top)); left:calc(var(--ls) + env(safe-area-inset-left)); width:var(--lstats); padding:5px 7px; gap:3px; }
+        .touch #stats .bar-label, .touch #stats .bar-num { display:none !important; }
+        .touch #stats .bar-row { gap:5px; }
+        .touch #stats .bar-icon { width:16px; font-size:13px; }
+        .touch #stats .bar { height:9px; }
+        .touch #inventory { top:calc(92px + env(safe-area-inset-top)); left:calc(var(--ls) + env(safe-area-inset-left)); right:auto; width:auto; gap:7px; padding:0; background:none; border:0; box-shadow:none; }
+        html.touch #inventory #packBtn, html.touch #inventory #shopBtn { width:44px !important; height:44px !important; }
+        .touch #compass { top:calc(8px + env(safe-area-inset-top)); width:min(360px, calc(100vw - 2 * var(--ls) - var(--lstats) - var(--lmini) - 54px)); height:22px; }
+        .touch #daynight { top:calc(34px + env(safe-area-inset-top)); padding:2px 10px; font-size:11px; }
+        .touch #relics { top:calc(57px + env(safe-area-inset-top)); padding:2px 9px; font-size:10px; }
+        .touch #exploreHint, .touch #objective { top:calc(81px + env(safe-area-inset-top)); }
+        .touch #objective { max-width:min(48vw, 360px); }
+        .touch #weatherBanner { top:calc(81px + env(safe-area-inset-top)); max-width:min(54vw, 420px); white-space:normal; }
+        .touch #minimap { top:calc(8px + env(safe-area-inset-top)); right:calc(var(--ls) + 44px + env(safe-area-inset-right)); width:var(--lmini); height:var(--lmini); }
+        html.touch #btnPauseMenu { top:calc(8px + env(safe-area-inset-top)) !important; right:calc(var(--ls) + env(safe-area-inset-right)) !important; left:auto !important; bottom:auto !important; width:44px; height:44px; padding:0 !important; }
+        .touch #touchJoystick { left:calc(var(--ls) + env(safe-area-inset-left)); bottom:calc(8px + env(safe-area-inset-bottom)); width:var(--ljoy); height:var(--ljoy); }
+        .touch #joystickBase { width:100%; height:100%; }
+        .touch #joystickKnob { width:42%; height:42%; margin:0; top:29%; left:29%; }
+        .touch #touchButtons { right:calc(var(--ls) + env(safe-area-inset-right)); bottom:calc(8px + env(safe-area-inset-bottom)); gap:6px; }
+        .touch #touchButtons .touch-btn { width:var(--lmain); height:var(--lmain); font-size:calc(var(--lmain) * .4); }
+        .touch #touchSecondary { right:calc(var(--ls) + env(safe-area-inset-right)); bottom:calc(16px + var(--lmain) + env(safe-area-inset-bottom)); width:var(--lactions); max-width:calc(100vw - var(--lstats) - var(--lmini) - 4 * var(--ls) - 44px); justify-content:flex-end; align-content:flex-end; gap:var(--lgap); }
+        .touch #touchSecondary .touch-btn.small { width:var(--lsmall); height:var(--lsmall); font-size:calc(var(--lsmall) * .4); }
+        .touch #gunIndicator { left:50%; right:auto; bottom:calc(8px + env(safe-area-inset-bottom)); transform:translateX(-50%); max-width:34vw; text-align:center; font-size:10px; padding:2px 8px; }
+        .touch #wpnHint { max-width:34vw; white-space:normal; }
+        .touch #prompt { top:auto; bottom:calc(20px + var(--lmain) + env(safe-area-inset-bottom)); max-width:38vw; text-align:center; }
+        .touch #message { top:auto; left:50%; bottom:calc(48px + var(--lmain) + env(safe-area-inset-bottom)); transform:translateX(-50%); max-width:40vw; text-align:center; }
+        .touch #tutHint { position:static; transform:none; display:inline-block; max-width:100%; margin:0; padding:3px 9px; font-size:11px; }
+        .touch #pack { padding:max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); background:rgba(3,5,7,.66); }
+        .touch #pack .pk-box { width:min(760px, 92vw); height:min(420px, 88dvh); border-radius:12px; }
+        .touch #pack .pk-body { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); grid-template-rows:minmax(0, 1fr); }
+        .touch #pack .pk-left { border-right:1px solid rgba(255,255,255,.09); border-bottom:0; }
+      }
+      /* Phones stay on the light graphics preset; desktop retains all three quality choices. */
+      html.touch #qualHigh, html.touch #qualMedium { display:none !important; }
     </style>
   </head>
   <body>

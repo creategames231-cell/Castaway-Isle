@@ -1375,6 +1375,7 @@ export function installPolish(ctx) {
   };
   let current = null;
   function setQuality(name, noSave) { // noSave: the automatic step-down for a slow frame rate must not become the saved choice
+    if (PHONE) name = "low"; // phones stay on the light preset, even if another saved setting or caller asks for more detail
     const L = LEVELS[name] || LEVELS.medium; current = name = LEVELS[name] ? name : "medium"; qLevelName = name;
     const pr = Math.min(window.devicePixelRatio || 1, PHONE ? Math.min(L.pr, 1) : L.pr); // phones: render at 1x (a 3x screen would draw 9x the pixels)
     renderer.setPixelRatio(pr); composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight);
@@ -1403,7 +1404,7 @@ export function installPolish(ctx) {
   const sm = /[?&]shot=([-0-9.,]+)/.exec(location.search);
   if (sm) { const v = sm[1].split(",").map(Number), orig = renderer.render.bind(renderer); renderer.render = (sc, cam) => { if (cam === ctx.camera) { cam.position.set(v[0], v[1], v[2]); cam.lookAt(v[3], v[4], v[5]); cam.updateMatrixWorld(); } orig(sc, cam); }; }
   let saved = null; try { saved = localStorage.getItem("castaway.quality.v4"); } catch { /* ignore */ }
-  setQuality(LEVELS[saved] ? saved : "high"); // v2 key: an old saved Low (from the automatic step-down) is ignored; the default is High
+  setQuality(PHONE ? "low" : LEVELS[saved] ? saved : "high"); // phones default to Low; desktop keeps its saved choice or defaults to High
   polishApi = { setQuality, setMap, get level() { return current; } };
   return polishApi;
 }
