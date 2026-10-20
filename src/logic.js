@@ -81,7 +81,7 @@ export function setup(players) {
     level: 1, map: "forest", levelLocked: false, seed: 0, layout: null, partAt: {},
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
-    items: [], code: newCode(), wardenStage: "trapped", wardenEscapeReason: null, wardenEscapedAt: null, wardenHp: B.warden.health, wardenDead: false, debugEnabled: false,
+    items: [], code: newCode(), wardenStage: "trapped", wardenEscapeReason: null, wardenEscapedAt: null, wardenHp: B.warden.health, wardenHpMax: B.warden.health, wardenDead: false, debugEnabled: false,
     gameOver: false, win: false,
     message: "Washed ashore. Choose your expedition, then day 1 of 7 begins.",
   };
@@ -283,8 +283,15 @@ function takeLoot(s, action) {
   return p;
 }
 
+// The Warden's health is out of B.warden.health (100). A run saved when it was 8 or 14 points (no wardenHpMax, 14 or less) starts the Warden at full health on the new scale (the old numbers
+// would show as "8 / 100"); one that is already on the new scale keeps its health, and a dead Warden stays dead.
+function migrateWardenHp(s) {
+  if (s.wardenHpMax === B.warden.health) return s;
+  const oldScale = s.wardenHpMax === undefined && typeof s.wardenHp === "number" && s.wardenHp <= 14;
+  return { ...s, wardenHp: s.wardenDead ? 0 : oldScale || typeof s.wardenHp !== "number" ? B.warden.health : Math.min(s.wardenHp, B.warden.health), wardenHpMax: B.warden.health };
+}
 export function applyAction(state, playerId, action) {
-  let s = { ...state };
+  let s = migrateWardenHp({ ...state });
   const lv = LEVELS[s.level] || LEVELS[1];
 
   if (action.type === "select_level") {
@@ -480,7 +487,7 @@ export function applyAction(state, playerId, action) {
   if (action.type === "zombie_dead") { s.zombiesDead = [...(s.zombiesDead || []), action.id]; return s; }
   if (action.type === "warden_door") { escapeWarden(s, "door"); return s; }
   if (action.type === "warden_hit") {
-    s.wardenHp = Math.max(0, s.wardenHp - 1);
+    s.wardenHp = Math.max(0, s.wardenHp - B.warden.bane.damage);
     if (s.wardenHp <= 0) { s.wardenDead = true; s.message = B.warden.bane.fallenText; }
     return s;
   }
@@ -545,6 +552,6 @@ export function viewFor(state, playerId) {
   // the code itself never leaves the server: the client only gets the digit of every note it has already picked up
   const slots = B.zones.text.codeSlots[state.map] || [], noteDigits = {};
   slots.forEach((id, i) => { if ((state.items || []).includes(id)) noteDigits[id] = { pos: i, digit: state.code[i] }; });
-  const { code, ...rest } = state;
+  const { code, ...rest } = migrateWardenHp(state);
   return { ...rest, noteDigits };
 }

@@ -6,22 +6,45 @@
 // The Warden is NOT in creatures[] / guards[]: those lists are one-hit-killable. It is in ctx.radar only while it is awake.
 // The cache is pushed into the game's ammoBoxes list, so pickup, prompt, minimap icon and the +ammo reward all use the existing
 // "pickup_ammo" action. All timing uses performance.now() timestamps checked in update (no setTimeout / setInterval to leak).
+import * as THREE_NS from "three";
 import { BALANCE, wardenStageFor } from "/balance.js";
 import { ZN, solidAtPoint, solidBetween } from "/terrain.js";
 import { CAVE, doorInfo, shakeDoor, setDoorGlow, breakDoor, caveDust } from "/caves.js";
+import { GLTFLoader } from "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
+import * as SkeletonUtils from "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js";
+import { createHealthBar } from "/healthbar.js";
+import { PHONE, shrinkTextures } from "/zombie-models.js";
 
 const W = BALANCE.warden;
+// The Warden's body is the zombie boss model (public/models/zombies/boss.glb, a Mixamo-rigged mesh with one walking clip). It walks with that clip (the clip time follows the
+// walking phase, so the stomps land on its footfalls) and the wind-up / strike / stagger / fall are bones turned on top of it. Until the file has loaded (or if it cannot be
+// loaded) the old primitive body below is used, so the Warden always exists.
+const BOSS = { url: "/models/zombies/boss.glb", height: 3.5, step: 0.74, t0: 0.5, passing: 0.51, naturalSpeed: 2.0, maxRate: 2.3, bright: 1.5, glowSelf: 0.18, windArm: 2.5, strikeArm: 0.9, tpl: null, failed: false, started: false }; // (step / t0 / passing: the clip has a footfall every 0.74 s, the first at 0.5 s, and its legs pass each other half a step later)
+function loadBoss(THREE) {
+  if (BOSS.started) return; BOSS.started = true;
+  new GLTFLoader().load(PHONE ? "/models/zombies/lite/boss.glb" : BOSS.url, async (g) => {
+    if (PHONE) await shrinkTextures(g.scene, 512); // (phones: a quarter of the texture memory)
+    g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false; for (const m of [].concat(o.material)) { m.metalness = 0; m.metalnessMap = null; m.roughness = Math.max(m.roughness, 0.85); m.roughnessMap = null; m.color.setScalar(BOSS.bright); if (m.map) { m.emissiveMap = m.map; m.emissive.setScalar(BOSS.glowSelf); } } } }); // (no environment map in the game: a metallic material would render black; the texture is lifted so it reads as it does in a viewer)
+    BOSS.tpl = { scene: g.scene, clip: g.animations[0] || null }; void THREE;
+  }, undefined, () => { BOSS.failed = true; });
+}
+// The boss, far below the world: client.js puts it in the scene during the loading screen's warm-up (shader compile + one throw-away frame), so the first frame it is really drawn,
+// when it walks out of the cave, does not stall the game. Its materials are shared with the real one and never disposed here, so the programs stay.
+export function wardenWarmGroup() {
+  if (!BOSS.tpl) return null;
+  const hold = new THREE_NS.Group(); hold.position.set(0, -4000, 0); hold.add(SkeletonUtils.clone(BOSS.tpl.scene)); return hold;
+}
 // states: PATROL (roams the land along a waypoint loop, spots the player by sight / hearing), ALERT (spotted, grace period),
 // STALK (hunts the player), WINDUP (900 ms telegraph), STRIKE (claw sweep, one hit check), COOLDOWN (backs away, no attacks), DEAD
 const DEAD = "dead", PATROL = "patrol", ALERT = "alert", STALK = "stalk", WINDUP = "windup", STRIKE = "strike", COOLDOWN = "cooldown";
-const SEARCH = "search", CHECK = "check", POUND = "pound", GUARD = "guard", EMERGE = "emerge"; // the hunt states: see the comment above updateWarden()
+const SEARCH = "search", CHECK = "check", POUND = "pound", GUARD = "guard", EMERGE = "emerge", GRAB = "grab"; // GRAB: it holds the player in its hand, lifts, and throws // the hunt states: see the comment above updateWarden()
 
 let C = null; // ctx from client.js
 let S = blank(); // all mutable state; replaced wholesale by resetWarden()
 
 function blank() {
   return {
-    built: false, banner: false, state: PATROL, wps: [], wpi: 0, pauseUntil: 0, stuck: 0, lostTimer: 0, enterAt: 0, graceUntil: 0, nextAttackAt: 0, hitDone: false,
+    built: false, banner: false, state: PATROL, wps: [], wpi: 0, pauseUntil: 0, stuck: 0, lostTimer: 0, enterAt: 0, graceUntil: 0, nextAttackAt: 0, hitDone: false, atk: "slam", forceAtk: null, grabbing: false, released: false, gl: 0, gt: 0, vs: 0, dy: 0, prevYaw: undefined, hitAt: -1e9, playerNeck: null, bar: null,
     cx: 0, cz: 0, root: null, rig: null, clues: null, cache: null, entry: null, res: null,
     posture: 0, postureTarget: 0, wind: 0, strike: 0, phase: 0, lastStep: 0, moving: false, curSpeed: 0, yaw: 0, eye: 0, red: 0,
     aura: null, dust: null, dustAcc: 0, heartCount: 0, nextHeartAt: 0, heartStage: 0, huntToasted: false,
@@ -36,6 +59,7 @@ function blank() {
 
 export function initWarden(ctx) {
   C = ctx;
+  loadBoss(C.THREE);
   resetWarden();
   // ?warden=1 (client-side test only): the view the game sees says Day 7 + night. The server's day, timers and win rule are untouched.
   let flag = false;
@@ -68,7 +92,10 @@ export function resetWarden() {
     for (const g of S.res.geo) g.dispose();
     for (const m of S.res.mat) m.dispose();
     for (const t of S.res.tex) t.dispose();
+    if (S.rig && S.rig.boss) { S.rig.boss.mixer.stopAllAction(); S.rig.boss.model.traverse((o) => { if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose(); }); } // (the boss model's own bone texture; its geometry and textures are shared with the next one)
   }
+  if (S.bar) { S.bar.dispose(); }
+  if (C && S.grabbing) C.endSeize(); // (a new game / game over while it holds you)
   S = blank();
 }
 
@@ -337,11 +364,12 @@ function buildCreature(THREE, R) {
   const { g, m } = R;
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const rig = { legs: [], arms: [], vines: [], eyes: [], glows: [], eyeBase: m.eye.color.clone() };
-  buildWardenBody(THREE, R, W, body, rig); // the detailed look lives in the creature's look section; the rig pivots below are what pose() animates
+  if (BOSS.tpl) buildBossBody(THREE, R, body, rig); // the boss model (above); the primitive body below is only the fallback when it could not be loaded
+  else buildWardenBody(THREE, R, W, body, rig); // the detailed look lives in the creature's look section; the rig pivots below are what pose() animates
   // dark fog: soft black sprites orbiting the body + a pool of shadow on the ground (all in root space, so they scale with it)
   const aura = [];
-  for (let i = 0; i < W.aura.count; i++) { const s = new THREE.Sprite(m.auraM); s.raycast = () => { }; s.renderOrder = 1; root.add(s); aura.push({ s, a: (i / W.aura.count) * Math.PI * 2, r: 0.5 + (i % 3) * 0.28, y: 0.3 + (i * 0.37) % 2.9 }); }
-  const ground = new THREE.Mesh(R.groundG, m.groundM); ground.rotation.x = -Math.PI / 2; ground.position.y = 0.04; ground.scale.setScalar(W.aura.groundSize); ground.renderOrder = 1; ground.raycast = () => { }; root.add(ground);
+  if (!rig.boss) for (let i = 0; i < W.aura.count; i++) { const s = new THREE.Sprite(m.auraM); s.raycast = () => { }; s.renderOrder = 1; root.add(s); aura.push({ s, a: (i / W.aura.count) * Math.PI * 2, r: 0.5 + (i % 3) * 0.28, y: 0.3 + (i * 0.37) % 2.9 }); }
+  if (!rig.boss) { const ground = new THREE.Mesh(R.groundG, m.groundM); ground.rotation.x = -Math.PI / 2; ground.position.y = 0.04; ground.scale.setScalar(W.aura.groundSize); ground.renderOrder = 1; ground.raycast = () => { }; root.add(ground); } // (the boss keeps the model's own look: no dark fog, no pool of shadow, no glowing eyes)
   rig.aura = aura;
   return { root, rig };
 }
@@ -459,15 +487,16 @@ export function hitWarden(kind, fx, fz) {
   if (d > W.bane.reach || d < 0.001 || (dx * fx + dz * fz) / d < W.bane.dot) return;
   const now = performance.now();
   if (kind !== "bane") { if (now - S.shrugAt > 2500) { S.shrugAt = now; C.pushToast(W.bane.shrugText, true); } return; }
-  S.hp -= 1; S.stagger = now + W.bane.staggerMs; C.send({ type: "action", action: { type: "warden_hit" } }); // the server keeps its hp / death, so a refresh does not heal it
-  C.floatText("-1", "#9dff4a", rp);
+  S.hp = Math.max(0, S.hp - W.bane.damage); S.hitAt = now; S.stagger = now + W.bane.staggerMs; C.send({ type: "action", action: { type: "warden_hit" } }); // the server keeps its hp / death, so a refresh does not heal it
+  C.floatText("-" + W.bane.damage, "#9dff4a", rp);
   C.playTone({ freq: 220, type: "square", duration: 0.1, gain: 0.3, slideTo: 90 });
   if (S.hp <= 0) { die(now); return; }
   if (!S.hunting) startHunt();
-  if (S.state === PATROL || S.state === ALERT || S.state === WINDUP || S.state === STRIKE || S.state === SEARCH || S.state === CHECK || S.state === POUND) { shakeTent(S.poundSpot, false); S.known = { x: C.player.position.x, z: C.player.position.z, t: now }; S.seenAt = now; enter(STALK, now); } // a hit wakes it / breaks its attack
+  if (S.state === PATROL || S.state === ALERT || S.state === WINDUP || S.state === SEARCH || S.state === CHECK || S.state === POUND) { shakeTent(S.poundSpot, false); S.known = { x: C.player.position.x, z: C.player.position.z, t: now }; S.seenAt = now; enter(STALK, now); } // a hit wakes it / breaks its attack
   S.nextAttackAt = Math.max(S.nextAttackAt, now + W.bane.rearmGraceMs);
 }
 function die(now) {
+  if (S.grabbing) { S.grabbing = false; C.endSeize(); } // it lets go: you fall
   S.state = DEAD; S.enterAt = now; S.hunting = false; S.enraged = false; S.root.userData.windupAt = 0; removeFromRadar();
   C.playTone({ freq: 70, type: "sawtooth", duration: 1.6, gain: 0.35, slideTo: 25 });
   C.playNoiseBurst({ duration: 1.2, filterType: "lowpass", freq: 200, q: 0.5, gain: 0.25 });
@@ -533,11 +562,13 @@ function trySpawn() {
   const sp = S.forceT ? null : emergeSpot(); // freed: it walks out of the cliffs cave (this file owns the escape scene)
   const T = S.forceT || (sp ? { cx: sp.x, cz: sp.z } : findTerritory());
   if (!T) return false; // no safe land found: no Warden, rather than a guess
+  if (!BOSS.tpl && !BOSS.failed) return false; // the boss model is still downloading: it appears as soon as it has arrived
   const THREE = C.THREE, R = makeResources(THREE), H = C.islandHeight;
   const { root, rig } = buildCreature(THREE, R);
   S.res = R; S.rig = rig; S.root = root; S.cx = T.cx; S.cz = T.cz;
+  S.bar = createHealthBar({ label: "HOLLOW WARDEN", width: 2.7 }); S.bar.sprite.position.set(0, (BOSS.height + 0.6) / W.body.scaleX, 0); root.add(S.bar.sprite); // over its head: its health, and how many hits of the Bane that is
   root.position.set(T.cx, H(T.cx, T.cz) + 0.02, T.cz);
-  root.scale.set(W.body.scaleX, W.body.scaleY, W.body.scaleX); // taller and much bulkier
+  if (rig.boss) root.scale.setScalar(W.body.scaleX); else root.scale.set(W.body.scaleX, W.body.scaleY, W.body.scaleX); // taller and much bulkier (the boss model keeps its own proportions: uniform)
   C.scene.add(root);
   let ca = Math.random() * Math.PI * 2, cxp = T.cx, czp = T.cz;
   for (let i = 0; i < 40; i++) { // the cache: inside the territory, a few metres from the Warden, on land
@@ -584,6 +615,7 @@ const vol = (distance, range) => clamp01(1 - distance / range);
 
 function enter(state, now) {
   S.state = state; S.enterAt = now; S.hitDone = false; S.stuck = 0; if (state !== EMERGE) S.emerging = false; if (state !== POUND) S.poundUp = false;
+  if (state === WINDUP) S.atk = pickAttack();
   S.root.userData.windupAt = state === WINDUP ? now : 0; // client.js updateThreat() reads windupAt for the red screen-edge arrow / vignette
   addToRadar(); // the Warden is on the danger radar (within radar range) whenever it is alive
   const A = W.audio;
@@ -600,6 +632,32 @@ function enter(state, now) {
     C.playTone({ freq: 420, type: "sawtooth", duration: 0.2, gain: 0.2, slideTo: 120 });
     C.G.shakeW = false; C.G.shakeMag = 0.3; C.G.shakeUntil = now + 420; // existing camera shake (full strength for the strike)
   }
+}
+// slam (both arms over the head, then down), swipe (a backhand that throws you sideways) or grab (it seizes you, lifts you and throws you away): by weight; only the model's body can grab and swipe
+function updateBar() { // the bar over the head: visible while it lives and you are within 90 m, a little bigger the further away so it can still be read
+  const b = S.bar; if (!b) return;
+  if (S.state === DEAD || !C.player || C.G.inCave) { b.sprite.visible = false; return; }
+  const d = Math.hypot(C.player.position.x - S.root.position.x, C.player.position.z - S.root.position.z); b.sprite.visible = d < 90;
+  const k = Math.min(1.6, Math.max(1, d / 14)) / S.root.scale.x; b.sprite.scale.set(b.w * k, b.h * k, 1);
+  if (b.key !== S.hp) { b.key = S.hp; const hits = Math.ceil(S.hp / W.bane.damage); b.set(S.hp, W.health, hits + (hits === 1 ? " HIT" : " HITS"), Math.round(S.hp) + " / " + W.health); }
+}
+function pickAttack() {
+  if (S.forceAtk) return S.forceAtk;
+  if (!S.rig || !S.rig.boss) return "slam";
+  const K = W.attack.kinds; let r = Math.random() * (K.slam.weight + K.swipe.weight + K.grab.weight);
+  if ((r -= K.slam.weight) < 0) return "slam"; if ((r -= K.swipe.weight) < 0) return "swipe"; return "grab";
+}
+const _hand = new THREE_NS.Vector3(), _neck = new THREE_NS.Vector3();
+function handHold() { // keep the Warden's palm at the player's neck; the player root is offset by its live animated neck-bone position
+  const h = S.rig.boss.bones.handR; h.getWorldPosition(_hand);
+  if (!S.playerNeck) {
+    let head = null;
+    C.player.traverse((o) => { if (!o.isBone) return; if (/(^|:)Neck$/i.test(o.name)) S.playerNeck = o; else if (!head && /(^|:)Head$/i.test(o.name)) head = o; });
+    if (!S.playerNeck) S.playerNeck = head;
+  }
+  if (S.playerNeck) { C.player.updateMatrixWorld(true); S.playerNeck.getWorldPosition(_neck); _neck.sub(C.player.position); _hand.sub(_neck); }
+  else _hand.y -= W.attack.kinds.grab.handDrop;
+  const g = C.islandHeight(_hand.x, _hand.z); if (_hand.y < g) _hand.y = g; return _hand;
 }
 function disengage(now) { if (S.hunting) return; enter(PATROL, now); }
 
@@ -673,6 +731,10 @@ function pose(dt, now) {
   if (st === STRIKE) { const t = clamp01((now - S.enterAt) / W.attack.strikeMs); S.strike = Math.sin(t * Math.PI * 0.5); S.wind = 1 - S.strike; }
   else { S.strike += (0 - S.strike) * Math.min(1, dt * A.windRate * 0.5); S.wind += (((st === WINDUP || (st === POUND && S.poundUp)) ? 1 : 0) - S.wind) * Math.min(1, dt * A.windRate); }
   const p = S.posture, w = S.wind, s = S.strike, tm = now / 1000;
+  if (st !== GRAB) { S.gl += (0 - S.gl) * Math.min(1, dt * 6); S.gt += (0 - S.gt) * Math.min(1, dt * 6); }
+  updateBar();
+  if (rg.boss) bossBody(rg.boss, dt, now, w, s);
+  else {
   if (S.moving) S.phase += dt * A.phaseRate * (S.curSpeed / W.move.stalkSpeed); else S.phase += dt * 0.5;
   const sw = S.moving ? Math.sin(S.phase) * A.stepSwing : 0, cs = Math.cos(S.phase);
   const a = lerp(A.crouchThigh, A.uprightThigh, p), k = lerp(A.crouchKnee, A.uprightKnee, p);
@@ -695,6 +757,7 @@ function pose(dt, now) {
     const v = rg.vines[i], ph = v.userData.ph, amp = A.vineAmp + (S.moving ? A.vineMoveBoost : 0);
     v.rotation.z = Math.sin(tm * A.vineHz + ph) * amp; v.rotation.x = Math.sin(tm * A.vineHz * 0.7 + ph * 1.3) * amp * 0.6;
   }
+  }
   // eyes: dark while hidden, brighter with each state, a little brighter at night
   const target = (st === PATROL ? E.patrol : st === ALERT || st === EMERGE ? E.alert : st === STALK || st === SEARCH || st === CHECK || st === GUARD ? E.stalk : st === WINDUP || st === POUND ? E.windup : st === STRIKE ? E.strike : st === COOLDOWN ? E.cooldown : E.hidden)
     * (C.G.view && C.G.view.isNight ? E.nightMult : 1);
@@ -711,7 +774,68 @@ function pose(dt, now) {
     dustStep(dt);
   }
   if (rg.jaw) rg.jaw.rotation.x = lerp(0.4, 0.72, Math.max(w, s)) + (st === DEAD ? -0.2 : 0) + Math.sin(tm * 1.7) * 0.03 + (S.moving ? 0.1 : 0); // maw: ajar, wide open when it winds up or strikes
-  for (let i = 0; i < 2; i++) { rg.eyes[i].visible = on; rg.glows[i].visible = on; rg.glows[i].scale.setScalar(E.spriteSize * (0.4 + g)); }
+  for (let i = 0; i < rg.eyes.length; i++) { rg.eyes[i].visible = on; rg.glows[i].visible = on; rg.glows[i].scale.setScalar(E.spriteSize * (0.4 + g)); }
+}
+
+// ── the boss body: the clip walks it, bones turned on top of the clip do the rest ────────────────────────────
+const _qa = new THREE_NS.Quaternion(), _qp = new THREE_NS.Quaternion(), _qi = new THREE_NS.Quaternion(), _m4 = new THREE_NS.Matrix4(), _ax = new THREE_NS.Vector3(1, 0, 0), _wp = new THREE_NS.Vector3(), _ws = new THREE_NS.Vector3();
+const _ay = new THREE_NS.Vector3(0, 1, 0);
+function bossTurn(B, bone, angle, axis) { // turn `bone` by `angle` (radians, right-hand rule) about the model's own left-right axis (or `axis`), whatever its animated pose is
+  if (!bone || !angle) return;
+  bone.parent.updateWorldMatrix(true, false);
+  _m4.copy(B.inv).multiply(bone.parent.matrixWorld).decompose(_wp, _qp, _ws); // the parent's orientation in model space
+  _qi.copy(_qp).invert(); _qa.setFromAxisAngle(axis || _ax, angle).premultiply(_qi).multiply(_qp); // P^-1 * R * P
+  bone.quaternion.premultiply(_qa);
+}
+function bossBody(B, dt, now, w, s) {
+  const st = S.state, rg = S.rig;
+  // phase: one step is a half turn; the clip's footfalls (hips lowest) are at clip time t0 + k * step, so the stomps in updateWarden() land on them
+  // the pace the legs see is smoothed (it eases into a walk and out of it instead of switching), and a turn on the spot shuffles the feet a little
+  S.vs += ((S.moving && st !== DEAD ? S.curSpeed : 0) - S.vs) * Math.min(1, dt * 4);
+  { let d = S.yaw - (S.prevYaw === undefined ? S.yaw : S.prevYaw); d = Math.atan2(Math.sin(d), Math.cos(d)); S.dy += (d / Math.max(dt, 1e-3) - S.dy) * Math.min(1, dt * 6); S.prevYaw = S.yaw; } // (S.dy: how fast it is turning, rad/s)
+  const walking = S.vs > 0.25, shuffle = !walking && Math.abs(S.dy) > 0.6 && st !== DEAD;
+  if (walking || shuffle) S.phase += dt * (walking ? Math.min(BOSS.maxRate, Math.max(0.4, S.vs / BOSS.naturalSpeed)) : 0.55) * Math.PI / BOSS.step;
+  else { const tgt = (Math.round(S.phase / Math.PI - BOSS.passing) + BOSS.passing) * Math.PI; S.phase += (tgt - S.phase) * Math.min(1, dt * 5); } // stands in the passing pose
+  if (B.act) { const dur = B.act.getClip().duration; B.act.time = (((S.phase / Math.PI) * BOSS.step + BOSS.t0) % dur + dur) % dur; B.mixer.update(0); }
+  // fall: it topples backwards over its heels once it is dead
+  if (st === DEAD) S.fall = Math.min(1, (S.fall || 0) + dt * 0.8); else S.fall = 0;
+  const f = 1 - Math.pow(1 - S.fall, 2);
+  rg.body.rotation.x = -Math.PI / 2 * 0.96 * f; rg.body.position.y = 0.25 * f;
+  rg.body.position.z = W.anim.lunge * s;
+  rg.root.updateMatrixWorld(true); B.inv.copy(B.model.matrixWorld).invert();
+  const staggerK = now < S.stagger ? 1 : 0, atk = S.atk, gl = S.gl, gt = S.gt, both = Math.max(w, s);
+  let lean = -0.35 * staggerK + (st === COOLDOWN ? W.anim.cooldownSlump : 0), twist = 0, aR = 0, aL = 0, yawR = 0, fR = 0, fL = 0, neck = 0;
+  if (atk === "swipe") { lean += -0.15 * w + 0.3 * s; twist = -0.5 * w + 0.45 * s; aR = 1.35 * both; yawR = -1.25 * w + 0.95 * s; aL = -0.3 * both; fR = 0.2 * both; neck = -0.1 * w; } // the right arm out to the side and back, then across: a backhand
+  else if (atk === "grab") { // reach to the neck, hold the grip, lift the player, then swing the arm forward to throw
+    const holding = st === GRAB;
+    lean += 0.25 * w + 0.45 * s - 0.3 * gl + 0.8 * gt;
+    aR = holding ? 1.5 + 1.0 * gl - 2.0 * gt : gl > 0.001 || gt > 0.001 ? 1.5 + 1.0 * gl - 2.0 * gt : 1.5 * both;
+    yawR = 0.2 * both * (1 - gl); aL = -0.5 * Math.max(both, gl); fR = holding ? 0.55 * (1 - gt) : gl > 0.001 ? 0.6 * gl * (1 - gt) : 0; neck = -0.2 * gl + 0.2 * gt;
+  } else { lean += -0.4 * w + 0.6 * s; aR = aL = lerp(lerp(0, BOSS.windArm, w), BOSS.strikeArm, s); fR = fL = 0.5 * s; neck = -0.35 * w + 0.15 * s; } // both arms over the head, then down in front
+  // what makes it move like something heavy and alive: it leans into a run, the shoulders lead a turn and the body banks into it, it breathes and looks about while it is not hunting,
+  // and a hit of the Bane throws its head and arms back for a moment
+  const runK = clamp01((S.vs - 2.6) / 2.2), hk = clamp01(1 - (now - S.hitAt) / 500), calm = st === PATROL || st === SEARCH || st === GUARD || st === ALERT, busy = both > 0.05 || gl > 0.001 || gt > 0.001;
+  lean += 0.32 * runK - 0.5 * hk; neck += -0.12 * runK - 0.45 * hk; aL += 0.5 * hk; aR += 0.5 * hk; rg.body.position.z -= 0.3 * hk;
+  if (!busy) twist += Math.max(-0.3, Math.min(0.3, S.dy * 0.2));
+  rg.body.rotation.z = lerp(rg.body.rotation.z, Math.max(-0.1, Math.min(0.1, -S.dy * 0.05 * clamp01(S.vs / 3))), Math.min(1, dt * 5));
+  const neckYaw = Math.sin(now / 1000 * 0.5) * (calm ? 0.35 : 0.08), breathe = Math.sin(now / 1000 * 1.4) * 0.02;
+  bossTurn(B, B.bones.spine, lean * 0.3); bossTurn(B, B.bones.spine1, lean * 0.35); bossTurn(B, B.bones.spine2, lean * 0.35 + breathe);
+  if (twist) { bossTurn(B, B.bones.spine1, twist * 0.5, _ay); bossTurn(B, B.bones.spine2, twist * 0.5, _ay); }
+  rg.root.updateMatrixWorld(true);
+  bossTurn(B, B.bones.armL, -aL); bossTurn(B, B.bones.armR, -aR); if (yawR) bossTurn(B, B.bones.armR, yawR, _ay);
+  bossTurn(B, B.bones.foreL, -fL); bossTurn(B, B.bones.foreR, -fR); bossTurn(B, B.bones.neck, neck); if (neckYaw) bossTurn(B, B.bones.neck, neckYaw, _ay);
+  rg.root.updateMatrixWorld(true);
+}
+function buildBossBody(THREE, R, body, rig) {
+  const k = W.body.scaleX; // the root is scaled uniformly by this (see trySpawn), so the model is sized to give BOSS.height in the world
+  const model = SkeletonUtils.clone(BOSS.tpl.scene); model.scale.setScalar(BOSS.height / k); body.add(model); model.updateMatrixWorld(true);
+  const want = { spine: /Spine$/, spine1: /Spine1$/, spine2: /Spine2$/, neck: /Neck$/, head: /Head$/, headTop: /HeadTop_End$/, armL: /LeftArm$/, armR: /RightArm$/, foreL: /LeftForeArm$/, foreR: /RightForeArm$/, handR: /RightHand$/ }, bones = {};
+  model.traverse((o) => { if (o.isBone) for (const n in want) if (!bones[n] && want[n].test(o.name)) bones[n] = o; });
+  const mixer = new THREE.AnimationMixer(model); let act = null;
+  if (BOSS.tpl.clip) { act = mixer.clipAction(BOSS.tpl.clip); act.play(); act.timeScale = 0; }
+  rig.eyes = []; rig.glows = [];
+  rig.boss = { model, mixer, act, bones, inv: new THREE.Matrix4() };
+  rig.body = body; rig.root = body.parent;
 }
 
 // ── dust kicked up by the feet: emit while it walks, drift up and fade (additive points: colour fades to black = invisible) ──────────
@@ -1019,22 +1143,47 @@ export function updateWarden(dt) {
       lookAtPlayer = true;
       if (under) enter(GUARD, now);
       else if (dist > W.detect.windupRadius + 2.5 || blind) enter(STALK, now);
-      else if (now - S.enterAt >= W.attack.windupMs * D.windup) enter(STRIKE, now);
+      else if (now - S.enterAt >= W.attack.windupMs * D.windup * (S.atk === "grab" ? W.attack.kinds.grab.windupMult : 1)) enter(STRIKE, now);
       break;
-    case STRIKE: // fast long-armed sweep; exactly one hit check, through the game's own sendDamage (dodge + throttle + server clamp)
+    case STRIKE: { // fast long-armed attack; exactly one hit check, through the game's own sendDamage (dodge + throttle + server clamp)
       lookAtPlayer = true;
+      const kind = S.atk || "slam", KD = W.attack.kinds[kind] || {};
       if (!S.hitDone && now - S.enterAt >= W.attack.strikeMs * W.attack.hitAt) {
         S.hitDone = true;
-        if (!under && !inShelter && dist < W.attack.reach && !solidBetween(rp.x, rp.z, px, pz)) { // (a wall between you and it stops the claw)
-          const amt = Math.min(W.attack.damageCap, (W.attack.damageMin + Math.random() * (W.attack.damageMax - W.attack.damageMin)) * D.damage);
-          C.sendDamage("warden", rp, amt);
+        if (!under && !inShelter && dist < (KD.reach || W.attack.reach) && !solidBetween(rp.x, rp.z, px, pz)) { // (a wall between you and it stops the claw)
+          const dodged = now < (C.G.dodgeSafeUntil || 0);
+          if (kind === "grab") { if (!dodged) { S.grabbing = true; S.released = false; C.seizePlayer(handHold); C.sfxGrowlAt(S.root, W.audio.growl); enter(GRAB, now); break; } }
+          else {
+            const lo = KD.damageMin !== undefined ? KD.damageMin : W.attack.damageMin, hi = KD.damageMax !== undefined ? KD.damageMax : W.attack.damageMax;
+            C.sendDamage("warden", rp, Math.min(W.attack.damageCap, (lo + Math.random() * (hi - lo)) * D.damage));
+            if (kind === "swipe" && !dodged) { // the backhand throws you sideways (to its left, the way the arm swings) and away
+              const fx = Math.sin(S.yaw), fz = Math.cos(S.yaw), lx = Math.cos(S.yaw), lz = -Math.sin(S.yaw);
+              C.throwPlayer(lx * KD.knockSpeed + fx * KD.knockSpeed * 0.5, KD.knockUp, lz * KD.knockSpeed + fz * KD.knockSpeed * 0.5, 16, null);
+              C.playNoiseBurst({ duration: 0.3, filterType: "bandpass", freq: 600, q: 0.7, gain: 0.4 });
+            }
+          }
         }
       }
       if (now - S.enterAt >= W.attack.strikeMs) { S.nextAttackAt = now + W.attack.cooldownSecs * 1000 * D.cooldown; enter(COOLDOWN, now); }
       break;
+    }
+    case GRAB: { // the player hangs in its right hand: the arm rises (the lift), then swings down and forward and lets go (the throw); the damage is the landing
+      lookAtPlayer = false; // it keeps facing the way it caught you: that is the way you are thrown
+      const K = W.attack.kinds.grab, t = (now - S.enterAt) / 1000, catchSecs = Math.min(0.18, K.liftSecs * 0.2);
+      S.gl = clamp01((t - catchSecs) / (K.liftSecs - catchSecs)); S.gt = clamp01((t - K.liftSecs) / K.throwSecs);
+      if (!S.released && t >= K.liftSecs + K.releaseAt * K.throwSecs) {
+        S.released = true; S.grabbing = false;
+        const amt = Math.min(W.attack.damageCap, (K.damageMin + Math.random() * (K.damageMax - K.damageMin)) * D.damage), at = S.root.position;
+        C.throwPlayer(Math.sin(S.yaw) * K.throwSpeed, K.throwUp, Math.cos(S.yaw) * K.throwSpeed, K.gravity, () => { if (C.G.view && !C.G.view.gameOver) C.sendDamage("warden", at, amt); });
+        C.playNoiseBurst({ duration: 0.4, filterType: "bandpass", freq: 700, q: 0.7, gain: 0.5 }); C.playTone({ freq: 90, type: "sine", duration: 0.4, gain: 0.3, slideTo: 45 });
+        C.G.shakeW = false; C.G.shakeMag = 0.35; C.G.shakeUntil = now + 380;
+      }
+      if (t >= K.liftSecs + K.throwSecs) { S.grabbing = false; S.playerNeck = null; S.nextAttackAt = now + W.attack.cooldownSecs * 1000 * D.cooldown; enter(COOLDOWN, now); }
+      break;
+    }
     case COOLDOWN: // backs off from the player, eyes dim, no attacks until the timer is up
       lookAtPlayer = !under;
-      if (!under) step(rp.x - dx, rp.z - dz, W.move.cooldownBackSpeed, dt);
+      if (!under) { const retreat = W.detect.minApproach + 0.65; if (dist < retreat) step(rp.x - dx, rp.z - dz, Math.min(W.move.cooldownBackSpeed, Math.max(0.35, (retreat - dist) * 2.5)), dt); }
       if (now >= S.nextAttackAt) enter(under ? GUARD : STALK, now);
       break;
   }
@@ -1065,6 +1214,8 @@ export function debugPlaceWarden(x, z) {
   S.forceT = { cx: x, cz: z };
   if (S.built) { S.root.position.set(x, C.islandHeight(x, z) + 0.02, z); S.cx = x; S.cz = z; if (S.state === DEAD) return; S.emerging = false; S.roamT = null; enter(PATROL, performance.now()); }
 }
+// ?debug=1 (client.js __dbg.wardenAtk): from now on every attack is this kind ("slam", "swipe", "grab"; null = by chance again)
+export function debugForceAttack(kind) { S.forceAtk = kind || null; return S.forceAtk; }
 export function wardenDebug() { return { built: S.built, state: S.state, hunting: S.hunting, red: +S.red.toFixed(2), eye: +S.eye.toFixed(2), hp: S.hp, yaw: +S.yaw.toFixed(2), enraged: S.enraged, known: S.known && { x: Math.round(S.known.x), z: Math.round(S.known.z), heard: !!S.known.heard }, suspect: S.suspect, check: S.checkSpot && S.checkSpot.id, pound: S.poundSpot && { id: S.poundSpot.id, hits: S.poundHits, secs: +((performance.now() - S.poundStart) / 1000).toFixed(1) }, guard: S.guardSpot && { x: Math.round(S.guardSpot.x), z: Math.round(S.guardSpot.z) }, slow: performance.now() < S.slowUntil, blind: performance.now() < S.blindUntil, lure: !!S.lure, flares: S.flares.length, pos: S.root && [+S.root.position.x.toFixed(1), +S.root.position.z.toFixed(1)], speedNow: +S.curSpeed.toFixed(2), heartStage: S.heartStage, heartCount: S.heartCount, heartIn: Math.round(S.nextHeartAt - performance.now()), dust: S.dust ? Array.from(S.dust.age).filter((a) => a < W.dust.life).length : -1 }; } // ?debug=1 only
 
 

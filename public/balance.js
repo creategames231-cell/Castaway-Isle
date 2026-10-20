@@ -120,7 +120,12 @@ export const BALANCE = {
       maxStepHeight: 0.7,    // the Warden will not step up or down more than this in one move (terraces, walls)
     },
     detect: { alertRadius: 9, alertExitExtra: 3, graceSecs: 1.2, windupRadius: 4.2, observeDot: 0.5, minApproach: 2.8 },
-    attack: { windupMs: 900, strikeMs: 380, hitAt: 0.45, reach: 5.0, cooldownSecs: 4, damageMin: 18, damageMax: 28, damageCap: 30 },
+    attack: { windupMs: 900, strikeMs: 380, hitAt: 0.45, reach: 5.0, cooldownSecs: 4, damageMin: 18, damageMax: 28, damageCap: 30,
+      kinds: {                 // what it does when it attacks (chosen at random, by weight, when the wind-up starts; the arms show which one is coming)
+        slam: { weight: 0.3 }, // both arms over the head, then down on you (damage as above)
+        swipe: { weight: 0.3, reach: 5.0, damageMin: 14, damageMax: 22, knockSpeed: 8.5, knockUp: 4 }, // a backhand: its right arm sweeps across and knocks you sideways through the air
+        grab: { weight: 0.4, reach: 4.4, windupMult: 1.15, liftSecs: 1.0, throwSecs: 0.4, releaseAt: 0.5, throwSpeed: 9.5, throwUp: 5.5, gravity: 16, damageMin: 20, damageMax: 28, handDrop: 1.3 }, // it seizes you, lifts you high over the ground and throws you away: the damage is the landing
+      } },
     move: { emergeSpeed: 3.2, stalkSpeed: 1.3, returnSpeed: 2.2, cooldownBackSpeed: 1.4, leashMargin: 6, turnRate: 3.5, homeArrive: 0.6 },
     enrage: { secs: 6, speedMult: 1.2, chaseSpeed: 2.6, range: 40 }, // after the cache is taken
     difficulty: {            // by G.level: 1 Calm Shores, 2 Restless Isle, 3 Storm's Fury
@@ -128,14 +133,14 @@ export const BALANCE = {
       2: { detect: 1.0, stalk: 1.0, windup: 1.0, cooldown: 1.0, damage: 1.0, sense: 1.0, breakMul: 1.0, search: 1.0 },
       3: { detect: 1.1, stalk: 1.15, windup: 0.9, cooldown: 0.85, damage: 1.05, sense: 1.15, breakMul: 0.75, search: 1.25 },
     },
-    health: 8,               // hits from the Warden's Bane needed to kill it (no other weapon can hurt it)
+    health: 100,             // its health, shown as "100 / 100" over its head; only the Warden's Bane can hurt it, and every hit of the Bane takes bane.damage of it (4: it takes 25 hits)
     hunt: { enabled: true, speed: 5.0, loseRange: 45, loseSecs: 10, closeRange: 14, closeBoost: 1.2, persistent: true }, // persistent: once free it never gives up for good (it searches, then roams towards you). closeBoost: faster inside closeRange. loseRange/loseSecs only apply when persistent is false
     body: { scaleX: 1.55, scaleY: 1.3 }, // overall size: roughly 3.8 m tall and very bulky
     patrol: { speed: 2.0, pauseSecs: 3, waypoints: 8, ringMin: 20, ringMax: 52, arrive: 1.5, stuckSecs: 1.5, scanRate: 0.7 },
     sight: { range: 24, fovDot: 0.25, nearRadius: 7, torchMult: 1.4 }, // sees the player in a cone ahead (fovDot ~ +-75 deg) up to range, hears within nearRadius; a lit torch at night = easier to spot // once it wakes it hunts the player anywhere on land (walk 4.0, sprint 7.5); shelters still protect
     bane: {                  // the hidden weapon that can kill it
       minFromSpawn: 30, campClear: 10, itemClear: 8, relicClear: 6, tries: 600, territoryClear: 6,
-      reach: 4.4, dot: 0.3, staggerMs: 600, rearmGraceMs: 1200,
+      reach: 4.4, dot: 0.3, staggerMs: 600, rearmGraceMs: 1200, damage: 4,
       label: "[E] Take the Warden's Bane",
       hint: "Ordinary weapons can't hurt it — find the hidden Bane blade!",
       shrugText: "It shrugs off ordinary weapons!", tookText: "Warden's Bane — only this can hurt the Warden!", fallenText: "The Hollow Warden has fallen!",
@@ -210,7 +215,7 @@ export const BALANCE = {
       vineHz: 1.3, vineAmp: 0.12, vineMoveBoost: 0.12,
       crouchThigh: 0.95, uprightThigh: 0.32, crouchKnee: 1.7, uprightKnee: 0.8, legUneven: 0.12,
       crouchLean: 1.0, uprightLean: 0.38, headDown: 0.5, headUp: -0.2, armHidden: 0.6, armAlive: 0.12,
-      windLean: -0.5, windArm: 2.4, windHeadTilt: 0.3, strikeLean: 0.9, strikeArm: 0.3, lunge: 0.6, cooldownSlump: 0.18,
+      windLean: -0.5, windArm: 2.4, windHeadTilt: 0.3, strikeLean: 0.9, strikeArm: 0.3, lunge: 0.35, cooldownSlump: 0.18,
     },
     audio: {
       humRange: 24, humGain: 0.07, humPeriodSecs: 2.0, humFreq: 52,
@@ -363,6 +368,7 @@ export const BALANCE = {
   },
   sealedCave: {              // the zombie cave mission (Whispering Forest only): terrain.js (boulders, the tool), caves.js (cave4), client.js (zombies), src/logic.js (what is saved)
     boulders: 7,             // boulders in the cave mouth; each strike of the Heavy Rock Breaker brings one down
+    impactSecs: 0.5,         // seconds from the start of a hammer swing (it goes up) to the moment it hits the stone; the rest of strikeSecs is the recovery
     strikeSecs: 0.85,        // seconds between strikes while you stay within reach
     reach: 5.5,              // metres: step further away and the breaking pauses (press E again to carry on)
     detect: 24, giveUp: 50,  // metres: a zombie notices you inside detect and gives up when you are beyond giveUp (from its home, for the ones that guard a place)
@@ -372,6 +378,16 @@ export const BALANCE = {
       runner: { health: 2, speed: 3.5, bite: [6, 10], scale: 0.94, tint: 0x7d6f5c },
       heavy: { health: 7, speed: 1.35, bite: [14, 22], scale: 1.2, tint: 0x5b6358 },
     },
+    // The zombie bodies (public/zombie-models.js, files in public/models/zombies/). rig "bones": a rigged body, legs = leg swing (rad), lean = forward hunch (rad), armDown = how far a T-pose arm comes
+    // down, elbows = bend the forearms, bright = brightens a dark texture (all rigs). rig "shader": no skeleton, hip / knee / shoulder = heights on a unit-tall body, armX = where the arms start (half the body width), legs = leg swing (0: a long dress, the legs stay hidden).
+    bodies: {
+      z1: { rig: "bones", bright: 1.1, height: 1.8, legs: 0.5, lean: 0.2, elbows: true },
+      z6: { rig: "bones", bright: 2.2, height: 1.88, legs: 0.5, lean: 0.2, armDown: 1.45 },
+      z2: { rig: "shader", bright: 2.2, height: 1.76, legs: 0.5, lean: 0.2, hip: 0.5, knee: 0.27, shoulder: 0.8, armX: 0.11 },
+      z4: { rig: "shader", bright: 2, height: 1.82, legs: 0.5, lean: 0.2, hip: 0.5, knee: 0.27, shoulder: 0.82, armX: 0.15 },
+      z3: { rig: "shader", phoneTex: 256, bright: 1.6, height: 1.6, legs: 0, lean: 0.2, hip: 0.5, knee: 0.27, shoulder: 0.78, armX: 0.11 },
+    },
+    models: { walker: ["z1", "z2", "z4", "z3"], runner: ["z3", "z4", "z2"], heavy: ["z6", "z1"] }, // which bodies each kind picks from (by roster id, so the same zombie always looks the same)
     // The rosters, per cave. at = seconds after the last boulder falls; role: "chase" goes for you at once, "door" lingers around the cave mouth, "forest" wanders off into the woods (ang = degrees off the mouth direction, dist = metres from the mouth).
     // "inside" zombies are in the cave itself (only the Hidden cave has them): cell = a cell of the cave plan; they wake when you walk in.
     sites: {

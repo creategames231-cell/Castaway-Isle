@@ -204,6 +204,19 @@ const server = http.createServer((req, res) => {
   let reqPath = decodeURIComponent(req.url.split("?")[0]);
   if (reqPath === "/") reqPath = "/index.html";
   if (reqPath === "/favicon.ico") { res.writeHead(204); return res.end(); } // no icon file: answer quietly instead of a 404 in the console
+  // The local asset previewer reads the GLB files from the project's ZOMBIES folder.
+  // Keep this alias limited to direct .glb children of that folder.
+  if (reqPath.startsWith("/zombie-files/")) {
+    const name = path.basename(reqPath.slice("/zombie-files/".length));
+    if (!name.toLowerCase().endsWith(".glb")) { res.writeHead(404); return res.end("not found"); }
+    const filePath = path.join(__dirname, "ZOMBIES", name);
+    fs.readFile(filePath, (err, data) => {
+      if (err) { res.writeHead(404, { "Content-Type": "text/plain" }); return res.end("not found"); }
+      res.writeHead(200, { "Content-Type": MIME[".glb"] });
+      res.end(data);
+    });
+    return;
+  }
   const filePath = path.join(PUBLIC_DIR, reqPath);
   if (!filePath.startsWith(PUBLIC_DIR)) {
     res.writeHead(403);

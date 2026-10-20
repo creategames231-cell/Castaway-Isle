@@ -3562,13 +3562,13 @@ function caveFacade(K, g, R, opts) {
 }
 
 function buildSealedSite(K, P, s, key) {
-  const { THREE } = K, g = new THREE.Group(), R = mkRand(key === "hidden" ? 137 : 131), C = BALANCE.sealedCave, site = SCS[key] = { key, boulders: [], order: [], work: false, nextAt: 0, struck: 0, state: "sealed", synced: false, lastT: 0, info: null, finishAt: 0, entry: null };
+  const { THREE } = K, g = new THREE.Group(), R = mkRand(key === "hidden" ? 137 : 131), C = BALANCE.sealedCave, site = SCS[key] = { key, boulders: [], order: [], work: false, nextAt: 0, struck: 0, state: "sealed", synced: false, lastT: 0, info: null, finishAt: 0, finishing: false, swingAt: 0, entry: null };
   const stone = caveStone(THREE), rockA = [0x9a9486, 0x8b8678, 0xa49e8f, 0x827d70].map((c) => K.mat(c, 1, 0, { flatShading: true })), mossM = K.mat(0x5f8f3a, 1, 0, { flatShading: true }), lumpy = K.geo("sboulder", () => lumpyBoulder(THREE));
   const fc = caveFacade(K, g, R, null); // the hill, the arch, the runes, the growth, the muddy track
   // the boulders in the mouth: the bottom row of four, then two, then one on top. order = the way they come down (top first). Each wears a moss cap
   const spec = [[-1.8, 1.0, 0.5, 1.25], [-0.6, 1.0, 0.95, 1.3], [0.6, 1.0, 0.7, 1.25], [1.8, 1.0, 0.4, 1.2], [-1.1, 2.3, 0.55, 1.15], [1.1, 2.3, 0.5, 1.15], [0, 3.3, 0.4, 1.1]];
   site.boulders = spec.slice(0, C.boulders).map(([x, y, z, r], i) => {
-    const m = K.put(g, lumpy, stone || rockA[i % 4], x, y, z, 0, 0, 0, r * 1.05, r * 0.9, r), b = { mesh: m, lx: x, ly: y, lz: z, r, alive: true, fall: null };
+    const m = K.put(g, lumpy, stone || rockA[i % 4], x, y, z, 0, 0, 0, r * 1.05, r * 0.9, r), b = { mesh: m, lx: x, ly: y, lz: z, r, alive: true, fall: null, s0: m.scale.clone() };
     K.put(m, lumpy, mossM, 0, 0.8, 0, 0, i, 0, 0.62, 0.3, 0.62); // the moss cap is a child mesh, so it falls with the boulder
     solidAt(s, x, z, r * 2, r * 1.8, () => b.alive); return b;
   });
@@ -3585,10 +3585,10 @@ function buildSealedSite(K, P, s, key) {
   site.entry = entryAt(s, 0, 3.6, 1.0,
     () => (site.state === "open" ? BALANCE.caves.text.enter : site.work ? scText().breaking : hasBreaker() ? scText().breakLabel : scText().examine),
     () => {
-      if (site.state === "open") { if (site.finishAt) return false; if (TLZ.enterCave) TLZ.enterCave(key); return false; }
+      if (site.state === "open") { if (site.finishing || site.finishAt) return false; if (TLZ.enterCave) TLZ.enterCave(key); return false; }
       if (!hasBreaker()) { TLZ.pushToast(scText().noTool, true); TLZ.playTone({ freq: 140, type: "square", duration: 0.18, gain: 0.12, slideTo: 100 }); return false; }
       if (site.work) return false; // already breaking: a second press never starts a second sequence
-      site.work = true; site.nextAt = 0; return false;
+      site.work = true; site.nextAt = 0; site.swingAt = 0; return false;
     });
   ZN.entrances.push({ key, x: s.x + ox * 0.5, z: s.z + oz * 0.5, h: s.h, outX: ox, outZ: oz, big: true });
   ZN.anims.push((t) => { vines.forEach((v, i) => { v.rotation.z = Math.sin(t * 0.8 + i * 1.3) * 0.05; }); sealedTick(site, t); });
@@ -3607,9 +3607,9 @@ function strikeSealed(site, t) { // one blow of the Heavy Rock Breaker: shake th
   const k = site.order[site.struck]; if (k === undefined) return;
   const b = site.boulders[k], last = site.struck === site.order.length - 1, w = sealedWorld(site, b.lx, b.ly, b.lz);
   b.alive = false; b.fall = { at: t + 0.32, vx: (Math.random() - 0.5) * 1.2, vy: 1.6, vz: 2.4 + Math.random() * 1.4, spin: (Math.random() - 0.5) * 4, bounced: 0, done: false };
-  site.struck++; site.nextAt = t + BALANCE.sealedCave.strikeSecs;
+  site.struck++; site.nextAt = t + Math.max(0.1, BALANCE.sealedCave.strikeSecs - BALANCE.sealedCave.impactSecs); // (the next swing starts now-ish: swing + recover = strikeSecs)
   if (TLZ.sealed) TLZ.sealed.strike(w, last);
-  if (last) { site.work = false; site.state = "open"; TLZ.send({ type: "action", action: { type: "open_sealed", site: site.key } }); site.finishAt = t + 1.1; }
+  if (last) { site.work = false; site.state = "open"; TLZ.send({ type: "action", action: { type: "open_sealed", site: site.key } }); site.finishing = true; } // the cave only answers once the last boulder has finished falling (sealedTick)
 }
 function sealedTick(site, t) {
   if (!site.info) return;
@@ -3620,10 +3620,11 @@ function sealedTick(site, t) {
     if (v[K.open] && site.state === "sealed") { for (const b of site.boulders) { b.alive = false; b.mesh.visible = false; } site.state = "open"; site.work = false; if (TLZ.sealed) TLZ.sealed.restore(site.info, !!v[K.event]); }
   }
   if (v && v.hasBreaker && breakerGroup && breakerGroup.visible) { breakerGroup.visible = false; if (breakerEntry) breakerEntry.taken = true; } // the tool is yours already (a saved game)
-  if (site.work && TLZ.player) { // breaking: one strike every strikeSecs while you stay within reach
+  if (site.work && TLZ.player) { // breaking: one blow every strikeSecs while you stay within reach. Each blow is a real swing: the hammer goes up, and comes down on the stone impactSecs later
     const m = site.info.mouth, d = Math.hypot(TLZ.player.position.x - m.x, TLZ.player.position.z - m.z);
-    if (d > C.reach + 3) { site.work = false; TLZ.pushToast(scText().paused, true); }
-    else if (t >= site.nextAt) strikeSealed(site, t);
+    if (d > C.reach + 3) { site.work = false; site.swingAt = 0; TLZ.pushToast(scText().paused, true); if (TLZ.sealed) TLZ.sealed.stop(); }
+    else if (!site.swingAt) { if (t >= site.nextAt) { site.swingAt = t; if (TLZ.sealed) TLZ.sealed.swing(site.info, C.impactSecs); } }
+    else if (t >= site.swingAt + C.impactSecs) { site.swingAt = 0; strikeSealed(site, t); }
   }
   for (const b of site.boulders) { // a shake before the fall, then a tumble with a couple of bounces
     const f = b.fall; if (!f || f.done) continue;
@@ -3633,11 +3634,13 @@ function sealedTick(site, t) {
     if (b.mesh.position.y < ground) {
       b.mesh.position.y = ground;
       if (Math.abs(f.vy) > 2.2 && f.bounced < 2) { f.vy = -f.vy * 0.38; f.vz *= 0.6; f.bounced++; if (TLZ.sealed) TLZ.sealed.fall(sealedWorld(site, b.mesh.position.x, ground, b.mesh.position.z)); }
-      else { f.vy = 0; f.vz *= 0.92; f.vx *= 0.92; f.spin *= 0.9; }
+      else { const k60 = dt * 60; f.vy = 0; f.vz *= Math.pow(0.92, k60); f.vx *= Math.pow(0.92, k60); f.spin *= Math.pow(0.9, k60); } // (friction per second, not per frame: the same at any frame rate)
     }
-    if (t - f.at > 2.6) { f.done = true; b.mesh.visible = false; } // out of sight once it has settled
+    const rest = t - f.at; // once it has settled it sinks into the ground and is gone (it used to vanish in one frame)
+    if (rest > 2.1) { const k = Math.max(0, 1 - (rest - 2.1) / 0.5); b.mesh.scale.copy(b.s0).multiplyScalar(k); if (k <= 0) { f.done = true; b.mesh.visible = false; } }
   }
-  if (site.finishAt && t >= site.finishAt) { site.finishAt = 0; if (TLZ.sealed) TLZ.sealed.opened(site.info, !(TLZ.G.view && TLZ.G.view[K.event])); }
+  if (site.finishing && !site.finishAt && site.boulders.every((b) => !b.fall || b.fall.done)) site.finishAt = t + 0.5; // every boulder is down and out of the way: a short beat, then the cave answers
+  if (site.finishAt && t >= site.finishAt) { site.finishAt = 0; site.finishing = false; if (TLZ.sealed) TLZ.sealed.opened(site.info, !(TLZ.G.view && TLZ.G.view[K.event])); }
 }
 // The Heavy Rock Breaker: lies by the stump in the lumber camp (built from buildLumber). The server keeps it (take_gear), like the spade.
 function breakerItem(K, s, lx, lz) {
