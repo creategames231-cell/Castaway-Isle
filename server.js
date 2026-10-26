@@ -47,6 +47,34 @@ const rooms = new Map(); // roomName -> { status, seats, state, result, conns: M
 const ROOM_IDLE_MS = 6 * 60 * 60 * 1000;
 const MAX_ROOMS = Number(process.env.MAX_ROOMS) || 2000;
 
+// ── robustness: nothing a client does may take the server down ────────────────────────────────────────────────────────────────────────
+const MAX_MSG_BYTES = 16 * 1024;      // a client message is a few hundred bytes; ws drops anything bigger before it is even parsed
+const FAST = process.env.CASTAWAY_TEST_FAST === "1"; // tests only: short timers
+const SEAT_GRACE_MS = FAST ? 2000 : 60 * 1000;      // a player who disconnects keeps their seat this long (a refresh, a Wi-Fi blip, a laptop waking up)
+const EMPTY_ROOM_MS = FAST ? 2000 : 10 * 60 * 1000; // a room nobody is in, and that never started a game, is forgotten after this
+const HEARTBEAT_MS = FAST ? 700 : 20 * 1000;       // every open socket is pinged; one that misses two rounds is dead (a closed laptop) and is dropped
+const LIMITS = { pos: [15, 20], act: [20, 30], any: [60, 90], join: [3, 6] }; // per socket: [messages per second, burst]
+const logErr = (what, err) => console.error("[" + new Date().toISOString() + "] " + what + ":", err && err.stack ? err.stack.split("\n").slice(0, 4).join("\n") : err);
+function safeSend(ws, text) { // a closed or broken socket must never throw into the game code
+  try { if (ws.readyState === 1) ws.send(text); } catch (err) { logErr("send failed", err); try { ws.terminate(); } catch { /* gone */ } }
+}
+function allow(ws, kind) { // a token bucket per socket and kind; a socket that keeps hammering is dropped
+  const lim = ws.rl || (ws.rl = { b: {}, strikes: 0, strikeAt: 0 }), [rate, burst] = LIMITS[kind], now = Date.now();
+  const bk = lim.b[kind] || (lim.b[kind] = { t: burst, at: now });
+  bk.t = Math.min(burst, bk.t + (now - bk.at) / 1000 * rate); bk.at = now;
+  if (bk.t >= 1) { bk.t -= 1; return true; }
+  if (now - lim.strikeAt > 10000) { lim.strikeAt = now; lim.strikes = 0; }
+  if (++lim.strikes === 300) { logErr("rate limit", "dropping a connection that sends too many '" + kind + "' messages"); try { ws.close(1008, "too many messages"); } catch { /* gone */ } }
+  return false;
+}
+let crashCount = 0, crashAt = 0;
+process.on("uncaughtException", (err) => { // log it and keep serving (a run of many in a minute means something is badly wrong: save and stop)
+  logErr("uncaughtException", err);
+  if (Date.now() - crashAt > 60000) { crashAt = Date.now(); crashCount = 0; }
+  if (++crashCount > 30) { saveRoomsNow(); process.exit(1); }
+});
+process.on("unhandledRejection", (err) => logErr("unhandledRejection", err));
+
 function freshGame() {
   return { status: "waiting", seats: [], state: null, result: null, conns: new Map(), lastActive: Date.now() };
 }
@@ -109,23 +137,23 @@ process.on("SIGTERM", shutdown);
 function broadcast(room) {
   room.lastActive = Date.now();
   scheduleSave();
-  const connected = room.conns.size;
+  const connected = room.conns.size, onlineIds = [...new Set(room.conns.values())];
   for (const [ws, playerId] of room.conns) {
     if (ws.readyState !== ws.OPEN) continue;
-    ws.send(
-      JSON.stringify({
+    try {
+      safeSend(ws, JSON.stringify({
         type: "state",
         status: room.status,
         seats: room.seats,
         you: playerId,
         connected,
         chars: room.chars || {}, // which castaway each player chose (the lobby shows it)
-        onlineIds: [...new Set(room.conns.values())], // who is connected right now
+        onlineIds, // who is connected right now
         view: room.state ? logic.viewFor(room.state, playerId) : null,
         result: room.result,
         meta: logic.meta,
-      })
-    );
+      }));
+    } catch (err) { logErr("broadcast to one player failed", err); }
   }
 }
 
@@ -140,14 +168,12 @@ function clockOwner(room) {
 }
 function relayToOthers(room, from, payload) {
   const text = JSON.stringify(payload);
-  for (const [other, id] of room.conns) if (other !== from && other.readyState === other.OPEN && id !== payload.id) other.send(text);
+  for (const [other, id] of room.conns) if (other !== from && id !== payload.id) safeSend(other, text);
 }
 const POS_FIELDS = ["x", "y", "z", "yaw", "sp"];
 function handlePos(room, ws, playerId, msg) {
   if (!room.seats.includes(playerId)) return; // spectators are not in the game
-  const now = Date.now();
-  if (ws.lastPosAt && now - ws.lastPosAt < 40) return; // at most ~25 a second per connection
-  ws.lastPosAt = now;
+  if (!allow(ws, "pos")) return; // at most ~15 a second per connection
   for (const k of POS_FIELDS) if (typeof msg[k] !== "number" || !Number.isFinite(msg[k])) return;
   if (Math.abs(msg.x) > 5000 || Math.abs(msg.z) > 5000) return;
   relayToOthers(room, ws, {
@@ -158,29 +184,33 @@ function handlePos(room, ws, playerId, msg) {
 }
 
 function sendError(ws, error) {
-  if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "error", error }));
+  safeSend(ws, JSON.stringify({ type: "error", error }));
 }
 
 function handleMessage(room, ws, raw) {
+  if (!allow(ws, "any")) return;
   let msg;
   try {
     msg = JSON.parse(raw);
   } catch {
     return sendError(ws, "invalid json");
   }
-  if (!msg || typeof msg.type !== "string") return sendError(ws, "invalid message");
+  if (!msg || typeof msg !== "object" || Array.isArray(msg) || typeof msg.type !== "string" || msg.type.length > 24) return sendError(ws, "invalid message");
 
   if (msg.type === "join") {
-    if (typeof msg.playerId !== "string" || !msg.playerId) return sendError(ws, "playerId required");
+    if (!allow(ws, "join")) return;
+    if (typeof msg.playerId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(msg.playerId)) return sendError(ws, "playerId required");
     room.conns.set(ws, msg.playerId);
+    if (room.away) delete room.away[msg.playerId]; // back within the grace time: the seat was kept
     if (msg.ch === "castaway" || msg.ch === "castaway2") (room.chars || (room.chars = {}))[msg.playerId] = msg.ch;
     if (!room.seats.includes(msg.playerId)) {
       if (room.seats.length < logic.meta.maxPlayers) {
         room.seats.push(msg.playerId);
       } else {
-        // Every seat is taken: a seat whose player is not connected any more (a stale tab, another browser, a friend who left) is handed to the newest player, so nobody can be locked out
-        // of the game. (With one seat this is the old "the newest tab takes over" rule.) When every seated player is online, the newcomer watches.
-        const online = new Set(room.conns.values()), free = room.seats.findIndex((id) => !online.has(id));
+        // Every seat is taken: a seat whose player has been gone for longer than SEAT_GRACE_MS (a stale tab, another browser, a friend who left) is handed to the newest player, so nobody can be
+        // locked out of the game. A player who just dropped keeps their seat for the grace time. When every seat is in use, the newcomer watches.
+        const online = new Set(room.conns.values()), now = Date.now(), away = room.away || {};
+        const free = room.seats.findIndex((id) => !online.has(id) && now - (away[id] || 0) > SEAT_GRACE_MS);
         if (free !== -1 || logic.meta.maxPlayers === 1) {
           const at = free !== -1 ? free : 0;
           room.seats[at] = msg.playerId;
@@ -201,6 +231,8 @@ function handleMessage(room, ws, raw) {
   if (msg.type === "pos") return handlePos(room, ws, playerId, msg);
 
   if (msg.type === "action") {
+    if (!allow(ws, "act")) return sendError(ws, "slow down");
+    if (!msg.action || typeof msg.action !== "object" || Array.isArray(msg.action)) return sendError(ws, "invalid action");
     if (room.status !== "playing") return sendError(ws, "game is not in progress");
     if (!room.seats.includes(playerId)) return sendError(ws, "spectators cannot act");
     if (msg.action && msg.action.type === "tick" && room.seats.length > 1 && playerId !== clockOwner(room)) return; // the other player's ticks would double the clock
@@ -235,12 +267,14 @@ function handleMessage(room, ws, raw) {
     return broadcast(room);
   }
 
-  return sendError(ws, "unknown message type");
+  // (any other message type is ignored)
 }
 
 // ── static file server ──────────────────────────────────────────────────
 const server = http.createServer((req, res) => {
-  let reqPath = decodeURIComponent(req.url.split("?")[0]);
+  let reqPath;
+  try { reqPath = decodeURIComponent(String(req.url || "/").split("?")[0]); } catch { res.writeHead(400); return res.end("bad request"); } // (a broken %-escape used to throw here)
+  if (reqPath.includes("\0")) { res.writeHead(400); return res.end("bad request"); }
   if (reqPath === "/") reqPath = "/index.html";
   if (reqPath === "/api/lan") { // the addresses of this computer on its network: a friend on the same Wi-Fi opens http://<address>:<port> (localhost only works on this computer)
     const addrs = [];
@@ -279,15 +313,19 @@ const server = http.createServer((req, res) => {
 });
 
 // ── websocket server, routed like the hosted Worker: /ws/<room> ─────────
-const wss = new WebSocketServer({ noServer: true });
+// maxPayload: ws closes a connection that sends a frame bigger than this. The 'error' listeners matter most: an 'error' event with no listener (a broken frame, a reset connection)
+// is thrown by Node and used to stop the whole server for everybody.
+const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MSG_BYTES });
+wss.on("error", (err) => logErr("websocket server error", err));
+server.on("clientError", (err, socket) => { try { socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"); } catch { /* gone */ } });
 server.on("upgrade", (req, socket, head) => {
-  const url = new URL(req.url, "http://localhost");
-  const match = url.pathname.match(/^\/ws\/(.+)$/);
-  if (!match) {
-    socket.destroy();
-    return;
-  }
-  const roomName = decodeURIComponent(match[1]);
+  socket.on("error", () => { /* a socket that breaks during the handshake */ });
+  let roomName;
+  try {
+    const url = new URL(req.url, "http://localhost"), match = url.pathname.match(/^\/ws\/(.+)$/);
+    if (!match) { socket.destroy(); return; }
+    roomName = decodeURIComponent(match[1]);
+  } catch { socket.destroy(); return; }
   if (roomName.length > 80 || (!rooms.has(roomName) && rooms.size >= MAX_ROOMS)) { // too long a name, or the server is full
     socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
     socket.destroy();
@@ -295,24 +333,47 @@ server.on("upgrade", (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
     const room = getRoom(roomName);
-    ws.on("message", (raw) => {
-      const text = raw.toString();
-      if (text === "__ping") return ws.send("__pong");
-      handleMessage(room, ws, text);
+    ws.isAlive = true;
+    ws.on("pong", () => { ws.isAlive = true; });
+    ws.on("error", (err) => logErr("socket error", err.message || err)); // (ws closes the connection itself after an error: 1009 for a message that is too big, 1002 for a broken frame)
+    ws.on("message", (raw, isBinary) => {
+      try {
+        if (isBinary) return;
+        const text = raw.toString();
+        if (text === "__ping") { ws.isAlive = true; return safeSend(ws, "__pong"); }
+        handleMessage(room, ws, text);
+      } catch (err) { logErr("message handler", err); }
     });
     ws.on("close", () => {
-      const id = room.conns.get(ws);
-      room.conns.delete(ws);
-      if (id && !new Set(room.conns.values()).has(id)) for (const other of room.conns.keys()) if (other.readyState === other.OPEN) other.send(JSON.stringify({ type: "peer_left", id })); // (not when the same player still has another tab open)
-      broadcast(room);
+      try {
+        const id = room.conns.get(ws);
+        room.conns.delete(ws);
+        if (id && !new Set(room.conns.values()).has(id)) { // (not when the same player still has another tab open)
+          (room.away || (room.away = {}))[id] = Date.now(); // the seat is kept for SEAT_GRACE_MS
+          for (const other of room.conns.keys()) safeSend(other, JSON.stringify({ type: "peer_left", id }));
+        }
+        broadcast(room);
+      } catch (err) { logErr("close handler", err); }
     });
   });
 });
 
-setInterval(() => { // forget rooms nobody is connected to any more
+setInterval(() => { // a socket that did not answer the last ping is dead (laptop closed, Wi-Fi gone): drop it so its seat and the clock are not stuck on it
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) { try { ws.terminate(); } catch { /* gone */ } continue; }
+    ws.isAlive = false;
+    try { ws.ping(); } catch { /* gone */ }
+  }
+}, HEARTBEAT_MS).unref();
+
+setInterval(() => { // forget rooms nobody is connected to any more: quickly when no game was ever started in them, after ROOM_IDLE_MS when a run is saved there
   const now = Date.now();
-  for (const [name, r] of rooms) if (r.conns.size === 0 && now - r.lastActive > ROOM_IDLE_MS) { rooms.delete(name); scheduleSave(); }
-}, 10 * 60 * 1000).unref();
+  for (const [name, r] of rooms) {
+    if (r.conns.size) continue;
+    const hasRun = !!(r.state && r.state.levelLocked), idle = now - r.lastActive;
+    if (idle > ROOM_IDLE_MS || (!hasRun && idle > EMPTY_ROOM_MS)) { rooms.delete(name); scheduleSave(); }
+  }
+}, FAST ? 500 : 60 * 1000).unref();
 
 const restored = loadRooms();
 server.on("error", (err) => { // the usual cause: a previous run of the game is still open in another terminal

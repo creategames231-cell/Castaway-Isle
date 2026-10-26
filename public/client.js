@@ -6106,11 +6106,23 @@ function playerId() {
   return id;
 }
 const PING = "__ping", PONG = "__pong";
-let socket = null, retry = 0;
+let socket = null, retry = 0, wasOpen = false;
+// A small banner for the connection: yours ("Connection lost, reconnecting...") or your friend's ("Friend disconnected, waiting...").
+const netBannerEl = document.getElementById("netBanner");
+function setNetBanner(text) { if (!netBannerEl) return; if (text) { netBannerEl.textContent = text; netBannerEl.style.display = ""; } else netBannerEl.style.display = "none"; }
+let partnerGoneAt = 0;
+function updatePartnerBanner() { // two seats, and the other one is not connected: tell the player, the game goes on
+  const me = G.you, seats = G.seats || [];
+  if (!socket || socket.readyState !== WebSocket.OPEN) return; // (our own banner is showing)
+  const other = seats.find((id) => id !== me), gone = seats.length > 1 && me && seats.includes(me) && other && !(G.onlineIds || []).includes(other);
+  if (!gone) { partnerGoneAt = 0; setNetBanner(""); return; }
+  if (!partnerGoneAt) partnerGoneAt = performance.now();
+  setNetBanner(performance.now() - partnerGoneAt < 60000 ? "Friend disconnected, waiting for them to come back..." : "Your friend left. You can keep playing; they can still rejoin with the link.");
+}
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(proto + "//" + location.host + "/ws/" + encodeURIComponent(room));
-  socket.addEventListener("open", () => { retry = 0; send({ type: "join", playerId: playerId(), ch: G.character || "castaway" }); });
+  socket.addEventListener("open", () => { retry = 0; wasOpen = true; setNetBanner(""); send({ type: "join", playerId: playerId(), ch: G.character || "castaway" }); });
   socket.addEventListener("message", (ev) => {
     if (ev.data === PONG) return;
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
@@ -6119,13 +6131,19 @@ function connect() {
       G.spectator = !!(msg.you && Array.isArray(msg.seats) && !msg.seats.includes(msg.you));
       G.seats = Array.isArray(msg.seats) ? msg.seats : []; G.you = msg.you; G.online = msg.connected || 0; G.chars = msg.chars || {}; G.onlineIds = msg.onlineIds || [];
       if (started && G.prevOnline && G.seats.length > 1) { if (G.online > G.prevOnline) showHint("Your friend joined the game"); else if (G.online < G.prevOnline) showHint("Your friend left the game"); }
-      G.prevOnline = G.online;
+      G.prevOnline = G.online; updatePartnerBanner();
     }
     else if (msg.type === "peer") remote.onPeer(msg);
     else if (msg.type === "peer_left") remote.onLeft(msg.id);
     else if (msg.type === "error") { G.lastError = { error: msg.error, at: performance.now() }; console.warn("game error:", msg.error); }
   });
-  socket.addEventListener("close", () => { retry = Math.min(retry + 1, 6); setTimeout(connect, 500 * 2 ** (retry - 1)); });
+  socket.addEventListener("close", () => {
+    retry = Math.min(retry + 1, 6);
+    if (wasOpen) setNetBanner("Connection lost. Reconnecting..."); // (the game keeps running here; your seat is kept for a minute)
+    else if (retry >= 2) setNetBanner("Cannot reach the game server. Trying again...");
+    setTimeout(connect, 500 * 2 ** (retry - 1) + Math.random() * 400); // backoff with a little jitter, so two players do not retry in lockstep
+  });
+  socket.addEventListener("error", () => { /* the close event follows and does the retrying */ });
 }
 function send(msg) { if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg)); }
 // Two-player game: where I am, about ten times a second, for the other player's screen (server.js passes it on, remote-players.js draws it).
