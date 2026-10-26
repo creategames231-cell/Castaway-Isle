@@ -9,6 +9,8 @@ const Z = BALANCE.zones;
 const D2R = Math.PI / 180;
 
 export const mkRand = (seed) => () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+// Where the huts, the spade and the torch are is decided by the run's seed (the server gives every run one), not by Math.random(): two players in the same run, or one player coming back with Continue, get the same island.
+const worldRand = (salt) => mkRand((((TL && TL.G && TL.G.view && TL.G.view.seed) || 1) ^ salt) % 2147483647 || 1);
 
 // ── Whispering Forest ground (in the original unscaled map units: the caller divides x / z by the island scale) ──
 export function forestHeight(x, z) {
@@ -2204,10 +2206,11 @@ export function resetTorch() {
 function torchSites() {
   const P = TC.place, H = TL.islandHeight, far = (x, z, p, d) => !p || Math.hypot(x - p.x, z - p.z) >= d;
   const pickups = () => TL.ammoBoxes.map((a) => a.pos).concat(TL.campSpots.map((c) => c.pos), TL.artifacts.map((a) => a.pos), TL.boatSpot ? [TL.boatSpot.pos] : [], TL.gunPickup ? [TL.gunPickup.pos] : [], hutPositions());
+  const RT = worldRand(0x71c3);
   const pick = (minSpawn, other, otherDist) => {
     for (let level = 0; level < 2; level++) {
       for (let i = 0; i < P.tries / 2; i++) {
-        const a = Math.random() * Math.PI * 2, r = (14 + Math.random() * 44) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        const a = RT() * Math.PI * 2, r = (14 + RT() * 44) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
         if (H(x, z) < P.minLandHeight || Math.hypot(x - 10, z - 18) < minSpawn) continue;
         if (other && !far(x, z, other, otherDist)) continue;
         if (level === 0 && !pickups().every((p) => far(x, z, p, P.clear))) continue;
@@ -2455,12 +2458,12 @@ function hutSites() {
     return true;
   };
   const zc = TL.zoneCentres ? TL.zoneCentres() : [];
-  const out = [];
+  const out = [], RH = worldRand(0x4a77);
   for (let n = 0; n < HC.count; n++) {
     let best = null;
     for (let i = 0; i < HC.tries && !best; i++) {
-      const a = Math.random() * Math.PI * 2, r = (HC.ringMin + Math.random() * (HC.ringMax - HC.ringMin)) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
-      if (ok(x, z, out)) best = { x, z, yaw: Math.random() * Math.PI * 2 };
+      const a = RH() * Math.PI * 2, r = (HC.ringMin + RH() * (HC.ringMax - HC.ringMin)) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (ok(x, z, out)) best = { x, z, yaw: RH() * Math.PI * 2 };
     }
     if (best) out.push(Object.assign(new THREE.Vector3(best.x, H(best.x, best.z), best.z), { yaw: best.yaw }));
   }
@@ -2493,7 +2496,22 @@ export function placeHuts() {
     }
     HS.huts.push(hut);
   }
+  if (HS.huts.length) addSprayToHut(THREE, HS.huts[Math.floor(worldRand(0x5b13)() * HS.huts.length)]); // the blinding spray lies in ONE of the huts, picked at random
   return HS.huts.flatMap((h) => [h.pos, ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b2]) => ({ x: h.pos.x + a * 2.4, z: h.pos.z + b2 * 2.0 }))]); // keep grass / shrubs off the footprint
+}
+
+// The blinding spray (BALANCE.spray): a red can on a small crate in the front corner of one hut. Taking it gives the player the server's `sprays` charges (key R, client.js).
+function addSprayToHut(THREE, hut) {
+  const R = hutRes(), M = (m) => { R.mat.push(m); return m; }, Ge = (g) => { R.geo.push(g); return g; }, g = hut.group, Wd = HC.size.w, Dp = HC.size.d;
+  const grp = new THREE.Group(); grp.position.set(Wd / 2 - 0.75, 0.2, Dp / 2 - 0.85); g.add(grp);
+  const crate = new THREE.Mesh(Ge(new THREE.BoxGeometry(0.55, 0.4, 0.5)), M(new THREE.MeshStandardMaterial({ color: 0x6b4d2c, roughness: 0.9, flatShading: true }))); crate.position.y = 0.2; crate.castShadow = true; grp.add(crate);
+  const can = new THREE.Mesh(Ge(new THREE.CylinderGeometry(0.07, 0.07, 0.26, 10)), M(new THREE.MeshStandardMaterial({ color: 0xc8372d, roughness: 0.45, metalness: 0.4 }))); can.position.y = 0.53; grp.add(can);
+  const cap = new THREE.Mesh(Ge(new THREE.CylinderGeometry(0.035, 0.05, 0.07, 8)), M(new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.4 }))); cap.position.y = 0.69; grp.add(cap);
+  const glow = new THREE.Mesh(Ge(new THREE.SphereGeometry(0.24, 8, 6)), M(new THREE.MeshBasicMaterial({ color: 0xff8a7a, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }))); glow.position.y = 0.55; glow.raycast = () => { }; grp.add(glow);
+  g.updateMatrixWorld(true);
+  const e = { mesh: grp, pos: new THREE.Vector3(0, 0.55, 0).applyMatrix4(grp.matrixWorld), taken: false, hidden: false, mapKind: "spray", isSpray: true, label: BALANCE.spray.text.label,
+    onTake: () => { TL.send({ type: "action", action: { type: "take_spray" } }); TL.pushToast(BALANCE.spray.text.taken, true); TL.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 760 }); } };
+  hut.pickups.push(e); TL.ammoBoxes.push(e); hut.spray = e;
 }
 
 function revealSpade() { if (TS && TS.shovel && !TS.shovel.taken) { TS.shovelRevealed = true; } }
@@ -2531,6 +2549,7 @@ export function updateHuts() {
     if (h.roof.visible === inside) h.roof.visible = !inside; // see into the hut from the third-person camera
     if (inside && !h.entered) { h.entered = true; TL.pushToast(HC.text[h.kind + "Enter"], true); }
     if (inside && h.kind === "storm") inStorm = true;
+    if (h.spray && !h.spray.taken && G.view && G.view.sprayTaken) { h.spray.taken = true; h.spray.mesh.visible = false; } // already picked up (before a refresh)
   }
   if (inStorm !== !!G.inStormHut) { G.inStormHut = inStorm; if (inStorm && G.view && G.view.weather === "storm") TL.pushToast(HC.text.stormSafe, true); }
 }

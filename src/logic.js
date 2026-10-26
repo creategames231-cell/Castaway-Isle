@@ -2,7 +2,7 @@ import { BALANCE as B, wardenStageFor, partNameFor } from "../public/balance.js"
 import { zoneLayoutFor, partLayoutFor } from "../public/terrain.js";
 import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock, GEAR, weaponsHeld, lightsHeld, weaponCapOf, lightCapOf } from "../public/backpack.js";
 
-export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 1 };
+export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 2 }; // two-player co-op: both players share one run (server.js: the clock follows one player's ticks)
 
 const SEC_PER_DAY = B.time.dayLengthSecs; // later days (configurable in balance.js)
 const TOTAL_DAYS = 7;
@@ -75,7 +75,7 @@ export function setup(players) {
     day: 1, time: B.time.startTime, isNight: false, nightIn: nightInSecs(1, B.time.startTime),
     health: 100, stamina: 100, hunger: 100, thirst: 100,
     wood: 0, food: 0, water: 0, shelters: [], hasGun: false, gunAmmoGiven: false, hasSpear: false, hasTorch: false, hasFlashlight: false, hasBane: false, hasShovel: false, hasBreaker: false, sealedOpen: false, zombieEvent: false, hiddenOpen: false, hiddenEvent: false, zombiesDead: [], boatBuilt: false, hasFuel: false, ammo: 0,
-    clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], medkits: 0,
+    clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], medkits: 0, sprays: 0, sprayTaken: false,
     uc: B.uc.startBalance, ucReceipts: [], // UC wallet: credited only by creditUc() (server side), spent by upgrade_backpack
     backpackLevel: B.backpack.startLevel, lootLeft: {}, gatherSeq: 0, lastGather: null, // carrying limits: BALANCE.backpack
     level: 1, map: "forest", levelLocked: false, seed: 0, layout: null, partAt: {},
@@ -176,6 +176,12 @@ export function validateAction(state, playerId, action) {
       return { ok: true };
     case "find_fuel": // the can of fuel the escape car needs (found in a cave)
       if (state.hasFuel) return { ok: false, error: "already have fuel" };
+      return { ok: true };
+    case "take_spray": // the blinding spray hidden in one of the huts: once per game
+      if (state.sprayTaken) return { ok: false, error: "already taken" };
+      return { ok: true };
+    case "use_spray": // one puff of the blinding spray (the client works out which zombies it hits)
+      if (!(state.sprays > 0)) return { ok: false, error: "no spray left" };
       return { ok: true };
     case "use_medkit": // heal with a medkit carried in the backpack
       if (!(state.medkits > 0)) return { ok: false, error: "no medkit" };
@@ -463,6 +469,14 @@ export function applyAction(state, playerId, action) {
   if (action.type === "find_fuel") {
     const bm = B.vehicle.boatMaps.includes(s.map), cn = bm ? "can of pitch" : "can of fuel", vh = bm ? "boat" : "car";
     s.hasFuel = true; s.message = s.artifactsFound >= s.artifactsTotal ? "A " + cn + "! You have everything: build the " + vh + " at the beach." : "A " + cn + "! The " + vh + " will need it.";
+    return s;
+  }
+  if (action.type === "take_spray") {
+    s.sprayTaken = true; s.sprays = B.spray.charges; s.message = B.spray.text.taken;
+    return s;
+  }
+  if (action.type === "use_spray") {
+    s.sprays = s.sprays - 1;
     return s;
   }
   if (action.type === "use_medkit") {

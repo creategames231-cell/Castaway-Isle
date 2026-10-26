@@ -759,6 +759,7 @@
           <div class="menu-buttons">
             <button class="menu-btn primary" id="menuContinue" style="display:none">Continue</button>
             <button class="menu-btn primary" id="menuNewGame"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 L20 12 L7 20 Z"/></svg>New Game</button>
+            <button class="menu-btn" id="menuCoop"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="8" r="3"/><circle cx="16.5" cy="8" r="3"/><path d="M2.5 19 C2.5 14.5 5 13 8.5 13 C12 13 14.5 14.5 14.5 19 M12.5 13.2 C13.3 13 14.8 13 16.5 13 C20 13 21.5 14.5 21.5 19"/></svg>Play with a friend</button>
             <button class="menu-btn" id="menuHowTo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 C6 4 9 4.5 12 6.5 C15 4.5 18 4 21 5.5 V19 C18 17.5 15 18 12 20 C9 18 6 17.5 3 19 Z"/><path d="M12 6.5 V20"/></svg>How to Play</button>
             <button class="menu-btn" id="menuStory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5 H15 A3 3 0 0 1 18 7.5 V20 H7 A3 3 0 0 1 4 17 Z"/><path d="M8 9 H14 M8 12.5 H14"/></svg>Story</button>
             <button class="menu-btn" id="menuSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5 V5 M12 19 V21.5 M2.5 12 H5 M19 12 H21.5 M5.3 5.3 L7 7 M17 17 L18.7 18.7 M18.7 5.3 L17 7 M7 17 L5.3 18.7"/></svg>Settings</button>
@@ -786,6 +787,35 @@
             <button class="menu-btn" id="backFromNewGame">Back</button>
             <button id="begin" disabled>Begin Expedition</button>
           </div>
+        </div>
+        <div class="screen hidden" id="screen-coop">
+          <div class="ng-sign"><h1>Play with a friend</h1></div>
+          <p style="margin:0;max-width:460px;opacity:.9">Two castaways, one island. Create a game and send the link to your friend, or type the code your friend sent you.</p>
+          <h2>I play as</h2>
+          <div id="coopChar">
+            <button class="pick-btn selected" data-char="castaway"><strong>The boy</strong><span>Castaway</span></button>
+            <button class="pick-btn" data-char="castaway2"><strong>The girl</strong><span>Castaway (Alt)</span></button>
+          </div>
+          <h2>Join with a code</h2>
+          <input id="coopCode" maxlength="8" placeholder="e.g. K7Q2M" autocomplete="off" autocapitalize="characters" spellcheck="false" style="width:min(260px,80vw);padding:12px 14px;font:700 24px ui-monospace,Consolas,monospace;letter-spacing:.2em;text-align:center;text-transform:uppercase;color:#fff;background:rgba(0,0,0,.45);border:2px solid #9a7430;border-radius:12px;outline:none">
+          <div class="row"><button class="menu-btn primary" id="coopJoin">Join this game</button></div>
+          <div id="coopStatus" style="min-height:1.4em;opacity:.95"></div>
+          <div class="row"><button class="menu-btn primary" id="coopMake">Create a new game</button></div>
+          <button class="menu-btn" id="backFromCoop">Back</button>
+        </div>
+        <div class="screen hidden" id="screen-lobby">
+          <div class="ng-sign"><h1>Co-op game</h1></div>
+          <div style="opacity:.9">Game code <strong id="lobbyCode" style="font:700 26px ui-monospace,Consolas,monospace;letter-spacing:.18em;color:#d9f26a;margin-left:6px"></strong></div>
+          <div class="row" id="lobbyInvite" style="gap:8px;flex-wrap:nowrap;width:min(520px,92vw)"><input id="lobbyLink" readonly style="flex:1;min-width:0;padding:10px 12px;font:600 14px ui-monospace,Consolas,monospace;color:#fff;background:rgba(0,0,0,.45);border:1px solid #9a7430;border-radius:10px;outline:none"><button class="menu-btn" id="lobbyCopy">Copy invite link</button></div>
+          <div id="lobbyPlayers" style="display:flex;flex-direction:column;gap:8px;width:min(440px,92vw)"></div>
+          <div id="lobbyHost" style="display:flex;flex-direction:column;align-items:center;gap:6px">
+            <h2 style="margin:6px 0 0">Island</h2>
+            <div id="lobbyMap" style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px"><button class="pick-btn" data-map="forest"><strong>🌲 Whispering Forest</strong></button><button class="pick-btn" data-map="ruins"><strong>🏛 Lost Civilization</strong></button></div>
+            <h2 style="margin:6px 0 0">Difficulty</h2>
+            <div id="lobbyLevel" style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px"><button class="pick-btn" data-level="1"><strong>Calm Shores</strong></button><button class="pick-btn" data-level="2"><strong>Restless Isle</strong></button><button class="pick-btn" data-level="3"><strong>Storm's Fury</strong></button></div>
+          </div>
+          <div id="lobbyMsg" style="min-height:1.6em;font-weight:700"></div>
+          <div class="row"><button class="menu-btn primary" id="lobbyStart" disabled>Start game</button><button class="menu-btn" id="lobbyLeave">Leave game</button></div>
         </div>
         <div class="screen hidden" id="screen-instructions">
           <h1>How to Play</h1>
@@ -817,6 +847,7 @@
                 <div><span><kbd>J</kbd></span><em>Put torch away / take it out</em></div>
                 <div><span><kbd>L</kbd></span><em>Flashlight on / off (once you have found it)</em></div>
                 <div><span><kbd>G</kbd></span><em>Use a medkit (+35 health)</em></div>
+                <div><span><kbd>R</kbd></span><em>Blinding spray: blinds the zombies in front of you (found in one of the huts)</em></div>
                 <div><span><kbd>M</kbd> / click the minimap</span><em>Open the big map</em></div>
                 <div><span><kbd>P</kbd></span><em>Hide / show the vehicle parts list</em></div>
                 <div><span><kbd>Space</kbd></span><em>Jump</em></div>
@@ -998,6 +1029,7 @@
         <button class="touch-btn small hidden" id="btnFlash">🔦</button>
         <button class="touch-btn small hidden" id="btnTorch">🔥</button>
         <button class="touch-btn small hidden" id="btnMed">🩹</button>
+        <button class="touch-btn small hidden" id="btnSpray">🧴</button>
         <button class="touch-btn small hidden" id="btnSwitch">🔁</button>
         <button class="touch-btn small hidden" id="btnHolster">✋</button>
       </div>

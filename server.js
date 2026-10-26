@@ -12,6 +12,7 @@
 // src/logic.js; this file should rarely need to change.
 
 import http from "node:http";
+import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -118,12 +119,42 @@ function broadcast(room) {
         seats: room.seats,
         you: playerId,
         connected,
+        chars: room.chars || {}, // which castaway each player chose (the lobby shows it)
+        onlineIds: [...new Set(room.conns.values())], // who is connected right now
         view: room.state ? logic.viewFor(room.state, playerId) : null,
         result: room.result,
         meta: logic.meta,
       })
     );
   }
+}
+
+// ── two-player co-op ──────────────────────────────────────────────────────
+// Both players act on ONE shared run (src/logic.js has a single survivor, so health / food / water / backpack are shared for now). Two things need care:
+//  * the clock: every client sends a "tick" with the time that passed, and the server adds it to the day clock, so two ticking players would make the day run twice as fast.
+//    Only the clock owner's ticks are used: the first seated player who is connected (if they leave, the other one takes over).
+//  * where the other player is: clients send {type:"pos"} about 10 times a second; the server does not keep it, it only passes it on to the other players of the room.
+function clockOwner(room) {
+  const online = new Set(room.conns.values());
+  return room.seats.find((id) => online.has(id)) || room.seats[0];
+}
+function relayToOthers(room, from, payload) {
+  const text = JSON.stringify(payload);
+  for (const [other, id] of room.conns) if (other !== from && other.readyState === other.OPEN && id !== payload.id) other.send(text);
+}
+const POS_FIELDS = ["x", "y", "z", "yaw", "sp"];
+function handlePos(room, ws, playerId, msg) {
+  if (!room.seats.includes(playerId)) return; // spectators are not in the game
+  const now = Date.now();
+  if (ws.lastPosAt && now - ws.lastPosAt < 40) return; // at most ~25 a second per connection
+  ws.lastPosAt = now;
+  for (const k of POS_FIELDS) if (typeof msg[k] !== "number" || !Number.isFinite(msg[k])) return;
+  if (Math.abs(msg.x) > 5000 || Math.abs(msg.z) > 5000) return;
+  relayToOthers(room, ws, {
+    type: "peer", id: playerId, x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, sp: msg.sp,
+    a: msg.a === 1 || msg.a === 2 ? msg.a : 0, // 0 idle, 1 walk, 2 run
+    ch: msg.ch === "castaway2" ? "castaway2" : "castaway", c: typeof msg.c === "string" ? msg.c.slice(0, 12) : "",
+  });
 }
 
 function sendError(ws, error) {
@@ -142,14 +173,19 @@ function handleMessage(room, ws, raw) {
   if (msg.type === "join") {
     if (typeof msg.playerId !== "string" || !msg.playerId) return sendError(ws, "playerId required");
     room.conns.set(ws, msg.playerId);
+    if (msg.ch === "castaway" || msg.ch === "castaway2") (room.chars || (room.chars = {}))[msg.playerId] = msg.ch;
     if (!room.seats.includes(msg.playerId)) {
       if (room.seats.length < logic.meta.maxPlayers) {
         room.seats.push(msg.playerId);
-      } else if (logic.meta.maxPlayers === 1) {
-        // Single-player game: the newest tab/browser takes over the seat (the old one becomes a spectator),
-        // so a stale tab or another browser can never lock you out of your own game.
-        room.seats[0] = msg.playerId;
-        if (room.state) room.state = { ...room.state, playerId: msg.playerId };
+      } else {
+        // Every seat is taken: a seat whose player is not connected any more (a stale tab, another browser, a friend who left) is handed to the newest player, so nobody can be locked out
+        // of the game. (With one seat this is the old "the newest tab takes over" rule.) When every seated player is online, the newcomer watches.
+        const online = new Set(room.conns.values()), free = room.seats.findIndex((id) => !online.has(id));
+        if (free !== -1 || logic.meta.maxPlayers === 1) {
+          const at = free !== -1 ? free : 0;
+          room.seats[at] = msg.playerId;
+          if (at === 0 && room.state) room.state = { ...room.state, playerId: msg.playerId };
+        }
       }
     }
     if (room.status === "waiting" && room.seats.length >= logic.meta.minPlayers) {
@@ -162,9 +198,12 @@ function handleMessage(room, ws, raw) {
   const playerId = room.conns.get(ws);
   if (!playerId) return sendError(ws, "join first");
 
+  if (msg.type === "pos") return handlePos(room, ws, playerId, msg);
+
   if (msg.type === "action") {
     if (room.status !== "playing") return sendError(ws, "game is not in progress");
     if (!room.seats.includes(playerId)) return sendError(ws, "spectators cannot act");
+    if (msg.action && msg.action.type === "tick" && room.seats.length > 1 && playerId !== clockOwner(room)) return; // the other player's ticks would double the clock
     let verdict;
     try {
       verdict = logic.validateAction(room.state, playerId, msg.action);
@@ -203,6 +242,12 @@ function handleMessage(room, ws, raw) {
 const server = http.createServer((req, res) => {
   let reqPath = decodeURIComponent(req.url.split("?")[0]);
   if (reqPath === "/") reqPath = "/index.html";
+  if (reqPath === "/api/lan") { // the addresses of this computer on its network: a friend on the same Wi-Fi opens http://<address>:<port> (localhost only works on this computer)
+    const addrs = [];
+    for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === "IPv4" && !a.internal) addrs.push(a.address);
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify({ port: Number(PORT), addrs }));
+  }
   if (reqPath === "/favicon.ico") { res.writeHead(204); return res.end(); } // no icon file: answer quietly instead of a 404 in the console
   // The local asset previewer reads the GLB files from the project's ZOMBIES folder.
   // Keep this alias limited to direct .glb children of that folder.
@@ -256,7 +301,9 @@ server.on("upgrade", (req, socket, head) => {
       handleMessage(room, ws, text);
     });
     ws.on("close", () => {
+      const id = room.conns.get(ws);
       room.conns.delete(ws);
+      if (id && !new Set(room.conns.values()).has(id)) for (const other of room.conns.keys()) if (other.readyState === other.OPEN) other.send(JSON.stringify({ type: "peer_left", id })); // (not when the same player still has another tab open)
       broadcast(room);
     });
   });
@@ -277,6 +324,7 @@ server.listen(PORT, () => {
   console.log("  Castaway Isle — running locally");
   if (restored) console.log("  Restored " + restored + " saved game" + (restored === 1 ? "" : "s") + " from " + DATA_FILE);
   console.log("  Open: http://localhost:" + PORT);
+  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === "IPv4" && !a.internal) console.log("  A friend on the same Wi-Fi opens: http://" + a.address + ":" + PORT);
   console.log("");
   if (!fs.existsSync(path.join(PUBLIC_DIR, "models", "castaway.glb"))) {
     console.log("  ⚠  3D model files are missing from public/models/.");

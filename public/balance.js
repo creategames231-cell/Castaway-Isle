@@ -391,16 +391,18 @@ export const BALANCE = {
     // The rosters, per cave. at = seconds after the last boulder falls; role: "chase" goes for you at once, "door" lingers around the cave mouth, "forest" wanders off into the woods (ang = degrees off the mouth direction, dist = metres from the mouth).
     // "inside" zombies are in the cave itself (only the Hidden cave has them): cell = a cell of the cave plan; they wake when you walk in.
     sites: {
-      sealed: { zombies: [
-        { id: "z0", kind: "walker", at: 1.8, role: "chase" }, { id: "z1", kind: "walker", at: 3.0, role: "chase" }, { id: "z2", kind: "runner", at: 4.2, role: "chase" }, { id: "z3", kind: "walker", at: 5.4, role: "chase" }, { id: "z4", kind: "runner", at: 6.6, role: "chase" },
-        { id: "z5", kind: "walker", at: 8, role: "door", dist: 6 }, { id: "z6", kind: "heavy", at: 9.5, role: "door", dist: 9 }, { id: "z7", kind: "walker", at: 11, role: "door", dist: 12 },
-        { id: "z8", kind: "walker", at: 13, role: "forest", ang: 40, dist: 38 }, { id: "z9", kind: "runner", at: 15, role: "forest", ang: -55, dist: 52 }, { id: "z10", kind: "walker", at: 17, role: "forest", ang: 110, dist: 30 },
-        { id: "z11", kind: "heavy", at: 19, role: "forest", ang: -120, dist: 40 }, { id: "z12", kind: "walker", at: 21, role: "forest", ang: 170, dist: 46 }, { id: "z13", kind: "runner", at: 23, role: "forest", ang: 75, dist: 58 },
+      // Only a few come out; the rest stay in the cave (the "inside" list) until the player walks in, so the blinding spray (BALANCE.spray) is what makes exploring the cave possible.
+      sealed: { cave: "cave4", zombies: [
+        { id: "z0", kind: "walker", at: 1.8, role: "chase" }, { id: "z2", kind: "runner", at: 4.2, role: "chase" },
+        { id: "z5", kind: "walker", at: 8, role: "door", dist: 6 },
+        { id: "z8", kind: "walker", at: 13, role: "forest", ang: 40, dist: 38 },
+      ], inside: [ // cells of the sealed cave's plan (caves.js planCave4): antechamber, the big main chamber, the small chamber with the cache
+        { id: "z1", kind: "walker", cell: [12, 14] }, { id: "z3", kind: "walker", cell: [24, 11] }, { id: "z4", kind: "runner", cell: [30, 14] },
+        { id: "z6", kind: "heavy", cell: [28, 12] }, { id: "z7", kind: "walker", cell: [27, 25] },
       ] },
-      hidden: { zombies: [
-        { id: "h0", kind: "walker", at: 1.8, role: "chase" }, { id: "h1", kind: "walker", at: 3.2, role: "chase" }, { id: "h2", kind: "runner", at: 4.6, role: "chase" },
-        { id: "h3", kind: "walker", at: 7, role: "door", dist: 6 }, { id: "h4", kind: "heavy", at: 9, role: "door", dist: 9 },
-        { id: "h5", kind: "walker", at: 11, role: "forest", ang: 35, dist: 34 }, { id: "h6", kind: "runner", at: 13, role: "forest", ang: -60, dist: 44 }, { id: "h7", kind: "walker", at: 15, role: "forest", ang: 100, dist: 30 },
+      hidden: { cave: "cave1", zombies: [ // 15 zombies in all: sealed 4 out + 5 in, hidden 2 out + 4 in (at least 4 stay inside each cave)
+        { id: "h0", kind: "walker", at: 1.8, role: "chase" },
+        { id: "h3", kind: "walker", at: 7, role: "door", dist: 6 },
       ], inside: [
         { id: "i0", kind: "walker", cell: [14, 10] }, { id: "i1", kind: "walker", cell: [14, 5] }, { id: "i2", kind: "runner", cell: [24, 16] }, { id: "i3", kind: "heavy", cell: [26, 19] },
       ] },
@@ -409,6 +411,18 @@ export const BALANCE = {
       breakerLabel: "[E] Take the Heavy Rock Breaker", breakerTaken: "Heavy Rock Breaker! It could shatter big boulders.", breakerName: "Heavy Rock Breaker", breakerDesc: "A heavy iron-headed breaker. Shatters boulders.",
       examine: "[E] Examine the boulders", noTool: "Huge boulders are wedged in the cave mouth, far too heavy to move by hand. You need something heavy to break them. The old lumber camp might have a tool.",
       breakLabel: "[E] Break the rocks", breaking: "Breaking the rocks…", paused: "You stepped back. Press E to keep breaking.", opened: "The way is open… something is moving inside.", enter: "[E] Enter the cave",
+    },
+  },
+  spray: {                   // the blinding spray: lies in ONE random hut (terrain.js placeHuts), is used with key R (client.js), blinds the zombies in front of you (src/logic.js keeps the count)
+    charges: 3,              // puffs in the can
+    range: 8, halfAngle: 42, // metres and degrees either side of where you face: a zombie inside this cone is hit
+    blindSecs: 15,           // a blinded zombie cannot see you: it stumbles about and its bites miss, then it recovers
+    cooldownSecs: 0.8,
+    key: "r",
+    text: {
+      label: "[E] Take the blinding spray", taken: "Blinding spray! Press R to spray zombies and blind them.", hint: "Blinding spray found — it should help in the zombie caves.",
+      none: "The spray can is empty.", noneYet: "You have no blinding spray.", used: "Psssh! The zombies are blind.", missed: "Psssh! Nothing in front of you.",
+      name: "Blinding spray", desc: "Blinds the zombies in front of you for a while.",
     },
   },
   vehicle: {                 // the escape car and the causeway it drives out on (public/client.js)

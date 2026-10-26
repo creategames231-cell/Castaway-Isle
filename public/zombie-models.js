@@ -12,6 +12,7 @@ import { BALANCE } from "/balance.js";
 const SC = BALANCE.sealedCave, TPL = {}; // id -> { scene, cfg }
 let started = false;
 
+// The lighter bodies (models/zombies/lite, a quarter of the triangles) are used on every device: up to 15 zombies at once were too much for most GPUs.
 // Phones (a coarse pointer, the same test as the graphics preset in terrain.js): the zombie and boss textures are shrunk when they arrive, so the whole cast costs a quarter of the video
 // memory (and loads and uploads faster): a phone that runs out of memory does not slow down, it reloads the page.
 export const PHONE = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
@@ -33,7 +34,7 @@ let loading = null;
 export function preloadZombieModels() { // → a promise that settles once every file has either arrived or failed (a body that fails is simply not used: the survivor body is the fallback)
   if (started) return loading; started = true;
   const loader = new GLTFLoader();
-  loading = Promise.all(Object.keys(SC.bodies).map((id) => new Promise((done) => loader.load(`/models/zombies/${PHONE ? "lite/" : ""}${id}.glb`, async (g) => { if (PHONE) await shrinkTextures(g.scene, SC.bodies[id].phoneTex || 512); TPL[id] = { scene: prepare(g.scene, SC.bodies[id]), cfg: SC.bodies[id] }; done(); }, undefined, () => done()))));
+  loading = Promise.all(Object.keys(SC.bodies).map((id) => new Promise((done) => loader.load(`/models/zombies/lite/${id}.glb`, async (g) => { if (PHONE) await shrinkTextures(g.scene, SC.bodies[id].phoneTex || 512); TPL[id] = { scene: prepare(g.scene, SC.bodies[id]), cfg: SC.bodies[id] }; done(); }, undefined, () => done()))));
   return loading;
 }
 // Compile every zombie shader and upload every zombie texture now, in the background, instead of in the middle of the cave sequence when the first zombie of each body walks
@@ -159,4 +160,37 @@ export function animateZombieBody(z, dt, moving, speedNow, now) {
   const low = cfg.armDown || 0; // a T-pose body lowers its arms first (about the model's forward axis), then raises them forward
   turn(B.uL, qr.copy(rx(-up - 0.1 * s * amp)).multiply(rz(-B.sideL * low))); turn(B.uR, qr.copy(rx(-up + 0.1 * s * amp)).multiply(rz(-B.sideR * low)));
   if (cfg.elbows) { turn(B.fL, rx(-0.5 - 0.2 * wu)); turn(B.fR, rx(-0.65 - 0.2 * wu)); }
+}
+
+// ── Blind eyes (the blinding spray, BALANCE.spray): while a zombie is blind its eyes turn white ──────────────────────────────────────────────────
+// Two small glowing white eyeballs are set into the face of the body. Every body has its own head, so where the face is comes from the model itself (once per body): the eyes sit a little
+// below the top of the head, ±0.022 either side of its middle, at the front-most point of the face there (the bodies face +z).
+const EYE_CACHE = {};
+let eyeGeo = null, eyeMat = null;
+function eyeSpot(bid) {
+  if (EYE_CACHE[bid]) return EYE_CACHE[bid];
+  const scene = TPL[bid].scene, p = new THREE.Vector3(), pts = [];
+  scene.updateMatrixWorld(true);
+  let top = -Infinity;
+  scene.traverse((o) => {
+    if (!o.isMesh || !o.geometry.attributes.position) return;
+    const a = o.geometry.attributes.position;
+    for (let i = 0; i < a.count; i += 2) { p.fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld); pts.push(p.x, p.y, p.z); if (p.y > top) top = p.y; }
+  });
+  const eyeY = top - 0.065 * top, band = 0.03 * top; let cx = 0, n = 0, zf = -Infinity;
+  for (let i = 0; i < pts.length; i += 3) if (pts[i + 1] > top - 0.1 * top) { cx += pts[i]; n++; }
+  cx = n ? cx / n : 0;
+  for (let i = 0; i < pts.length; i += 3) if (Math.abs(pts[i + 1] - eyeY) < band && Math.abs(pts[i] - cx) < 0.06 * top && pts[i + 2] > zf) zf = pts[i + 2];
+  return (EYE_CACHE[bid] = { x: cx, y: eyeY, z: zf > -Infinity ? zf : 0.05 * top, k: top });
+}
+export function setZombieBlind(root, on) { // → nothing; the zombies without one of these bodies (the survivor-model fallback) simply show no change
+  const R = root.userData.body; if (!R) return;
+  if (!R.eyes) {
+    if (!on || !TPL[R.id]) return;
+    if (!eyeGeo) { eyeGeo = new THREE.SphereGeometry(1, 10, 8); eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, fog: false }); }
+    const s = eyeSpot(R.id), g = new THREE.Group(), r = 0.014 * s.k;
+    for (const sx of [-1, 1]) { const e = new THREE.Mesh(eyeGeo, eyeMat); e.scale.set(r, r * 0.9, r * 0.6); e.position.set(s.x + sx * 0.022 * s.k, s.y, s.z - r * 0.15); e.frustumCulled = false; g.add(e); }
+    g.scale.setScalar(R.cfg.height); R.pivot.add(g); R.eyes = g;
+  }
+  R.eyes.visible = !!on;
 }

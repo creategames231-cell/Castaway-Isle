@@ -16,7 +16,8 @@ import { debugForceAttack, wardenWarmGroup, initWarden, updateWarden, resetWarde
 import { wardenStageFor } from "/balance.js";
 import { zombieVoice, setZombieEcho } from "/zombie-voice.js";
 import { createHealthBar } from "/healthbar.js";
-import { PHONE, preloadZombieModels, zombieWarmGroup, buildZombieBody, animateZombieBody, disposeZombieBody } from "/zombie-models.js";
+import { PHONE, preloadZombieModels, zombieWarmGroup, buildZombieBody, animateZombieBody, disposeZombieBody, setZombieBlind } from "/zombie-models.js";
+import { createRemotePlayers } from "/remote-players.js";
 import { capacityOf, roomFor, lootContents, planLoot, nextLevelOf, stateKeyOf, shopPrice, shopBlock, weaponCapOf, lightCapOf } from "/backpack.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
@@ -513,6 +514,7 @@ function loadCharacterTemplate(name, path) {
 }
 loadCharacterTemplate("castaway", "/models/castaway.glb");
 loadCharacterTemplate("castaway2", "/models/castaway2.glb");
+const remote = createRemotePlayers({ scene, SkeletonUtils, getTemplate: (k) => characterTemplates[k] }); // the other player of a two-player game (public/remote-players.js)
 // The male run cycle lives in castaway-running.glb. It shares the castaway skeleton, so the clip is bound straight onto the
 // castaway model: no model swap while sprinting (no flicker, the held weapon stays attached).
 let maleRunClip = null, maleRunScene = null;
@@ -1699,10 +1701,11 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   for (const c of creatures) scene.remove(c); creatures.length = 0;
   for (const d of decor) scene.remove(d); decor.length = 0;
   for (const spot of campSpots) { scene.remove(spot.flag); scene.remove(spot.tent); if (spot.fire) scene.remove(spot.fire); }
-  campSpots.length = 0;
+  campSpots.length = 0; builtSpotsKey = null;
   for (const gd of guards) scene.remove(gd);
   guards.length = 0;
   clearZombies(); // the sealed cave's zombies (a new game or another map starts without them)
+  remote.clear(); // the other player's avatar (the next update from them builds it again)
   resetWarden();
   resetWardenStory();
   resetTorch();
@@ -2552,6 +2555,7 @@ function sfxMelee() {
 // are put back around the cave mouth (their exact spots are not saved) and the event never plays twice. A zombie that has left the cave stays where it is, day and night.
 const zombies = [];
 const zombieEvents = {}; // site key ("sealed" / "hidden") -> { t0, info, growled }
+const insideDue = {}; // site key -> info: the zombies that live inside its cave are built one per frame once you walk in (not all at once, and not while the crowd is coming out)
 const ZOMBIE_GEO = {};
 function zombieKit() {
   if (ZOMBIE_GEO.torso) return ZOMBIE_GEO;
@@ -2754,34 +2758,39 @@ function spawnZombie(entry, info, emerge, idx) {
   } else { ud.state = "wander"; const sx = ud.home.x + (Math.random() - 0.5) * 4, sz = ud.home.z + (Math.random() - 0.5) * 4; z.position.set(sx, islandHeight(sx, sz) + 0.02, sz); }
   z.rotation.y = Math.atan2(info.outX, info.outZ); scene.add(z); zombies.push(z); return z;
 }
-function clearZombies() { for (const z of zombies) { scene.remove(z); disposeZombieBody(z); } zombies.length = 0; for (const k in zombieEvents) delete zombieEvents[k]; }
+function clearZombies() { for (const z of zombies) { scene.remove(z); disposeZombieBody(z); } zombies.length = 0; for (const k in zombieEvents) delete zombieEvents[k]; for (const k in insideDue) delete insideDue[k]; }
 function rosterEntries(info) { // the zombies that are still alive (the server keeps the dead ones)
   const dead = (G.view && G.view.zombiesDead) || [];
   return B.sealedCave.sites[info.key].zombies.map((e, i) => ({ e, i })).filter((o) => !dead.includes(o.e.id));
 }
 // the zombies that live inside the Hidden cave itself: they stand on cells of the cave plan and only wake while you are in that cave
-function spawnInside(info) {
+function spawnInside(info) { // builds ONE missing zombie of that cave per call → how many are still missing afterwards
   const S = B.sealedCave.sites[info.key], dead = (G.view && G.view.zombiesDead) || [];
+  let made = false, left = 0;
   for (const e of S.inside || []) {
     if (dead.includes(e.id) || zombies.some((q) => q.userData.id === e.id)) continue;
-    const p = cavePoint("cave1", e.cell); if (!p) continue;
-    const z = createZombie(e.kind, e.id), ud = z.userData; ud.site = info.key; ud.inCave = "cave1"; ud.role = "inside"; ud.state = "wander"; ud.home.set(p.x, 0, p.z);
+    const p = cavePoint(S.cave, e.cell); if (!p) continue; // (S.cave: the cave this site's zombies live in, BALANCE.sealedCave.sites)
+    if (made) { left++; continue; }
+    const z = createZombie(e.kind, e.id), ud = z.userData; made = true; ud.site = info.key; ud.inCave = S.cave; ud.role = "inside"; ud.state = "wander"; ud.home.set(p.x, 0, p.z);
     z.position.set(p.x, 0.02, p.z); z.rotation.y = Math.random() * 6.28; z.visible = false; scene.add(z); zombies.push(z);
   }
+  return left;
 }
 // The boulders came down for good (terrain.js calls this): rumble, dust, a growl from inside, then the zombies come out one after another
 function startZombieEvent(info) {
   if (zombieEvents[info.key]) return;
   const now = performance.now(); zombieEvents[info.key] = { t0: now, info, growled: false };
   send({ type: "action", action: { type: "zombie_event", site: info.key } });
-  spawnInside(info);
+  insideDue[info.key] = info; // (the ones inside the cave are built when you walk in)
   const m = info.mouth;
   for (let i = 0; i < 4; i++) setTimeout(() => { burst(m.x + (Math.random() - 0.5) * 4, m.h + 0.3, m.z + (Math.random() - 0.5) * 4, 0x9a9288, 14); }, i * 260);
   sfxCollapse(); shakeCamera(1.4, 0.45);
   if (performance.now() - lastStoneAt > 15000) showHint(B.sealedCave.text.opened); // (when the stones were just broken the server has already shown this very message at the last strike: not twice)
 }
 let lastStoneAt = -1e9;
+let zombieEventAt = 0;
 function updateZombieEvent() {
+  const nowE = performance.now(); if (nowE - zombieEventAt < 100) return; zombieEventAt = nowE; // (ten times a second is plenty: the roster is searched and arrays are built on every call)
   for (const key in zombieEvents) {
     const ev = zombieEvents[key]; if (ev.done) continue; // (it used to go on for the rest of the session: arrays built and the roster searched every frame)
     const t = (performance.now() - ev.t0) / 1000;
@@ -2806,7 +2815,7 @@ const sealedHooks = {
   restore(info, eventDone) { // a saved game where the cave is already open
     if (!eventDone) { startZombieEvent(info); return; }
     for (const { e, i } of rosterEntries(info)) spawnZombie(e, info, false, i);
-    spawnInside(info);
+    insideDue[info.key] = info;
   },
 };
 function shakeCamera(secs, mag) { // the camera shake of the game lasts 0.42 s: a longer rumble is a few of them in a row, fading
@@ -2824,6 +2833,7 @@ function damageZombie(z, amount, fromX, fromZ) {
 }
 function killZombie(z) {
   const ud = z.userData; ud.state = "dead"; ud.deadAt = performance.now(); ud.windupAt = 0; if (ud.bar) ud.bar.sprite.visible = false;
+  if (ud.blindOn) { ud.blindOn = false; setZombieBlind(z, false); }
   send({ type: "action", action: { type: "zombie_dead", id: ud.id } });
   registerKill(); sfxZombieDie(z);
 }
@@ -2852,11 +2862,15 @@ function animateZombiePrimitive(z, dt, moving, speedNow, now) {
   r.arms[0].sh.rotation.x = armUp; r.arms[1].sh.rotation.x = armUp * 0.92; r.arms[0].el.rotation.x = -0.45; r.arms[1].el.rotation.x = -0.5;
   r.arms[0].sh.rotation.z = 0.12; r.arms[1].sh.rotation.z = -0.12;
 }
+let builtSpotsKey = null, builtSpotsList = [];
 function updateZombies(dt) {
   updateZombieEvent();
+  for (const key in insideDue) if (G.inCave === B.sealedCave.sites[key].cave && spawnInside(insideDue[key]) === 0) delete insideDue[key]; // one per frame while you are in that cave
   if (!zombies.length || !player) return;
   const v = G.view, now = performance.now(), sc = B.sealedCave, mult = LEVEL_SPEED[G.level] || 1, inCave = !!G.inCave;
-  const builtIds = (v && v.shelters) || [], builtSpots = campSpots.filter((s) => builtIds.includes(s.id));
+  const builtIds = (v && v.shelters) || [], builtKey = builtIds.join(",");
+  if (builtKey !== builtSpotsKey) { builtSpotsKey = builtKey; builtSpotsList = campSpots.filter((s) => builtIds.includes(s.id)); } // (rebuilt only when a shelter is added, not every frame)
+  const builtSpots = builtSpotsList;
   let inShelter = false; for (const spot of builtSpots) if (player.position.distanceTo(spot.pos) < SAFE_RADIUS) { inShelter = true; break; }
   for (let i = zombies.length - 1; i >= 0; i--) {
     const z = zombies[i], ud = z.userData, isIn = !!ud.inCave;
@@ -2869,7 +2883,7 @@ function updateZombies(dt) {
     }
     const dx = player.position.x - z.position.x, dz = player.position.z - z.position.z, dist = Math.hypot(dx, dz);
     nearestThreatDist = Math.min(nearestThreatDist, dist); zombieNearDist = Math.min(zombieNearDist, dist);
-    z.visible = isIn || dist < (PHONE ? 60 : 85); if (!z.visible) continue; updateZombieBar(z, dist); // far zombies are neither drawn nor animated (the skinned bodies are the costly part)
+    z.visible = isIn || dist < (PHONE ? 45 : 60); if (!z.visible) continue; updateZombieBar(z, dist); // far zombies are neither drawn nor animated (the skinned bodies are the costly part)
     if (ud.hitFlash > 0) ud.hitFlash -= dt;
     if (ud.state === "emerge") { // the scripted walk out of the cave mouth
       // it walks out at the pace of its own walk cycle (it used to cover the distance faster than its legs moved, so it slid) and sets off gently instead of at full speed from the first frame
@@ -2881,7 +2895,16 @@ function updateZombies(dt) {
       if (u >= 1) ud.state = "wander"; // (one that sees you still turns on you at once: the detection below)
       continue;
     }
+    if (ud.blindOn && now >= ud.blindUntil) { ud.blindOn = false; setZombieBlind(z, false); } // it can see again
     if (now < ud.stunUntil) { animateZombie(z, dt, false, 0, now); continue; }
+    if (now < (ud.blindUntil || 0)) { // blinded by the spray: it cannot see you, so it stumbles about, never follows and never bites until it recovers
+      ud.windupAt = 0; if (ud.state === "chase") { ud.state = "wander"; ud.target = null; }
+      if (!ud.target || now > ud.nextWanderAt) { const a = Math.random() * 6.28, r = 1.5 + Math.random() * 3; ud.target = new THREE.Vector3(z.position.x + Math.cos(a) * r, 0, z.position.z + Math.sin(a) * r); ud.nextWanderAt = now + 1200 + Math.random() * 1800; }
+      const bs = ud.speed * 0.4; zombieStep(z, ud.target.x, ud.target.z, bs, dt);
+      z.rotation.y += (wrapAngle(Math.atan2(ud.target.x - z.position.x, ud.target.z - z.position.z) - z.rotation.y)) * Math.min(1, dt * 3);
+      z.position.y += (islandHeight(z.position.x, z.position.z) + 0.02 - z.position.y) * Math.min(1, dt * 12);
+      animateZombie(z, dt, true, bs, now); continue;
+    }
     const detect = isIn ? 13 : sc.detect * (v && v.isNight ? 1.15 : 1), homeD = Math.hypot(z.position.x - ud.home.x, z.position.z - ud.home.z);
     if (ud.state === "wander" && dist < detect && !inShelter && !(!ud.dispersing && ud.role !== "chase" && homeD > sc.giveUp)) { ud.state = "chase"; ud.sawAt = now; if (now - ud.growlAt > 5000) { ud.growlAt = now; sfxZombieGrowlAt(z, 1); } }
     if (ud.state === "chase" && (dist > sc.giveUp || (inShelter && now - (ud.shelterSince = ud.shelterSince || now) > 6000))) { ud.state = "wander"; ud.shelterSince = 0; if (ud.role === "chase") ud.home.copy(z.position); }
@@ -3087,6 +3110,27 @@ function toggleHolster() {
   playTone({ freq: G.holstered ? 420 : 560, type: "triangle", duration: 0.08, gain: 0.2, slideTo: G.holstered ? 300 : 760 });
   showHint(G.holstered ? "Weapon put away \u2014 [H] to draw" : WEAPON_NAMES[activeWeapon(v)] + " in hand");
 }
+let lastSprayAt = 0;
+function useSpray() { // key R: blind the zombies in the cone in front of you (BALANCE.spray); the server keeps the charges
+  const v = G.view; if (!v || v.gameOver || G.spectator || !player) return;
+  const S = B.spray, now = performance.now();
+  if (!v.sprayTaken) { pushToast(S.text.noneYet, true); sfxDenied(); return; }
+  if (!(v.sprays > 0)) { pushToast(S.text.none, true); sfxDenied(); return; }
+  if (now - lastSprayAt < S.cooldownSecs * 1000) return;
+  lastSprayAt = now;
+  send({ type: "action", action: { type: "use_spray" } });
+  const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), cosMin = Math.cos(S.halfAngle * Math.PI / 180);
+  let hit = 0;
+  for (const z of zombies) {
+    const ud = z.userData; if (ud.state === "dead" || (ud.inCave || null) !== (G.inCave || null)) continue; // only the zombies in the place you are in
+    const dx = z.position.x - player.position.x, dz = z.position.z - player.position.z, d = Math.hypot(dx, dz);
+    if (d > S.range || d < 0.001 || (dx * fx + dz * fz) / d < cosMin) continue;
+    ud.blindUntil = now + S.blindSecs * 1000; ud.windupAt = 0; ud.blindOn = true; setZombieBlind(z, true); floatText("Blind!", "#cfe8ff", z.position); hit++; // (white eyes while it is blind)
+  }
+  burst(player.position.x + fx * 2, player.position.y + 1.2, player.position.z + fz * 2, 0xdfe8ff, 18);
+  playNoiseBurst({ duration: 0.55, filterType: "highpass", freq: 3200, q: 0.7, gain: 0.25 });
+  pushToast(hit ? S.text.used : S.text.missed, true);
+}
 function useMedkit() { // key G: heal with a medkit from the backpack
   const v = G.view; if (!v || v.gameOver) return;
   if (!(v.medkits > 0)) { pushToast(B.caves.text.medkitNone, true); sfxDenied(); return; }
@@ -3159,6 +3203,7 @@ function drawBigMap() {
   const built = (G.view && G.view.shelters) || [];
   for (const sp of campSpots) if (built.includes(sp.id)) drawIcon(ctx, "shelter", tx(sp.pos.x), tz(sp.pos.z), 8);
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "torch") { drawIcon(ctx, "torch", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Torch", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffd9a0"); }
+  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "spray") { drawIcon(ctx, "spray", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Spray", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffb0a8"); }
   arrow(tx(px), tz(pz));
 }
 function toggleBigMap(force) {
@@ -3665,6 +3710,7 @@ function packGear(v) { // single items you carry (not counted): weapons first, t
   if (v.hasFlashlight) out.push({ id: "flashlight", icon: "\u{1F4A1}", name: "Flashlight", desc: "A light for caves and the night.", tag: G.flashOn ? "On" : "", use: { label: G.flashOn ? "Turn off" : "Turn on", hint: "[L]", fn: () => toggleFlashlight() } });
   if (v.hasShovel) out.push({ id: "shovel", icon: "⛏️", name: "Shovel", desc: "Digs up what is buried." });
   if (v.hasBreaker) out.push({ id: "breaker", icon: "🔨", name: B.sealedCave.text.breakerName, desc: B.sealedCave.text.breakerDesc });
+  if (v.sprayTaken) out.push({ id: "spray", icon: "🧴", name: B.spray.text.name, desc: B.spray.text.desc + " Puffs left: " + (v.sprays || 0) + ".", use: { label: "Spray", hint: "[R]", fn: () => useSpray() } });
   return out;
 }
 function packTotals(v) { // what the header shows: everything counted against the backpack, and its limit ("Unlimited" once the top level is reached)
@@ -4602,7 +4648,7 @@ function updateHud() {
     const show = (id, on) => document.getElementById(id).classList.toggle("hidden", !on), nw = ownedWeapons(v).length;
     const armed = !!(v.hasGun || v.hasSpear || G.hasBane);
     show("btnFire", armed); show("btnCraft", !armed); // the tool button: attack when armed, otherwise craft a spear
-    show("btnFlash", !!G.hasFlashlight); show("btnTorch", !!G.hasTorch); show("btnMed", (v.medkits || 0) > 0);
+    show("btnFlash", !!G.hasFlashlight); show("btnTorch", !!G.hasTorch); show("btnMed", (v.medkits || 0) > 0); show("btnSpray", (v.sprays || 0) > 0);
     show("btnSwitch", nw > 1); show("btnHolster", nw > 0);
   }
   if (boatSpot) {
@@ -4643,7 +4689,7 @@ function updateHud() {
       document.querySelectorAll(".pick-btn").forEach((b) => b.classList.remove("selected"));
       selectedMap = null; selectedLevel = null;
       document.getElementById("begin").disabled = true;
-      showScreen("screen-menu");
+      showScreen(COOP_ROOM ? "screen-lobby" : "screen-menu");
       document.getElementById("app").classList.remove("playing");
     };
   }
@@ -4742,7 +4788,7 @@ function updateExploreHint() {
   if (!exHintShown) { exploreHintEl.style.display = "block"; exHintShown = true; }
 }
 
-const MARK = { torch: "#ffb13d", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
+const MARK = { spray: "#ff6a5a", torch: "#ffb13d", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
 function drawIcon(ctx, kind, x, y, s) {
   if (kind === "hint") { // a faint "?" (the unfound spade is somewhere close)
     ctx.fillStyle = MARK.hint; ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = 2.5; ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -4758,6 +4804,8 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.moveTo(x, y - s); ctx.quadraticCurveTo(x + s, y + s * 0.2, x, y + s); ctx.quadraticCurveTo(x - s, y + s * 0.2, x, y - s);
   } else if (kind === "gun") { // triangle
     ctx.moveTo(x, y - s); ctx.lineTo(x + s, y + s * 0.8); ctx.lineTo(x - s, y + s * 0.8);
+  } else if (kind === "spray") { // the blinding spray can lying in one of the huts: a round dot with a cap
+    ctx.arc(x, y + s * 0.15, s * 0.7, 0, Math.PI * 2); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.rect(x - s * 0.25, y - s * 0.95, s * 0.5, s * 0.4);
   } else if (kind === "dig") { // faint ring: disturbed earth (shown once the player has a spade)
     ctx.arc(x, y, s * 0.7, 0, Math.PI * 2);
   } else if (kind === "torch") { // a flame: the buried torch (shown once the player has a spade)
@@ -4895,7 +4943,7 @@ function updateMinimap() {
     }
     for (const h of hutsInfo()) if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); // huts show up on the map only when you are close
     if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
-    for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : undefined);
+    for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind === "spray" ? 5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : ab.mapKind === "spray" ? "Spray" : undefined);
     if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true, B.zones.exitName);
   }
   { // danger radar: any creature inside B.radar.range is a pulsing red dot; nothing beyond it
@@ -5656,6 +5704,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "j" && !e.repeat && started) toggleTorchStow();
   if (e.key.toLowerCase() === B.caves.flash.key && !e.repeat && started && !G.paused) toggleFlashlight();
   if (e.key.toLowerCase() === "g" && !e.repeat && started && !G.paused) useMedkit();
+  if (e.key.toLowerCase() === B.spray.key && !e.repeat && started && !G.paused) useSpray();
   if (e.key.toLowerCase() === "m" && !e.repeat && started && !G.paused) toggleBigMap();
   if (e.key.toLowerCase() === "p" && !e.repeat && started && !G.paused) togglePartsPanel();
   if (e.key.toLowerCase() === "x" && !e.repeat && started) switchWeapon(); // gun <-> spear when both are owned
@@ -5728,6 +5777,7 @@ if (isTouch) {
   document.getElementById("btnFlash").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) toggleFlashlight(); });
   document.getElementById("btnTorch").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) toggleTorchStow(); });
   document.getElementById("btnMed").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) useMedkit(); });
+  document.getElementById("btnSpray").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) useSpray(); });
   document.getElementById("btnSwitch").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) switchWeapon(); });
   document.getElementById("btnHolster").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) toggleHolster(); });
 }
@@ -5759,7 +5809,7 @@ document.getElementById("menuNewGame").addEventListener("click", () => showScree
 // The world is rebuilt the same way for the same map; things that only live in the browser (flashlight, torch, spade) have to be found again.
 function continueRun() {
   const v = G.view; if (!v || !v.levelLocked || v.gameOver || G.spectator || loadingBusy) return;
-  if (!isTouch) renderer.domElement.requestPointerLock();
+  if (!isTouch) { try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* started by itself (a friend's lobby), not by a click: the first click on the game captures the mouse */ } }
   runWithLoader(async () => {
     deathSoundPlayed = false; G.level = v.level;
     await buildWorld(v.map, v.seed, v.layout, v.partAt); setMenuMode(false); resetExploration();
@@ -5767,6 +5817,7 @@ function continueRun() {
     document.getElementById("overlay").classList.add("hidden"); document.getElementById("app").classList.add("playing");
     if (!started) { started = true; animate(); }
     lastDay = v.day;
+    if (!isTouch && !G.pointerLocked) setTimeout(() => { if (!G.pointerLocked) showHint("Click the game once to look around with the mouse"); }, 2500);
   });
 }
 function takeSeat() { send({ type: "join", playerId: playerId() }); } // the newest join takes the single player seat, so this tab becomes the player
@@ -5781,6 +5832,72 @@ setInterval(() => { // show Continue only when the server holds a running game
   continueBtn.textContent = G.spectator ? "Take over the running game" : "Continue (day " + (v ? v.day : 1) + ")";
 }, 700);
 document.getElementById("menuHowTo").addEventListener("click", () => showScreen("screen-instructions"));
+// ── Play with a friend: a shared game code is the room name (?room=CODE). The first player in the room is the host, the second one joins; the host starts the game for both. ──
+const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this tab is in a shared two-player game
+{
+  const L = (id) => document.getElementById(id), codeEl = L("coopCode"), statusEl = L("coopStatus");
+  const cleanCode = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+  const NAMES = { castaway: "The boy", castaway2: "The girl" };
+  const pickChar = (key) => { G.character = key; try { localStorage.setItem("hf:coop:char", key); } catch { /* private mode */ } for (const sel of ["#coopChar .pick-btn", "#charPick .pick-btn"]) document.querySelectorAll(sel).forEach((b) => b.classList.toggle("selected", b.dataset.char === key)); };
+  document.querySelectorAll("#coopChar .pick-btn").forEach((btn) => btn.addEventListener("click", () => pickChar(btn.dataset.char)));
+  if (COOP_ROOM) { let saved = null; try { saved = localStorage.getItem("hf:coop:char"); } catch { /* none */ } if (saved === "castaway" || saved === "castaway2") pickChar(saved); codeEl.value = cleanCode(COOP_ROOM); }
+  L("menuCoop").addEventListener("click", () => showScreen(COOP_ROOM ? "screen-lobby" : "screen-coop"));
+  L("backFromCoop").addEventListener("click", () => showScreen("screen-menu"));
+  codeEl.addEventListener("input", () => { const c = cleanCode(codeEl.value); if (c !== codeEl.value) codeEl.value = c; });
+  const goRoom = (c) => { location.href = location.pathname + "?room=" + encodeURIComponent(c); }; // (the page reloads inside that room, and opens its lobby)
+  L("coopMake").addEventListener("click", () => { const abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; let c = ""; for (let i = 0; i < 5; i++) c += abc[Math.floor(Math.random() * abc.length)]; goRoom(c); });
+  L("coopJoin").addEventListener("click", () => {
+    const c = cleanCode(codeEl.value); if (c.length < 3) { statusEl.textContent = "Type the code your friend sent you (at least 3 letters or numbers)."; return; }
+    goRoom(c);
+  });
+  // The link for the friend. "localhost" only opens on this very computer, so there the server is asked for this computer's address on the Wi-Fi (/api/lan). Players on another network need the game on a public server.
+  const isLocal = /^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(location.hostname);
+  const inviteLink = async () => {
+    let origin = location.origin;
+    if (isLocal) { try { const lan = await (await fetch("/api/lan")).json(); if (lan.addrs && lan.addrs.length) origin = "http://" + lan.addrs[0] + ":" + lan.port; } catch { /* keep localhost */ } }
+    return origin + location.pathname + "?room=" + encodeURIComponent(cleanCode(COOP_ROOM));
+  };
+  if (COOP_ROOM) {
+  // ── the lobby: who is here, and the host's Start button ──
+  L("lobbyCode").textContent = cleanCode(COOP_ROOM);
+  inviteLink().then((l) => { L("lobbyLink").value = l; });
+  L("lobbyLink").addEventListener("focus", (e) => e.target.select());
+  L("lobbyCopy").addEventListener("click", async () => { const link = await inviteLink(); L("lobbyLink").value = link; try { await navigator.clipboard.writeText(link); L("lobbyMsg").textContent = "Invite link copied. Send it to your friend." + (isLocal ? " (It works on the same Wi-Fi only.)" : ""); } catch { L("lobbyLink").select(); } });
+  L("lobbyLeave").addEventListener("click", () => { location.href = location.pathname; });
+  const lobbyPick = (sel, set) => document.querySelectorAll(sel + " .pick-btn").forEach((btn) => btn.addEventListener("click", () => { set(btn); document.querySelectorAll(sel + " .pick-btn").forEach((b) => b.classList.toggle("selected", b === btn)); }));
+  lobbyPick("#lobbyMap", (b) => { selectedMap = b.dataset.map; });
+  lobbyPick("#lobbyLevel", (b) => { selectedLevel = Number(b.dataset.level); });
+  L("lobbyStart").addEventListener("click", () => { if (!selectedMap || !selectedLevel || loadingBusy) return; refreshBeginState(); L("begin").click(); }); // the same start as New Game; the guest's lobby starts by itself
+  let lobbyInit = false, hadSecond = false, flipped = false;
+  const row = (title, sub, state, good) => '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(0,0,0,.38);border:1px solid ' + (good ? "#9fd45a" : "#5d4a2a") + '"><span><strong>' + title + '</strong><br><span style="opacity:.8;font-size:13px">' + sub + '</span></span><span style="font-weight:700;color:' + (good ? "#d9f26a" : "#c9b48a") + '">' + state + '</span></div>';
+  setInterval(() => {
+    if (L("screen-lobby").classList.contains("hidden")) return; // (not while the game is loading or running)
+    if (!lobbyInit) { // the host starts on the Whispering Forest / Calm Shores unless they choose otherwise
+      lobbyInit = true; selectedMap = selectedMap || "forest"; selectedLevel = selectedLevel || 1;
+      document.querySelectorAll("#lobbyMap .pick-btn").forEach((b) => b.classList.toggle("selected", b.dataset.map === selectedMap));
+      document.querySelectorAll("#lobbyLevel .pick-btn").forEach((b) => b.classList.toggle("selected", Number(b.dataset.level) === selectedLevel));
+    }
+    const v = G.view, seats = G.seats || [], me = G.you, idx = seats.indexOf(me), online = new Set(G.onlineIds || []), chars = G.chars || {}, msgEl = L("lobbyMsg"), start = L("lobbyStart");
+    const who = (i) => { const id = seats[i], c = NAMES[chars[id]] || "Castaway"; return id ? { name: "Player " + (i + 1) + (i === 0 ? " (host)" : "") + (id === me ? " (you)" : ""), sub: c, on: online.has(id) } : null; };
+    const p1 = who(0), p2 = who(1);
+    L("lobbyPlayers").innerHTML = (p1 ? row(p1.name, p1.sub, p1.on ? "ready" : "offline", p1.on) : row("Player 1 (host)", "&nbsp;", "connecting...", false)) + (p2 ? row(p2.name, p2.sub, p2.on ? "joined" : "offline", p2.on) : row("Player 2", "&nbsp;", "waiting for your friend...", false));
+    const runActive = !!(v && v.levelLocked && !v.gameOver && G.status === "playing");
+    if (!me || !G.seats) { msgEl.textContent = "Connecting..."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
+    if (idx === -1) { msgEl.textContent = "This game already has two players."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
+    if (runActive) { msgEl.textContent = "Joining the game..."; start.style.display = "none"; L("lobbyHost").style.display = "none"; if (!loadingBusy) continueRun(); return; } // a game is running (the host started it, or you came back): go straight in
+    if (idx === 1 && !flipped && chars[seats[0]] && chars[seats[0]] === chars[me]) { flipped = true; pickChar(chars[me] === "castaway" ? "castaway2" : "castaway"); send({ type: "join", playerId: playerId(), ch: G.character }); return; } // both chose the same castaway: the second player gets the other one
+    const host = idx === 0, second = !!(p2 && p2.on);
+    start.style.display = host ? "" : "none"; L("lobbyHost").style.display = host ? "" : "none";
+    if (host) {
+      start.disabled = !second;
+      msgEl.style.color = second ? "#d9f26a" : "";
+      msgEl.textContent = second ? "Player 2 joined the game! Press Start game." : (p2 ? "Player 2 is offline. Waiting for them to come back..." : "Waiting for Player 2 to join. Send them the invite link.");
+    } else { msgEl.style.color = ""; msgEl.textContent = "You joined Player 1's game. Waiting for the host to start..."; }
+    hadSecond = second;
+  }, 500);
+  void hadSecond;
+  }
+}
 document.getElementById("menuStory").addEventListener("click", () => showScreen("screen-story"));
 document.getElementById("backFromNewGame").addEventListener("click", () => showScreen("screen-menu"));
 // When opened from the in-game pause menu, Back returns to the pause menu (game stays paused).
@@ -5836,6 +5953,7 @@ document.getElementById("btnRestartRun").addEventListener("click", () => {
   showScreen("screen-newgame");
 });
 document.getElementById("btnQuitToMenu").addEventListener("click", () => {
+  if (COOP_ROOM) { location.href = location.pathname; return; } // a shared game: leave it, the other player carries on (a reset would wipe the run for both)
   send({ type: "reset" });
   G.paused = false;
   document.querySelectorAll(".pick-btn").forEach((b) => b.classList.remove("selected"));
@@ -5950,6 +6068,7 @@ function runWithLoader(work) {
 }
 document.getElementById("begin").addEventListener("click", () => {
   if (!selectedMap || !selectedLevel || loadingBusy) return;
+  if (new URLSearchParams(location.search).get("room") && G.seats && G.seats.length > 1 && G.view && G.view.levelLocked && !G.view.gameOver && !confirm("A shared game is already running. A new expedition restarts it for BOTH players. Start a new one?")) return;
   if (!isTouch) renderer.domElement.requestPointerLock(); // asked now, while the click still counts as a user gesture
   runWithLoader(async () => {
     deathSoundPlayed = false;
@@ -5991,25 +6110,39 @@ let socket = null, retry = 0;
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(proto + "//" + location.host + "/ws/" + encodeURIComponent(room));
-  socket.addEventListener("open", () => { retry = 0; send({ type: "join", playerId: playerId() }); });
+  socket.addEventListener("open", () => { retry = 0; send({ type: "join", playerId: playerId(), ch: G.character || "castaway" }); });
   socket.addEventListener("message", (ev) => {
     if (ev.data === PONG) return;
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === "state") {
       G.view = dbgView(msg.view); G.status = msg.status;
       G.spectator = !!(msg.you && Array.isArray(msg.seats) && !msg.seats.includes(msg.you));
+      G.seats = Array.isArray(msg.seats) ? msg.seats : []; G.you = msg.you; G.online = msg.connected || 0; G.chars = msg.chars || {}; G.onlineIds = msg.onlineIds || [];
+      if (started && G.prevOnline && G.seats.length > 1) { if (G.online > G.prevOnline) showHint("Your friend joined the game"); else if (G.online < G.prevOnline) showHint("Your friend left the game"); }
+      G.prevOnline = G.online;
     }
+    else if (msg.type === "peer") remote.onPeer(msg);
+    else if (msg.type === "peer_left") remote.onLeft(msg.id);
     else if (msg.type === "error") { G.lastError = { error: msg.error, at: performance.now() }; console.warn("game error:", msg.error); }
   });
   socket.addEventListener("close", () => { retry = Math.min(retry + 1, 6); setTimeout(connect, 500 * 2 ** (retry - 1)); });
 }
 function send(msg) { if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg)); }
+// Two-player game: where I am, about ten times a second, for the other player's screen (server.js passes it on, remote-players.js draws it).
+const posSent = { t: 0, x: 0, z: 0 };
+function sendPos(now) {
+  const dtS = Math.max(0.05, (now - posSent.t) / 1000), tpl = characterTemplates[attachedCharacterKey], p = player.position;
+  const sp = posSent.t ? Math.hypot(p.x - posSent.x, p.z - posSent.z) / dtS : 0;
+  posSent.t = now; posSent.x = p.x; posSent.z = p.z;
+  const a = tpl ? (tpl.sprintFx || tpl.state === "run" ? 2 : tpl.state === "walk" ? 1 : 0) : 0;
+  send({ type: "pos", x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +player.rotation.y.toFixed(3), sp: +Math.min(sp, 20).toFixed(2), a, ch: attachedCharacterKey || G.character || "castaway", c: G.inCave || "" });
+}
 setInterval(() => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(PING); }, 30000);
 
 // ── Main menu scene: sunset beach with the two castaways ─────────────────────
 // A separate Scene rendered with the same renderer while a menu screen is showing (before the first run and
 // after quitting to the menu). Nothing here touches the game scene, its lights or its RNG.
-const MENU_SCREENS = new Set(["screen-menu", "screen-newgame", "screen-instructions", "screen-story", "screen-settings"]);
+const MENU_SCREENS = new Set(["screen-menu", "screen-coop", "screen-lobby", "screen-newgame", "screen-instructions", "screen-story", "screen-settings"]);
 const menu = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(36, 1, 0.1, 600), t: 0, chars: [], water: null, waterBase: null, glitter: null, dust: null, trees: 0, ready: false };
 const MENU_CHAR_HEIGHT = 2.8;
 function menuGradientTexture(inner, outer) {
@@ -6374,11 +6507,13 @@ function animate() {
     if (!G.spectator) send({ type: "action", action: { type: "tick", dt: G.accumDt, sprinting: flags.sprinting, resting: flags.resting, sitting: flags.sitting, inShelter: inShelterNow, inSwamp: !!G.inMud } });
     G.accumDt = 0;
   }
+  if (G.seats && G.seats.length > 1 && !G.spectator && player && now - posSent.t > 100) sendPos(now); // (only with a second player in the room)
+  remote.update(dt, G.inCave || "");
   if (!G.codeOpen || G.codeSkip % 4 === 0) composer.render(); // (keypad open: a quarter of the frames, so the panel and the keys never wait for the GPU)
 }
 
 connect();
-showScreen("screen-menu");
+showScreen(COOP_ROOM ? "screen-lobby" : "screen-menu"); // a shared game opens in its lobby
 menuLoop();
 loadMenuCharacters();
 
@@ -6426,6 +6561,7 @@ if (DEBUG) {
     tpCave(n = 3) { if (!player) return false; send({ type: "action", action: { type: "debug", gear: { flashlight: true } } }); G.hasFlashlight = true; G.flashOn = true; return debugGoto("cave" + n); },
     shelters: () => campSpots.map((s) => ({ id: s.id, x: +s.pos.x.toFixed(1), z: +s.pos.z.toFixed(1), built: !!(G.view && G.view.shelters.includes(s.id)) })),
     entrances: () => ZN.entrances.map((e) => ({ key: e.key, x: +e.x.toFixed(1), z: +e.z.toFixed(1), outX: +e.outX.toFixed(2), outZ: +e.outZ.toFixed(2) })),
+    scene: () => scene, player: () => player, three: THREE, remote: () => remote.debug(), seats: () => ({ seats: G.seats, you: G.you, online: G.online, spectator: G.spectator }),
     tpTo(x, z) { if (!player) return false; player.position.set(x, islandHeight(x, z), z); return true; },
     async giveAll() { // gun + ammo + spear + wood through real actions, plus the client-side items (spade, torch, Bane)
       send({ type: "action", action: { type: "pickup_gun" } }); send({ type: "action", action: { type: "pickup_ammo", amount: 40 } });
