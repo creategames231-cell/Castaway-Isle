@@ -82,6 +82,11 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate }) {
       M.mixer.update(dt);
     }
   }
+  function partner() { // where the other player is right now (the newest news, not the smoothed avatar): the minimap, the compass and the big map point at it. c = the cave they are in ("" outside)
+    const now = performance.now() / 1000;
+    for (const p of peers.values()) { const l = p.snaps[p.snaps.length - 1]; if (l && now - p.lastAt < STALE * 3) return { id: p.id, x: l.x, y: l.y, z: l.z, c: p.c, ch: p.ch }; }
+    return null;
+  }
   const debug = () => [...peers.values()].map((p) => { const m = p.model, l = p.snaps[p.snaps.length - 1] || {}; return { id: p.id, ch: p.ch, c: p.c, built: !!m, visible: !!(m && m.group.visible), state: m && m.state, size: m && (() => { const b = new THREE.Box3().setFromObject(m.group), v = new THREE.Vector3(); b.getSize(v); let meshes = 0, vis = 0; m.group.traverse((o) => { if (o.isMesh) { meshes++; if (o.visible) vis++; } }); return { h: +v.y.toFixed(3), w: +v.x.toFixed(3), meshes, vis, scale: +m.group.children[0].scale.x.toFixed(4) }; })(), shown: m && [+m.group.position.x.toFixed(2), +m.group.position.y.toFixed(2), +m.group.position.z.toFixed(2)], latest: [l.x, l.y, l.z], snaps: p.snaps.length }; });
-  return { onPeer, onLeft, update, clear, count: () => peers.size, debug };
+  return { onPeer, onLeft, update, clear, partner, count: () => peers.size, debug };
 }

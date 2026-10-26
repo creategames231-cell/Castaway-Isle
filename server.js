@@ -76,7 +76,7 @@ process.on("uncaughtException", (err) => { // log it and keep serving (a run of 
 process.on("unhandledRejection", (err) => logErr("unhandledRejection", err));
 
 function freshGame() {
-  return { status: "waiting", seats: [], state: null, result: null, conns: new Map(), lastActive: Date.now() };
+  return { status: "waiting", seats: [], state: null, extra: {}, result: null, conns: new Map(), lastActive: Date.now() };
 }
 
 function getRoom(name) {
@@ -94,7 +94,7 @@ function snapshotRooms() {
   const out = {};
   for (const [name, r] of rooms) {
     if (!r.state) continue;
-    out[name] = { status: r.status, seats: r.seats, state: r.state, result: r.result, lastActive: r.lastActive };
+    out[name] = { status: r.status, seats: r.seats, state: r.state, extra: r.extra || {}, result: r.result, lastActive: r.lastActive };
   }
   return JSON.stringify({ version: 1, savedAt: Date.now(), rooms: out });
 }
@@ -122,7 +122,7 @@ function loadRooms() {
     const now = Date.now();
     for (const [name, r] of Object.entries(data.rooms || {})) {
       if (!r || !r.state || typeof name !== "string" || now - (r.lastActive || 0) > ROOM_IDLE_MS) continue;
-      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...logic.rerollParts(r.state), debugEnabled: DEBUG_ACTIONS }, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
+      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...logic.rerollParts(r.state), debugEnabled: DEBUG_ACTIONS }, extra: r.extra && typeof r.extra === "object" ? r.extra : {}, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
       n++;
     }
   } catch (err) {
@@ -149,7 +149,8 @@ function broadcast(room) {
         connected,
         chars: room.chars || {}, // which castaway each player chose (the lobby shows it)
         onlineIds, // who is connected right now
-        view: room.state ? logic.viewFor(room.state, playerId) : null,
+        view: room.state ? logic.viewFor(stateFor(room, playerId), playerId) : null, // (this player's body and pack inside the shared world)
+        partner: partnerOf(room, playerId), // the other player's health and needs
         result: room.result,
         meta: logic.meta,
       }));
@@ -165,6 +166,42 @@ function broadcast(room) {
 function clockOwner(room) {
   const online = new Set(room.conns.values());
   return room.seats.find((id) => online.has(id)) || room.seats[0];
+}
+// ── two players: each one has their own body and pack ────────────────────────────────────────────────────────────────────────────
+// The world (day, weather, shelters, parts found, looted containers, the Warden...) is shared; health, hunger, thirst, stamina, the pack, the gear and the wallet are personal.
+// src/logic.js is written for one survivor and is not touched: for the player who acts, the rules run on "the shared world + that player's personal part", and the result is split
+// back (see PERSONAL_KEYS in src/logic.js). Seat 0's personal part lives in room.state itself, so a one-player game is exactly what it always was; seats 1.. use room.extra[playerId].
+function ensureExtra(room) {
+  if (!room.state) return;
+  room.extra = room.extra || {};
+  room.seats.forEach((id, i) => { if (i > 0 && !room.extra[id]) room.extra[id] = logic.freshPersonal(); }); // a second player starts as a survivor who has just washed ashore
+}
+function stateFor(room, id) { // the state as ONE survivor sees it
+  const i = room.seats.indexOf(id);
+  if (!room.state || i <= 0 || !room.extra || !room.extra[id]) return room.state;
+  return logic.mergePersonal(room.state, room.extra[id]);
+}
+function commitFor(room, id, flat, sharedWrites) { // sharedWrites false: only this player's body changes (the other player's tick must not move the world's clock)
+  const i = room.seats.indexOf(id);
+  if (i <= 0 || !room.extra || !room.extra[id]) { room.state = flat; return; }
+  const personal = {}, shared = { ...room.state };
+  for (const k of Object.keys(flat)) {
+    if (logic.isPersonalKey(k)) personal[k] = flat[k];
+    else if (sharedWrites || k === "gameOver" || k === "win") shared[k] = flat[k]; // (a death ends the run for both, whoever's tick it was)
+  }
+  room.extra[id] = { ...room.extra[id], ...personal }; room.state = shared;
+}
+function shareMessage(room, fromId, text) { // a message about the world (a storm coming) is for everybody, the ones about my own pack are not
+  if (!room.state) return;
+  for (const id of room.seats) {
+    if (id === fromId) continue;
+    if (room.seats.indexOf(id) === 0) room.state = { ...room.state, message: text }; else if (room.extra && room.extra[id]) room.extra[id] = { ...room.extra[id], message: text };
+  }
+}
+function partnerOf(room, id) { // what the other player's HUD line needs
+  if (!room.state || room.seats.length < 2 || !room.seats.includes(id)) return null;
+  const oid = room.seats.find((x) => x !== id), o = oid && stateFor(room, oid); if (!o) return null;
+  return { id: oid, health: Math.round(o.health), hunger: Math.round(o.hunger), thirst: Math.round(o.thirst), stamina: Math.round(o.stamina) };
 }
 function relayToOthers(room, from, payload) {
   const text = JSON.stringify(payload);
@@ -212,8 +249,9 @@ function handleMessage(room, ws, raw) {
         const online = new Set(room.conns.values()), now = Date.now(), away = room.away || {};
         const free = room.seats.findIndex((id) => !online.has(id) && now - (away[id] || 0) > SEAT_GRACE_MS);
         if (free !== -1 || logic.meta.maxPlayers === 1) {
-          const at = free !== -1 ? free : 0;
+          const at = free !== -1 ? free : 0, old = room.seats[at];
           room.seats[at] = msg.playerId;
+          if (at > 0 && room.extra && room.extra[old]) { room.extra[msg.playerId] = room.extra[old]; delete room.extra[old]; } // the newcomer carries on with the pack of the player who left
           if (at === 0 && room.state) room.state = { ...room.state, playerId: msg.playerId };
         }
       }
@@ -222,6 +260,7 @@ function handleMessage(room, ws, raw) {
       room.state = newState(room.seats);
       room.status = "playing";
     }
+    ensureExtra(room);
     return broadcast(room);
   }
 
@@ -235,21 +274,28 @@ function handleMessage(room, ws, raw) {
     if (!msg.action || typeof msg.action !== "object" || Array.isArray(msg.action)) return sendError(ws, "invalid action");
     if (room.status !== "playing") return sendError(ws, "game is not in progress");
     if (!room.seats.includes(playerId)) return sendError(ws, "spectators cannot act");
-    if (msg.action && msg.action.type === "tick" && room.seats.length > 1 && playerId !== clockOwner(room)) return; // the other player's ticks would double the clock
+    // every player's tick drains their OWN hunger / thirst / stamina, but only the clock owner's tick moves the world (two ticking players would make the day run twice as fast)
+    const worldTick = !(msg.action.type === "tick" && room.seats.length > 1 && playerId !== clockOwner(room));
+    ensureExtra(room);
+    const flat = stateFor(room, playerId);
     let verdict;
     try {
-      verdict = logic.validateAction(room.state, playerId, msg.action);
+      verdict = logic.validateAction(flat, playerId, msg.action);
     } catch (err) {
       console.error("validateAction threw:", err);
       return sendError(ws, "server error");
     }
     if (!verdict.ok) return sendError(ws, verdict.error || "invalid action");
+    let next;
     try {
-      room.state = logic.applyAction(room.state, playerId, msg.action);
+      next = logic.applyAction(flat, playerId, msg.action);
     } catch (err) {
       console.error("applyAction threw:", err);
       return sendError(ws, "server error");
     }
+    const weatherBefore = flat.weather;
+    commitFor(room, playerId, next, worldTick);
+    if (worldTick && msg.action.type === "tick" && next.weather !== weatherBefore) shareMessage(room, playerId, next.message); // "dark clouds gather", "the storm hits": both players are told
     const end = logic.isGameOver(room.state);
     if (end.over) {
       room.status = "over";
@@ -264,6 +310,7 @@ function handleMessage(room, ws, raw) {
     room.state = enough ? newState(room.seats) : null;
     room.status = enough ? "playing" : "waiting";
     room.result = null;
+    room.extra = {}; ensureExtra(room); // a new run: every player starts again as a survivor who has just washed ashore
     return broadcast(room);
   }
 

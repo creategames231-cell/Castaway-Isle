@@ -569,3 +569,21 @@ export function viewFor(state, playerId) {
   const { code, ...rest } = migrateWardenHp(state);
   return { ...rest, noteDigits };
 }
+
+// ── two players: who owns what ─────────────────────────────────────────────────────────────────────────────────────
+// One run has ONE world (day, weather, shelters, parts found, notes and keys, containers already looted, the Warden...) but every player carries their own body and pack.
+// The rules above are written for a single survivor, so they are not touched: the server (server.js) builds, for the player who acts, a flat state = the shared world +
+// that player's personal part, runs validateAction / applyAction on it exactly as in a one-player game, then puts the personal part back into that player's slot and the
+// shared part back into the world. Seat 0's personal part simply lives in the main state (a one-player game is therefore byte for byte what it always was).
+export const PERSONAL_KEYS = [
+  "health", "stamina", "hunger", "thirst",                                                              // the body
+  "wood", "food", "water", "ammo", "medkits", "sprays",                                                  // the pack
+  "hasGun", "gunAmmoGiven", "hasSpear", "hasTorch", "hasFlashlight", "hasBane", "hasShovel", "hasBreaker", // what is carried
+  "backpackLevel", "uc", "ucReceipts",                                                                   // pack size and wallet
+  "lastHitAt", "gatherSeq", "lastGather", "message",                                                     // per-player bookkeeping
+];
+const PERSONAL_SET = new Set(PERSONAL_KEYS);
+export const isPersonalKey = (k) => PERSONAL_SET.has(k);
+export function freshPersonal() { const f = setup(["_"]), out = {}; for (const k of PERSONAL_KEYS) out[k] = f[k]; return out; } // a survivor who has just washed ashore
+export function personalOf(state) { const out = {}; for (const k of PERSONAL_KEYS) if (k in state) out[k] = state[k]; return out; }
+export function mergePersonal(state, slice) { return { ...state, ...slice }; }

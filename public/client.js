@@ -242,7 +242,7 @@ function makeNoiseBuffer(seconds) {
 let _sn = null, _snCtx = null;
 function sharedNoise() { if (!_sn || _snCtx !== actx) { _sn = makeNoiseBuffer(4); _snCtx = actx; } return _sn; } // one noise buffer for every burst (no new buffer per sound)
 function playNoiseBurst(opts) {
-  if (!actx) return;
+  if (!actx || !masterGain) return; // (the audio graph is built on the first click or key: a game that started by itself, a friend's lobby, has the context but no buses yet)
   const ctx = actx;
   const duration = Math.min(opts.duration || 0.15, 3.5);
   const src = ctx.createBufferSource(); src.buffer = sharedNoise();
@@ -254,7 +254,7 @@ function playNoiseBurst(opts) {
   src.start(ctx.currentTime, Math.random() * (3.9 - duration)); src.stop(ctx.currentTime + duration + 0.02);
 }
 function playTone(opts) {
-  if (!actx) return;
+  if (!actx || !masterGain) return; // (see playNoiseBurst)
   const ctx = actx;
   const duration = opts.duration || 0.2;
   const osc = ctx.createOscillator(); osc.type = opts.type || "sine"; osc.frequency.setValueAtTime(opts.freq || 440, ctx.currentTime);
@@ -1477,7 +1477,7 @@ function createGunPickup() {
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.5, 8), metal);
   barrel.rotation.z = Math.PI / 2; barrel.position.set(0.15, 0.25, 0);
   const grip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.06), wood);
-  grip.position.set(-0.12, 0.14, 0);
+  grip.position.se t(-0.12, 0.14, 0);
   g.add(barrel, grip);
   g.rotation.y = Math.random() * Math.PI;
   return shadowify(g);
@@ -3187,6 +3187,7 @@ function drawBigMap() {
     const cs = W / Math.max(def.g.w, def.g.h), sc = cs / B.caves.cell; ctx.fillStyle = "rgba(214,190,150,0.55)";
     for (let j = 0; j < def.g.h; j++) for (let i = 0; i < def.g.w; i++) if (def.g.c[j * def.g.w + i] && !(def.prison && def.door && !def.door.broken && i >= def.prison.x0)) ctx.fillRect(i * cs, j * cs, cs + 0.6, cs + 0.6); // (the Warden's cell stays off the map until its door breaks)
     for (const e of ammoBoxes) if (e.caveKey === def.key && e.isExit) { const ex = (e.pos.x - def.ox) * sc, ez = (e.pos.z - def.oz) * sc; drawIcon(ctx, "zone", ex, ez, 9); mapLabel(ctx, "Exit", ex, ez + 11); }
+    { const f = friendOnMap(); if (f) { const fx = (f.x - def.ox) * sc, fz = (f.z - def.oz) * sc; drawIcon(ctx, "friend", fx, fz, 8); mapLabel(ctx, "Friend", fx, fz + 10, "#bfeaff"); } }
     arrow((px - def.ox) * sc, (pz - def.oz) * sc); mapLabel(ctx, caveName(), W / 2, 8); return;
   }
   if (!bigTerrain) buildBigTerrain();
@@ -3204,6 +3205,7 @@ function drawBigMap() {
   for (const sp of campSpots) if (built.includes(sp.id)) drawIcon(ctx, "shelter", tx(sp.pos.x), tz(sp.pos.z), 8);
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "torch") { drawIcon(ctx, "torch", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Torch", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffd9a0"); }
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "spray") { drawIcon(ctx, "spray", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Spray", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffb0a8"); }
+  { const f = friendOnMap(); if (f) { drawIcon(ctx, f.inCave ? "friendCave" : "friend", tx(f.x), tz(f.z), 9); mapLabel(ctx, (f.inCave ? "Friend (in a cave)" : "Friend") + (G.partner ? "  ♥" + G.partner.health : ""), tx(f.x), tz(f.z) + 11, "#bfeaff"); } }
   arrow(tx(px), tz(pz));
 }
 function toggleBigMap(force) {
@@ -4788,7 +4790,7 @@ function updateExploreHint() {
   if (!exHintShown) { exploreHintEl.style.display = "block"; exHintShown = true; }
 }
 
-const MARK = { spray: "#ff6a5a", torch: "#ffb13d", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
+const MARK = { friend: "#4cc9ff", spray: "#ff6a5a", torch: "#ffb13d", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
 function drawIcon(ctx, kind, x, y, s) {
   if (kind === "hint") { // a faint "?" (the unfound spade is somewhere close)
     ctx.fillStyle = MARK.hint; ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = 2.5; ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -4804,6 +4806,10 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.moveTo(x, y - s); ctx.quadraticCurveTo(x + s, y + s * 0.2, x, y + s); ctx.quadraticCurveTo(x - s, y + s * 0.2, x, y - s);
   } else if (kind === "gun") { // triangle
     ctx.moveTo(x, y - s); ctx.lineTo(x + s, y + s * 0.8); ctx.lineTo(x - s, y + s * 0.8);
+  } else if (kind === "friend") { // the other player: a cyan dot (monsters are red, you are the green arrow)
+    ctx.arc(x, y, s * 0.9, 0, Math.PI * 2);
+  } else if (kind === "friendCave") { // the other player is inside a cave: an arch at its entrance
+    ctx.moveTo(x - s, y + s); ctx.lineTo(x - s, y - s * 0.1); ctx.quadraticCurveTo(x - s, y - s * 1.25, x, y - s * 1.25); ctx.quadraticCurveTo(x + s, y - s * 1.25, x + s, y - s * 0.1); ctx.lineTo(x + s, y + s);
   } else if (kind === "spray") { // the blinding spray can lying in one of the huts: a round dot with a cap
     ctx.arc(x, y + s * 0.15, s * 0.7, 0, Math.PI * 2); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.rect(x - s * 0.25, y - s * 0.95, s * 0.5, s * 0.4);
   } else if (kind === "dig") { // faint ring: disturbed earth (shown once the player has a spade)
@@ -4818,6 +4824,14 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.moveTo(x, y - s); ctx.lineTo(x + s * 0.8, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s * 0.8, y);
   }
   ctx.closePath(); ctx.stroke(); ctx.fill();
+}
+const CAVE_ENTRANCE = { cave1: "hidden", cave4: "sealed", cave2: "cliffs", cave3: "cliffs" }; // which cave entrance on the island leads to each cave
+function friendOnMap() { // → { x, z, inCave } in the coordinates of the map you are looking at, or null when there is nothing to show (no friend, or they are in a cave you cannot see into)
+  const f = remote.partner(); if (!f) return null;
+  if (G.inCave) return f.c === G.inCave ? { x: f.x, z: f.z, inCave: true } : null; // underground: only a friend in the very same cave
+  if (!f.c) return { x: f.x, z: f.z, inCave: false };
+  const en = ZN.entrances.find((e) => e.key === CAVE_ENTRANCE[f.c]); // on the island map: an arch at the entrance of the cave they are in
+  return en ? { x: en.x, z: en.z, inCave: true } : null;
 }
 const zoneName = (k) => (B.zones.names[G.map] || B.zones.names.forest)[k] || k;
 const compassCanvas = document.getElementById("compass");
@@ -4870,6 +4884,7 @@ function drawCompass() {
     ctx.strokeText(zoneName(k), zx + 14, 21); ctx.fillText(zoneName(k), zx + 14, 21); ctx.textAlign = "center";
   }
   for (const p of EX.foundParts) icon("part", p.x, p.z, false);
+  { const f = friendOnMap(); if (f) { const fx = compassX(bearingOf(f.x - px, f.z - pz), heading, true); if (fx !== null) { drawIcon(ctx, f.inCave ? "friendCave" : "friend", fx, 15, 10); ctx.font = "bold 15px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#bfeaff"; ctx.strokeText("Friend", fx + 13, 21); ctx.fillText("Friend", fx + 13, 21); ctx.textAlign = "center"; } } }
   if (gunPickup && !(v && v.hasGun)) icon("gun", gunPickup.pos.x, gunPickup.pos.z, false);
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) {
     icon(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, false);
@@ -4926,7 +4941,8 @@ function updateMinimap() {
       }
     }
   }
-  if (G.inCave) drawCaveMap(ctx, px, pz, scale, 80, 80, plot); else {
+  if (G.inCave) { drawCaveMap(ctx, px, pz, scale, 80, 80, plot); { const f = friendOnMap(); if (f) plot("friend", f.x, f.z, 5.5, true, "Friend"); } } else {
+    { const f = friendOnMap(); if (f) plot(f.inCave ? "friendCave" : "friend", f.x, f.z, 5.5, true, "Friend"); }
     for (const n of nodes) if (n.type === "water") plot("water", n.pos.x, n.pos.z, 5, true); // all ponds always shown (was: only discovered ones, EX.knownWater)
     const builtIds = (G.view && G.view.shelters) || [];
     for (const spot of campSpots) {
@@ -6131,7 +6147,7 @@ function connect() {
       G.spectator = !!(msg.you && Array.isArray(msg.seats) && !msg.seats.includes(msg.you));
       G.seats = Array.isArray(msg.seats) ? msg.seats : []; G.you = msg.you; G.online = msg.connected || 0; G.chars = msg.chars || {}; G.onlineIds = msg.onlineIds || [];
       if (started && G.prevOnline && G.seats.length > 1) { if (G.online > G.prevOnline) showHint("Your friend joined the game"); else if (G.online < G.prevOnline) showHint("Your friend left the game"); }
-      G.prevOnline = G.online; updatePartnerBanner();
+      G.prevOnline = G.online; G.partner = msg.partner || null; updatePartnerBanner();
     }
     else if (msg.type === "peer") remote.onPeer(msg);
     else if (msg.type === "peer_left") remote.onLeft(msg.id);
