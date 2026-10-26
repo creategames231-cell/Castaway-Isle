@@ -1477,7 +1477,7 @@ function createGunPickup() {
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.5, 8), metal);
   barrel.rotation.z = Math.PI / 2; barrel.position.set(0.15, 0.25, 0);
   const grip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.06), wood);
-  grip.position.se t(-0.12, 0.14, 0);
+  grip.position.set(-0.12, 0.14, 0);
   g.add(barrel, grip);
   g.rotation.y = Math.random() * Math.PI;
   return shadowify(g);
