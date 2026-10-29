@@ -792,6 +792,8 @@
         <div class="screen hidden" id="screen-coop">
           <div class="ng-sign"><h1>Play with a friend</h1></div>
           <p style="margin:0;max-width:460px;opacity:.9">Two castaways, one island. Create a game and send the link to your friend, or type the code your friend sent you.</p>
+          <h2>Your name</h2>
+          <input id="coopName" class="nameInput" maxlength="16" placeholder="Enter your name" autocomplete="off" spellcheck="false" style="width:min(260px,80vw);padding:10px 14px;font:700 18px system-ui,sans-serif;text-align:center;border-radius:12px;border:2px solid #7a5a2a;background:rgba(0,0,0,.45);color:#fff">
           <h2>I play as</h2>
           <div id="coopChar">
             <button class="pick-btn selected" data-char="castaway"><strong>The boy</strong><span>Castaway</span></button>
@@ -808,6 +810,7 @@
           <div class="ng-sign"><h1>Co-op game</h1></div>
           <div style="opacity:.9">Game code <strong id="lobbyCode" style="font:700 26px ui-monospace,Consolas,monospace;letter-spacing:.18em;color:#d9f26a;margin-left:6px"></strong></div>
           <div class="row" id="lobbyInvite" style="gap:8px;flex-wrap:nowrap;width:min(520px,92vw)"><input id="lobbyLink" readonly style="flex:1;min-width:0;padding:10px 12px;font:600 14px ui-monospace,Consolas,monospace;color:#fff;background:rgba(0,0,0,.45);border:1px solid #9a7430;border-radius:10px;outline:none"><button class="menu-btn" id="lobbyCopy">Copy invite link</button></div>
+          <div id="lobbyNameBox" style="display:flex;flex-direction:column;align-items:center;gap:6px"><div style="opacity:.9">Enter your name</div><input id="lobbyName" class="nameInput" maxlength="16" placeholder="Your name (or leave empty to play as a guest)" autocomplete="off" spellcheck="false" style="width:min(320px,86vw);padding:10px 14px;font:700 18px system-ui,sans-serif;text-align:center;border-radius:12px;border:2px solid #9fd45a;background:rgba(0,0,0,.45);color:#fff"></div>
           <div id="lobbyPlayers" style="display:flex;flex-direction:column;gap:8px;width:min(440px,92vw)"></div>
           <div id="lobbyHost" style="display:flex;flex-direction:column;align-items:center;gap:6px">
             <h2 style="margin:6px 0 0">Island</h2>
@@ -980,6 +983,7 @@
         </div>
       </div>
       <div class="hud" id="stats">
+        <div id="playerName" style="display:none;font:700 13px system-ui,sans-serif;letter-spacing:.02em;color:#d9f26a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px 2px"></div>
         <div class="bar-row" data-stat="health"><span class="bar-icon">❤️</span><span class="bar-label">Health</span><div class="bar" id="health"><span style="width:100%"></span></div><span class="bar-num" id="health-num">100</span></div>
         <div class="bar-row" data-stat="stamina"><span class="bar-icon">⚡</span><span class="bar-label">Stamina</span><div class="bar" id="stamina"><span style="width:100%"></span></div><span class="bar-num" id="stamina-num">100</span></div>
         <div class="bar-row" data-stat="hunger"><span class="bar-icon">🍖</span><span class="bar-label">Hunger</span><div class="bar" id="hunger"><span style="width:100%"></span></div><span class="bar-num" id="hunger-num">100</span></div>

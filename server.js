@@ -149,6 +149,7 @@ function broadcast(room) {
         you: playerId,
         connected,
         chars: room.chars || {}, // which castaway each player chose (the lobby shows it)
+        names: room.names || {}, // the names the players typed in (the lobby, the tag over the other player, the map)
         onlineIds, // who is connected right now
         view: room.state ? logic.viewFor(stateFor(room, playerId), playerId) : null, // (this player's body and pack inside the shared world)
         partner: partnerOf(room, playerId), // the other player's health and needs
@@ -219,6 +220,7 @@ function handleEvt(room, ws, playerId, msg) {
   for (const [other, id] of room.conns) if (other !== ws && id !== playerId && room.seats.includes(id)) safeSend(other, text); // (the players only, not a spectator)
 }
 const POS_FIELDS = ["x", "y", "z", "yaw", "sp"];
+const cleanName = (s) => String(s).normalize("NFC").replace(/[^\p{L}\p{N} _.'-]/gu, "").replace(/\s+/g, " ").slice(0, 16).trim(); // a short, plain name: letters, digits, space and _ . ' -
 const smallInt = (v, max) => (Number.isInteger(v) && v >= 0 && v <= max ? v : 0);
 const MAX_SPEED = 40, POS_SLACK = 20, TP_GAP_MS = 8000; // m/s (the fastest thing in the game is the car, 24), metres of slack, and how often a "teleport" (a start, an escape drive) is believed
 function handlePos(room, ws, playerId, msg) {
@@ -323,6 +325,7 @@ function handleMessage(room, ws, raw) {
     room.conns.set(ws, msg.playerId);
     if (room.away) delete room.away[msg.playerId]; // back within the grace time: the seat was kept
     if (msg.ch === "castaway" || msg.ch === "castaway2") (room.chars || (room.chars = {}))[msg.playerId] = msg.ch;
+    if (typeof msg.name === "string") { const n = cleanName(msg.name); if (n) (room.names || (room.names = {}))[msg.playerId] = n; else if (room.names) delete room.names[msg.playerId]; } // the name a player typed in the lobby ("Guest" for nobody)
     if (!room.seats.includes(msg.playerId)) {
       if (room.seats.length < logic.meta.maxPlayers) {
         room.seats.push(msg.playerId);

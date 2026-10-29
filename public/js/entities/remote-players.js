@@ -9,17 +9,21 @@ import * as THREE from "three";
 
 const DELAY = 0.18, EXTRAP = 0.25, SMOOTH = 14, SNAP = 12, KEEP = 24, STALE = 6; // seconds behind / seconds it may carry on past the newest news / how fast the drawn avatar follows its target / metres / snapshots kept / seconds without news before the avatar is hidden
 
-function nameTag(text) {
-  const cv = document.createElement("canvas"); cv.width = 256; cv.height = 64;
-  const g = cv.getContext("2d"); g.font = "700 34px 'Segoe UI', Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+function drawTag(cv, text) { // the name, shrunk to fit if it is long
+  const g = cv.getContext("2d"); g.clearRect(0, 0, cv.width, cv.height); g.textAlign = "center"; g.textBaseline = "middle";
+  let size = 34; g.font = "700 " + size + "px 'Segoe UI', Arial, sans-serif"; while (size > 16 && g.measureText(text).width > 236) { size -= 2; g.font = "700 " + size + "px 'Segoe UI', Arial, sans-serif"; }
   g.lineWidth = 6; g.strokeStyle = "rgba(0,0,0,0.75)"; g.strokeText(text, 128, 34); g.fillStyle = "#bfe8ff"; g.fillText(text, 128, 34);
+}
+function nameTag(text) {
+  const cv = document.createElement("canvas"); cv.width = 256; cv.height = 64; drawTag(cv, text);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, fog: false, toneMapped: false }));
-  sp.scale.set(1.5, 0.375, 1); sp.renderOrder = 8; sp.raycast = () => { };
+  sp.scale.set(1.5, 0.375, 1); sp.renderOrder = 8; sp.raycast = () => { }; sp.userData.cv = cv; sp.userData.text = text;
   return sp;
 }
 
-export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, gearKit }) {
+const _gq = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _rq = new THREE.Quaternion(), _ax = new THREE.Vector3();
+export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, gearKit, getName }) {
   const peers = new Map(), pool = {}; // pool: avatars built ahead of time (prebuild), so the first sight of the other player does not stall a frame
 
   function buildModel(ch) { // → { group, mixer, acts } or null while the character file has not arrived
@@ -41,7 +45,9 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
     group.updateMatrixWorld(true);
     const top = new THREE.Box3().setFromObject(clone).max.y; // (the name floats a little above the head, whatever size the model has)
     const tag = nameTag("Friend"); tag.position.set(0, (top > 0 ? top : 1) * 1.25, 0); group.add(tag);
-    return { group, mixer, acts, state: "idle", tag, gear, body: clone };
+    const bones = []; // the spine and the head, for the action poses (the whole model is never tilted: it only bends at the back, like a person)
+    for (const [re, w] of [[/Spine$/, 0.3], [/Spine(1|01)$/, 0.35], [/Spine(2|02)$/, 0.35], [/Head$/, -0.3]]) { let f = null; clone.traverse((o) => { if (!f && o.isBone && re.test(o.name)) f = o; }); if (f) bones.push({ b: f, w, d: null, dInv: new THREE.Quaternion(), after: new THREE.Quaternion() }); }
+    return { group, mixer, acts, state: "idle", tag, gear, body: clone, bones };
   }
 
   function dispose(p) {
@@ -97,6 +103,7 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
       if (!p.disp || Math.hypot(tgt.x - p.disp.x, tgt.z - p.disp.z) > SNAP) p.disp = { x: tgt.x, y: tgt.y, z: tgt.z, yaw: tgt.yaw };
       else { const d = p.disp; d.x += (tgt.x - d.x) * sm; d.y += (tgt.y - d.y) * sm; d.z += (tgt.z - d.z) * sm; d.yaw += shortest(d.yaw, tgt.yaw) * sm; }
       M.group.position.set(p.disp.x, p.disp.y, p.disp.z); M.group.rotation.y = p.disp.yaw;
+      { const nm = (getName && getName(p.id)) || "Friend", tg = M.tag.userData; if (tg.text !== nm) { tg.text = nm; drawTag(tg.cv, nm); M.tag.material.map.needsUpdate = true; } } // (their name, as they typed it in the lobby)
       if (M.gear && p.carry) M.gear.apply(p.carry); // (only changes when they pick something up, put it away or switch)
       const far = phone && viewer ? Math.hypot(p.disp.x - viewer.x, p.disp.z - viewer.z) : 0; // (phones only: a friend more than 20 m away is animated every other frame, and 35 m away has no name tag)
       if (phone && M.tag.visible !== far < 35) M.tag.visible = far < 35;
@@ -105,20 +112,32 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
       if (want !== M.state) { const from = M.acts[M.state], to = M.acts[want]; if (from && to) { to.enabled = true; from.crossFadeTo(to, 0.2, false); } M.state = want; }
       if (M.acts.walk) M.acts.walk.setEffectiveTimeScale(sprintFx ? 1.7 : THREE.MathUtils.clamp(p.sp / 3.6, 0.55, 1.4));
       if (M.acts.run) M.acts.run.setEffectiveTimeScale(THREE.MathUtils.clamp(p.sp / 7, 0.7, 1.25));
-      { // short action poses on top of the walk / idle clip: lean to gather, search and dig; a lift of the head to eat; an overhead swing with the hammer (carry.h 4)
-        const ph = performance.now() / 1000, hammer = p.carry && p.carry.h === 4, act = hammer ? 5 : (p.act | 0), b = M.body;
-        let lean = 0, bob = 0;
-        if (act === 1) lean = 0.55 + Math.sin(ph * 7) * 0.08;
-        else if (act === 2) lean = 0.5;
-        else if (act === 3) { lean = 0.5 + Math.sin(ph * 9) * 0.2; bob = Math.abs(Math.sin(ph * 9)) * -0.05; }
-        else if (act === 4) lean = -0.18 + Math.sin(ph * 6) * 0.05;
-        else if (act === 5) lean = -0.35 + (Math.sin(ph * 5) * 0.5 + 0.5) * 0.95;
-        M.lean = (M.lean || 0) + (lean - (M.lean || 0)) * Math.min(1, dt * 12);
-        b.rotation.x = M.lean; b.position.y = bob;
+      { // the target of the action pose (a hinge at the back, 0 = standing): bend to gather, search and dig; a small lift of the head to eat; a swing with the hammer while they break stone
+        const ph = performance.now() / 1000, act = p.act | 0;
+        let lean = 0;
+        if (act === 1) lean = 0.55 + Math.sin(ph * 6) * 0.06;
+        else if (act === 2) lean = 0.6;
+        else if (act === 3) lean = 0.55 + Math.sin(ph * 8) * 0.12;
+        else if (act === 4) lean = -0.12;
+        else if (act === 5) lean = -0.25 + (Math.sin(ph * 4.5) * 0.5 + 0.5) * 0.85;
+        M.lean = (M.lean || 0) + (lean - (M.lean || 0)) * Math.min(1, dt * 10);
       }
       p.accDt = (p.accDt || 0) + dt;
       if (phone && far > 20 && ((p.fr = (p.fr || 0) + 1) & 1)) continue; // (phones: the skeleton of a far friend is posed every other frame)
       M.mixer.update(p.accDt); p.accDt = 0;
+      // The bend is laid on the bones AFTER the clip has posed them. A still pose (the frozen idle) is NOT written again by the mixer, so the bend of the last frame is still on the
+      // bone: it is taken off first (unless the mixer did write the bone since: then the bone is fresh), and the new one is put on. Without this it would add up frame after frame.
+      for (const e of M.bones) { if (e.d && e.b.quaternion.equals(e.after)) e.b.quaternion.premultiply(e.dInv); e.d = null; }
+      if (Math.abs(M.lean || 0) > 0.01 && M.bones.length) {
+        M.group.updateMatrixWorld(true); M.group.getWorldQuaternion(_gq); _ax.set(1, 0, 0).applyQuaternion(_gq); // the model's left-right axis
+        for (const e of M.bones) {
+          const b = e.b; if (!b.parent) continue;
+          b.parent.updateWorldMatrix(true, false); b.parent.getWorldQuaternion(_pq);
+          _rq.setFromAxisAngle(_ax, -M.lean * e.w); // local' = P^-1 * R * P * local
+          e.d = _pq.clone().invert().multiply(_rq).multiply(_pq); e.dInv.copy(e.d).invert();
+          b.quaternion.premultiply(e.d); e.after.copy(b.quaternion); b.updateMatrixWorld(true);
+        }
+      }
     }
   }
   function partner() { // where the other player is right now (the newest news, not the smoothed avatar): the minimap, the compass and the big map point at it. c = the cave they are in ("" outside)
@@ -126,6 +145,6 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
     for (const p of peers.values()) { const l = p.snaps[p.snaps.length - 1]; if (l && now - p.lastAt < STALE * 3) return { id: p.id, x: l.x, y: l.y, z: l.z, c: p.c, ch: p.ch, a: p.a | 0, sp: +p.sp || 0, t: p.carry ? p.carry.t : 0, f: p.carry ? p.carry.f : 0, act: p.act | 0, h: p.carry ? p.carry.h : 0 }; }
     return null;
   }
-  const debug = () => [...peers.values()].map((p) => { const m = p.model, l = p.snaps[p.snaps.length - 1] || {}; return { id: p.id, ch: p.ch, c: p.c, built: !!m, visible: !!(m && m.group.visible), state: m && m.state, size: m && (() => { const b = new THREE.Box3().setFromObject(m.group), v = new THREE.Vector3(); b.getSize(v); let meshes = 0, vis = 0; m.group.traverse((o) => { if (o.isMesh) { meshes++; if (o.visible) vis++; } }); return { h: +v.y.toFixed(3), w: +v.x.toFixed(3), meshes, vis, scale: +m.group.children[0].scale.x.toFixed(4) }; })(), gear: m && m.gear && m.gear.state(), shown: m && [+m.group.position.x.toFixed(2), +m.group.position.y.toFixed(2), +m.group.position.z.toFixed(2)], latest: [l.x, l.y, l.z], snaps: p.snaps.length }; });
+  const debug = () => [...peers.values()].map((p) => { const m = p.model, l = p.snaps[p.snaps.length - 1] || {}; return { id: p.id, act: p.act, lean: m && +(m.lean || 0).toFixed(2), nBones: m && m.bones.length, tag: m && m.tag.userData.text, q1: m && m.bones[1] && m.bones[1].b.quaternion.toArray().map((v) => +v.toFixed(3)), ch: p.ch, c: p.c, built: !!m, visible: !!(m && m.group.visible), state: m && m.state, size: m && (() => { const b = new THREE.Box3().setFromObject(m.group), v = new THREE.Vector3(); b.getSize(v); let meshes = 0, vis = 0; m.group.traverse((o) => { if (o.isMesh) { meshes++; if (o.visible) vis++; } }); return { h: +v.y.toFixed(3), w: +v.x.toFixed(3), meshes, vis, scale: +m.group.children[0].scale.x.toFixed(4) }; })(), gear: m && m.gear && m.gear.state(), shown: m && [+m.group.position.x.toFixed(2), +m.group.position.y.toFixed(2), +m.group.position.z.toFixed(2)], latest: [l.x, l.y, l.z], snaps: p.snaps.length }; });
   return { onPeer, onLeft, update, clear, prebuild, partner, count: () => peers.size, debug };
 }

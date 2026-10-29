@@ -522,7 +522,7 @@ function loadCharacterTemplate(name, path) {
 }
 loadCharacterTemplate("castaway", "/models/castaway.glb");
 loadCharacterTemplate("castaway2", "/models/castaway2.glb");
-const remote = createRemotePlayers({ scene, SkeletonUtils, getTemplate: (k) => characterTemplates[k], phone: PHONE, gearKit: buildAvatarGear }); // the other player of a two-player game (public/js/entities/remote-players.js)
+const remote = createRemotePlayers({ scene, SkeletonUtils, getTemplate: (k) => characterTemplates[k], phone: PHONE, gearKit: buildAvatarGear, getName: (id) => nameOf(id) }); // the other player of a two-player game (public/js/entities/remote-players.js)
 // The male run cycle lives in castaway-running.glb. It shares the castaway skeleton, so the clip is bound straight onto the
 // castaway model: no model swap while sprinting (no flicker, the held weapon stays attached).
 let maleRunClip = null, maleRunScene = null;
@@ -832,6 +832,7 @@ function applyJumpPose(tpl, dt) {
   // rowing (G.rowPose): seated, leaning back and forward with the stroke, the arms reaching for the catch and pulling in
   const rp = G.rowPose && G.rowPose.amt > 0.01 ? G.rowPose : null;
   if (rp) { const cph = Math.cos(rp.phase); crouch += rp.amt * 1.0; lean += rp.amt * (0.18 + 0.2 * (0.5 - 0.5 * cph)); armsUp += rp.amt * (0.55 - 0.45 * cph); }
+  crouch = Math.min(crouch, 1.15); lean = Math.min(lean, 1); // a pick-up, a held weapon / hammer and a jump together must not add up to a deep hunch
   let thighL = 0.8 * crouch + 1.05 * tuck - 0.25 * reach;
   let thighR = 0.8 * crouch + 0.7 * tuck - 0.25 * reach;
   let kneeL = 1.3 * crouch + 1.55 * tuck + 0.1 * point, kneeR = 1.3 * crouch + 1.1 * tuck + 0.1 * point;
@@ -2671,6 +2672,7 @@ function onEvt(msg) { // the friend's news
   const d = msg.d;
   try {
     if (msg.k === "sst") { if (d && typeof d.s === "string" && Number.isInteger(d.n)) sealedRemoteStrike(d.s, d.n); }
+    else if (msg.k === "nm") { if (typeof msg.from === "string" && d && typeof d.n === "string") (G.evtNames || (G.evtNames = {}))[msg.from] = cleanPlayerName(d.n); } // the friend tells us their name
     else if (msg.k === "nd") { if (d && typeof d.id === "string" && Number.isFinite(d.c)) { const n = nodes.find((q) => nodeId(q) === d.id); if (n) nodeLeft(n, Math.min(n.type === "wood" ? n.charges : 1, d.c)); } } // the friend gathered it
     else if (msg.k === "pk") { if (d && typeof d.key === "string") { const e = ammoBoxes.find((q) => !q.taken && pickKey(q) === d.key); if (e) { e.taken = true; softHide(e.mesh); if (G.nearAmmo === e) G.nearAmmo = null; } } } // the friend took it
     else if (msg.k === "zs") { if (pairOn() && !simOwner()) applyZombieSnapshot(d); }
@@ -3463,7 +3465,7 @@ function drawBigMap() {
     const cs = W / Math.max(def.g.w, def.g.h), sc = cs / B.caves.cell; ctx.fillStyle = "rgba(214,190,150,0.55)";
     for (let j = 0; j < def.g.h; j++) for (let i = 0; i < def.g.w; i++) if (def.g.c[j * def.g.w + i] && !(def.prison && def.door && !def.door.broken && i >= def.prison.x0)) ctx.fillRect(i * cs, j * cs, cs + 0.6, cs + 0.6); // (the Warden's cell stays off the map until its door breaks)
     for (const e of ammoBoxes) if (e.caveKey === def.key && e.isExit) { const ex = (e.pos.x - def.ox) * sc, ez = (e.pos.z - def.oz) * sc; drawIcon(ctx, "zone", ex, ez, 9); mapLabel(ctx, "Exit", ex, ez + 11); }
-    { const f = friendOnMap(); if (f) { const fx = (f.x - def.ox) * sc, fz = (f.z - def.oz) * sc; drawIcon(ctx, "friend", fx, fz, 8); mapLabel(ctx, "Friend", fx, fz + 10, "#bfeaff"); } }
+    { const f = friendOnMap(); if (f) { const fx = (f.x - def.ox) * sc, fz = (f.z - def.oz) * sc; drawIcon(ctx, "friend", fx, fz, 8); mapLabel(ctx, friendName(), fx, fz + 10, "#bfeaff"); } }
     arrow((px - def.ox) * sc, (pz - def.oz) * sc); mapLabel(ctx, caveName(), W / 2, 8); return;
   }
   if (!bigTerrain) buildBigTerrain();
@@ -3481,7 +3483,7 @@ function drawBigMap() {
   for (const sp of campSpots) if (built.includes(sp.id)) drawIcon(ctx, "shelter", tx(sp.pos.x), tz(sp.pos.z), 8);
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "torch") { drawIcon(ctx, "torch", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Torch", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffd9a0"); }
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "spray") { drawIcon(ctx, "spray", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Spray", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffb0a8"); }
-  { const f = friendOnMap(); if (f) { drawIcon(ctx, f.inCave ? "friendCave" : "friend", tx(f.x), tz(f.z), 9); mapLabel(ctx, (f.inCave ? "Friend (in a cave)" : "Friend") + (G.partner ? "  ♥" + G.partner.health : ""), tx(f.x), tz(f.z) + 11, "#bfeaff"); } }
+  { const f = friendOnMap(); if (f) { drawIcon(ctx, f.inCave ? "friendCave" : "friend", tx(f.x), tz(f.z), 9); mapLabel(ctx, (f.inCave ? friendName() + " (in a cave)" : friendName()) + (G.partner ? "  ♥" + G.partner.health : ""), tx(f.x), tz(f.z) + 11, "#bfeaff"); } }
   arrow(tx(px), tz(pz));
 }
 function toggleBigMap(force) {
@@ -4973,6 +4975,7 @@ let spectatorShown = false;
 function updateHud() {
   const v = G.view; if (!v) return;
   if (!!G.spectator !== spectatorShown) { spectatorShown = !!G.spectator; spectatorEl.style.display = spectatorShown ? "block" : "none"; }
+  { const pn = pairOn() ? (G.myName || "Guest") : "", el = document.getElementById("playerName"); if (el && el.textContent !== pn) { el.textContent = pn; el.style.display = pn ? "block" : "none"; } } // two players: your own name over the bars (nothing in a one-player game)
   document.querySelector("#health>span").style.width = v.health + "%";
   document.querySelector("#stamina>span").style.width = v.stamina + "%";
   document.querySelector("#hunger>span").style.width = v.hunger + "%";
@@ -5234,7 +5237,7 @@ function drawCompass() {
     ctx.strokeText(zoneName(k), zx + 14, 21); ctx.fillText(zoneName(k), zx + 14, 21); ctx.textAlign = "center";
   }
   for (const p of EX.foundParts) icon("part", p.x, p.z, false);
-  { const f = friendOnMap(); if (f) { const fx = compassX(bearingOf(f.x - px, f.z - pz), heading, true); if (fx !== null) { drawIcon(ctx, f.inCave ? "friendCave" : "friend", fx, 15, 10); ctx.font = "bold 15px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#bfeaff"; ctx.strokeText("Friend", fx + 13, 21); ctx.fillText("Friend", fx + 13, 21); ctx.textAlign = "center"; } } }
+  { const f = friendOnMap(); if (f) { const fx = compassX(bearingOf(f.x - px, f.z - pz), heading, true); if (fx !== null) { drawIcon(ctx, f.inCave ? "friendCave" : "friend", fx, 15, 10); ctx.font = "bold 15px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#bfeaff"; ctx.strokeText(friendName(), fx + 13, 21); ctx.fillText(friendName(), fx + 13, 21); ctx.textAlign = "center"; } } }
   if (gunPickup && !(v && v.hasGun)) icon("gun", gunPickup.pos.x, gunPickup.pos.z, false);
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && !(ab.inCave && !ab.markAt)) {
     icon(ab.mapKind || "ammo", ab.markAt ? ab.markAt.x : ab.pos.x, ab.markAt ? ab.markAt.z : ab.pos.z, false); // (markAt: a pickup inside a cave is shown at the mouth of that cave)
@@ -5291,8 +5294,8 @@ function updateMinimap() {
       }
     }
   }
-  if (G.inCave) { drawCaveMap(ctx, px, pz, scale, 80, 80, plot); { const f = friendOnMap(); if (f) plot("friend", f.x, f.z, 5.5, true, "Friend"); } } else {
-    { const f = friendOnMap(); if (f) plot(f.inCave ? "friendCave" : "friend", f.x, f.z, 5.5, true, "Friend"); }
+  if (G.inCave) { drawCaveMap(ctx, px, pz, scale, 80, 80, plot); { const f = friendOnMap(); if (f) plot("friend", f.x, f.z, 5.5, true, friendName()); } } else {
+    { const f = friendOnMap(); if (f) plot(f.inCave ? "friendCave" : "friend", f.x, f.z, 5.5, true, friendName()); }
     for (const n of nodes) if (n.type === "water") plot("water", n.pos.x, n.pos.z, 5, true); // all ponds always shown (was: only discovered ones, EX.knownWater)
     const builtIds = (G.view && G.view.shelters) || [];
     for (const spot of campSpots) {
@@ -6230,6 +6233,14 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
   const NAMES = { castaway: "The boy", castaway2: "The girl" };
   const pickChar = (key) => { G.character = key; try { localStorage.setItem("hf:coop:char", key); } catch { /* private mode */ } for (const sel of ["#coopChar .pick-btn", "#charPick .pick-btn"]) document.querySelectorAll(sel).forEach((b) => b.classList.toggle("selected", b.dataset.char === key)); };
   document.querySelectorAll("#coopChar .pick-btn").forEach((btn) => btn.addEventListener("click", () => pickChar(btn.dataset.char)));
+  { // the name: one box in the co-op menu (before making or joining a game) and one in the lobby; both are the same name, kept on this device
+    const boxes = [L("coopName"), L("lobbyName")]; let t = 0; try { G.myName = cleanPlayerName(localStorage.getItem("hf:coop:name")); } catch { G.myName = ""; }
+    for (const el of boxes) { el.value = G.myName || ""; el.addEventListener("input", () => {
+      const v = cleanPlayerName(el.value); G.myName = v; for (const o of boxes) if (o !== el) o.value = v;
+      try { localStorage.setItem("hf:coop:name", v); } catch { /* private mode */ }
+      clearTimeout(t); t = setTimeout(() => { if (COOP_ROOM) send(joinMsg()); }, 500); // (the other player sees the new name a moment later)
+    }); el.addEventListener("keydown", (e) => e.stopPropagation()); el.addEventListener("keyup", (e) => e.stopPropagation()); }
+  }
   if (COOP_ROOM) { let saved = null; try { saved = localStorage.getItem("hf:coop:char"); } catch { /* none */ } if (saved === "castaway" || saved === "castaway2") pickChar(saved); codeEl.value = cleanCode(COOP_ROOM); }
   L("menuCoop").addEventListener("click", () => showScreen(COOP_ROOM ? "screen-lobby" : "screen-coop"));
   L("backFromCoop").addEventListener("click", () => showScreen("screen-menu"));
@@ -6268,7 +6279,7 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
       document.querySelectorAll("#lobbyLevel .pick-btn").forEach((b) => b.classList.toggle("selected", Number(b.dataset.level) === selectedLevel));
     }
     const v = G.view, seats = G.seats || [], me = G.you, idx = seats.indexOf(me), online = new Set(G.onlineIds || []), chars = G.chars || {}, msgEl = L("lobbyMsg"), start = L("lobbyStart");
-    const who = (i) => { const id = seats[i], c = NAMES[chars[id]] || "Castaway"; return id ? { name: "Player " + (i + 1) + (i === 0 ? " (host)" : "") + (id === me ? " (you)" : ""), sub: c, on: online.has(id) } : null; };
+    const who = (i) => { const id = seats[i], c = NAMES[chars[id]] || "Castaway"; return id ? { name: (nameOf(id) || "Guest").replace(/[<>&"]/g, "") + (i === 0 ? " (host)" : "") + (id === me ? " (you)" : ""), sub: c, on: online.has(id) } : null; };
     const p1 = who(0), p2 = who(1);
     L("lobbyPlayers").innerHTML = (p1 ? row(p1.name, p1.sub, p1.on ? "ready" : "offline", p1.on) : row("Player 1 (host)", "&nbsp;", "connecting...", false)) + (p2 ? row(p2.name, p2.sub, p2.on ? "joined" : "offline", p2.on) : row("Player 2", "&nbsp;", "waiting for your friend...", false));
     const runActive = !!(v && v.levelLocked && !v.gameOver && G.status === "playing");
@@ -6504,7 +6515,13 @@ const room = new URLSearchParams(location.search).get("room") || (() => {
 function roomToken(set) {
   try { const all = JSON.parse(localStorage.getItem("hf:game:tokens") || "{}"); if (set !== undefined) { if (set) all[room] = set; else delete all[room]; localStorage.setItem("hf:game:tokens", JSON.stringify(all)); } return all[room] || ""; } catch { return ""; }
 }
-const joinMsg = () => ({ type: "join", playerId: playerId(), token: roomToken(), ch: G.character || "castaway" });
+const joinMsg = () => ({ type: "join", playerId: playerId(), token: roomToken(), ch: G.character || "castaway", name: G.myName || "" });
+// The names of the two players (typed in the co-op menu or the lobby; nobody typed one: "Guest" for you, "Friend" for the other player).
+function cleanPlayerName(s) { return String(s || "").normalize("NFC").replace(/[^\p{L}\p{N} _.'-]/gu, "").replace(/\s+/g, " ").slice(0, 16).trim(); }
+try { G.myName = cleanPlayerName(localStorage.getItem("hf:coop:name")); } catch { G.myName = ""; }
+// a player's name: from the server's list, or (when the server is older and does not keep names) from the player's own message in the game ("nm")
+function nameOf(id) { return (G.names || {})[id] || (G.evtNames || {})[id] || ""; }
+function friendName() { const other = (G.seats || []).find((id) => id !== G.you); return (other && nameOf(other)) || "Friend"; }
 function playerId() {
   const key = "hf:game:playerId";
   let id = localStorage.getItem(key);
@@ -6523,7 +6540,7 @@ function updatePartnerBanner() { // two seats, and the other one is not connecte
   const other = seats.find((id) => id !== me), gone = seats.length > 1 && me && seats.includes(me) && other && !(G.onlineIds || []).includes(other);
   if (!gone) { partnerGoneAt = 0; setNetBanner(""); return; }
   if (!partnerGoneAt) partnerGoneAt = performance.now();
-  setNetBanner(performance.now() - partnerGoneAt < 60000 ? "Friend disconnected, waiting for them to come back..." : "Your friend left. You can keep playing; they can still rejoin with the link.");
+  setNetBanner(performance.now() - partnerGoneAt < 60000 ? friendName() + " disconnected, waiting for them to come back..." : friendName() + " left. You can keep playing; they can still rejoin with the link.");
 }
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -6535,8 +6552,8 @@ function connect() {
     if (msg.type === "state") {
       G.view = dbgView(msg.view); G.status = msg.status;
       G.spectator = !!(msg.you && Array.isArray(msg.seats) && !msg.seats.includes(msg.you));
-      G.seats = Array.isArray(msg.seats) ? msg.seats : []; G.you = msg.you; G.online = msg.connected || 0; G.chars = msg.chars || {}; G.onlineIds = msg.onlineIds || [];
-      if (started && G.prevOnline && G.seats.length > 1) { if (G.online > G.prevOnline) showHint("Your friend joined the game"); else if (G.online < G.prevOnline) showHint("Your friend left the game"); }
+      G.seats = Array.isArray(msg.seats) ? msg.seats : []; G.you = msg.you; G.online = msg.connected || 0; G.chars = msg.chars || {}; G.names = msg.names || {}; G.onlineIds = msg.onlineIds || [];
+      if (started && G.prevOnline && G.seats.length > 1) { if (G.online > G.prevOnline) showHint(friendName() + " joined the game"); else if (G.online < G.prevOnline) showHint("Your friend left the game"); }
       G.prevOnline = G.online; G.partner = msg.partner || null; updatePartnerBanner();
     }
     else if (msg.type === "welcome") { if (msg.playerId === playerId() && typeof msg.token === "string") roomToken(msg.token); }
@@ -6574,8 +6591,8 @@ function sendPos(now) {
   G.hadBreaker = !!G.hasBreaker;
   const hammer = !!G.hasBreaker && (now2 < gear.breakUntil || now2 < (G.hammerShowUntil || 0));
   const gb = v ? (v.hasGun ? 1 : 0) | (v.hasSpear ? 2 : 0) | (G.hasBane ? 4 : 0) | (G.hasTorch ? 8 : 0) | (G.hasFlashlight ? 16 : 0) : 0, hb = hammer ? 4 : gear.shown === "gun" ? 1 : gear.shown === "spear" ? 2 : gear.shown === "bane" ? 3 : 0;
-  if (pairOn()) { syncNodes(); syncPickups(); }
-  const act = now2 < (G.actUntil || 0) ? G.actK | 0 : 0;
+  if (pairOn()) { syncNodes(); syncPickups(); if (now2 - (G.nmAt || 0) > 4000) { G.nmAt = now2; sendEvt("nm", { n: G.myName || "" }); } } // (and our own name, now and then: the friend may have joined a moment ago)
+  const act = G.hasBreaker && now2 < gear.breakUntil ? 5 : now2 < (G.actUntil || 0) ? G.actK | 0 : 0; // 5: really swinging the hammer at the stones (holding it is not a swing)
   send({ type: "pos", act, g: gb, h: hb, t: G.hasTorch ? (G.torchStowed ? 1 : 2) : 0, f: G.flashOn ? 1 : 0, tp: jumped ? 1 : 0, x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +player.rotation.y.toFixed(3), sp: +Math.min(sp, 20).toFixed(2), a, ch: attachedCharacterKey || G.character || "castaway", c: G.inCave || "" });
 }
 setInterval(() => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(PING); }, 30000);
