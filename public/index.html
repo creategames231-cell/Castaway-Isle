@@ -247,12 +247,13 @@
       .stat-tile span { font-size:11px; opacity:.7; text-transform:uppercase; letter-spacing:.05em; }
       .stat-tile.new { border-color:var(--accent); }
       .stat-tile.new b, .stat-tile.new span { color:var(--accent); opacity:1; }
-      #daySummary { top:26%; left:50%; width:min(300px, 86vw); transform:translate(-50%, -12px); opacity:0; background:rgba(10,14,10,.9); border:1px solid var(--accent); border-radius:12px; padding:12px 16px; transition:opacity .4s ease, transform .4s ease; z-index:7; }
-      #daySummary.show { opacity:1; transform:translate(-50%, 0); }
-      .ds-title { font-size:16px; font-weight:800; color:var(--accent); margin-bottom:6px; text-align:center; }
-      .ds-row { display:flex; justify-content:space-between; gap:12px; font-size:13px; padding:3px 0; border-bottom:1px solid rgba(255,255,255,.07); }
-      .ds-row b { font-variant-numeric:tabular-nums; }
-      .ds-foot { margin-top:8px; font-size:12px; opacity:.75; text-align:center; }
+      #daySummary { top:84px; left:50%; display:flex; align-items:center; gap:14px; min-width:min(250px, 84vw); transform:translate(-50%, -14px) scale(.96); opacity:0; background:linear-gradient(180deg, rgba(40,32,22,.94), rgba(22,18,14,.94)); border:2px solid #d9a441; border-radius:16px; padding:10px 24px 10px 16px; box-shadow:0 6px 22px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,214,120,.18); transition:opacity .45s ease, transform .45s cubic-bezier(.2,.9,.3,1.2); z-index:7; }
+      #daySummary.show { opacity:1; transform:translate(-50%, 0) scale(1); }
+      #exploreHint { transition:top .35s ease; }
+      html.daybanner #exploreHint, html.daybanner.touch #exploreHint { top:calc(152px + env(safe-area-inset-top)) !important; } /* the "Unexplored" bar sits under the day-complete banner while that shows */
+      .ds-icon { flex:none; width:34px; height:34px; filter:drop-shadow(0 0 8px rgba(255,190,60,.7)); }
+      .ds-title { font-size:15px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:#ffcf6b; }
+      .ds-foot { margin-top:2px; font-size:13px; color:#f1ebe0; }
       #stamina.flash { animation:barflash .5s ease-out; }
       @keyframes barflash { 0% { filter:brightness(2.4); transform:scaleY(1.9); } 100% { filter:none; transform:none; } }
       #vignette { position:absolute; inset:0; pointer-events:none; z-index:2; background:radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,.5) 100%); }
@@ -944,7 +945,10 @@
           <div class="settings-row"><label>Breathing When Tired</label>
             <div class="row"><button class="menu-btn selected" id="breathOn">On</button><button class="menu-btn" id="breathOff">Off</button></div>
           </div>
-          <div class="settings-row"><label>Look Sensitivity</label><input type="range" id="sensSlider" min="50" max="200" value="100"></div>
+          <div class="settings-row"><label>Look Sensitivity</label>
+            <div class="row sensPresets"><button class="menu-btn" data-sens="0.6">Low</button><button class="menu-btn" data-sens="1">Medium</button><button class="menu-btn" data-sens="1.6">High</button></div>
+            <input type="range" class="sensRange" id="sensSlider" min="30" max="250" value="100">
+          </div>
           <div class="settings-row"><label>Graphics Quality</label>
             <div class="row"><button class="menu-btn" id="qualHigh">High</button><button class="menu-btn" id="qualMedium">Medium</button><button class="menu-btn" id="qualLow">Low</button></div>
           </div>
@@ -955,6 +959,10 @@
         </div>
         <div class="screen hidden" id="screen-pause">
           <h1>Paused</h1>
+          <div class="settings-row" style="margin:0 auto 10px"><label>Look Sensitivity</label>
+            <div class="row sensPresets"><button class="menu-btn" data-sens="0.6">Low</button><button class="menu-btn" data-sens="1">Medium</button><button class="menu-btn" data-sens="1.6">High</button></div>
+            <input type="range" class="sensRange" id="sensSlider2" min="30" max="250" value="100">
+          </div>
           <div class="menu-buttons">
             <button class="menu-btn primary" id="btnResume">Resume</button>
             <button class="menu-btn" id="btnPauseSkipTut" style="display:none">Skip tutorial</button>

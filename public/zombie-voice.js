@@ -26,14 +26,21 @@ function resources(ctx) { // built once per audio context: the voice wave, the l
   let r = shared.get(ctx); if (r) return r;
   const n = 60, re = new Float32Array(n + 1), im = new Float32Array(n + 1); for (let k = 1; k <= n; k++) im[k] = 1 / Math.pow(k, SPEC.tilt);
   const sat = new Float32Array(2048); for (let i = 0; i < 2048; i++) { const x = i / 1024 - 1; sat[i] = Math.tanh(SPEC.sat * x) / Math.tanh(SPEC.sat); }
-  const len = Math.floor(ctx.sampleRate * 1.4), ir = ctx.createBuffer(1, len, ctx.sampleRate), d = ir.getChannelData(0); // a dark, hollow echo
+  const len = Math.floor(ctx.sampleRate * 1.0), ir = ctx.createBuffer(1, len, ctx.sampleRate), d = ir.getChannelData(0); // a dark, hollow echo
   for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.4) * (i < 600 ? i / 600 : 1);
   shared.set(ctx, (r = { wave: ctx.createPeriodicWave(re, im), sat, ir })); return r;
 }
+function echoOf(ctx, R) { // the shared echo, made the first time it is needed
+  if (!R.echo) { R.echo = ctx.createConvolver(); R.echo.buffer = R.ir; const lpw = ctx.createBiquadFilter(); lpw.type = "lowpass"; lpw.frequency.value = 1400; R.echo.connect(lpw).connect(echoBus); }
+  return R.echo;
+}
+// Called once when the audio graph is built (client.js): the voice wave, the echo and its impulse response are made now, not in the middle of the first zombie growl (that stalled the
+// audio and the frame right when a zombie came out of its cave, and was heard as crackle).
+export function prepareZombieVoice(ctx) { const R = resources(ctx); if (echoBus && !PHONE) echoOf(ctx, R); }
 // ctx: the AudioContext, dest: where it goes (a panner / bus), noise: an AudioBuffer of white noise, vol: 0..~1.3, muffle: an extra low-pass cut-off in Hz for a voice heard through rock (0 = none)
 export function zombieVoice(ctx, dest, noise, kind, vol, t0 = ctx.currentTime, muffle = 0) {
   const K = KINDS[kind] || KINDS.groan, R = resources(ctx), v = SPEC;
-  if (active >= (kind === "groan" || kind === "hurt" || kind === "snarl" ? (PHONE ? 1 : 2) : (PHONE ? 2 : 4))) return;
+  if (active >= (kind === "groan" || kind === "hurt" || kind === "snarl" ? (PHONE ? 1 : 2) : (PHONE ? 2 : 3))) return; // (at most 3 long voices at once: a crowd coming out of a cave must not overload the audio thread)
   const dur = v.dur * K.len * (0.92 + Math.random() * 0.16), pm = K.pitch * (0.92 + Math.random() * 0.16), end = t0 + dur, f0avg = (v.f0.reduce((a, p) => a + p[1], 0) / v.f0.length) * pm;
   const ramp = (param, pts, scale) => { param.setValueAtTime(pts[0][1] * scale, t0); for (let i = 1; i < pts.length; i++) param.linearRampToValueAtTime(pts[i][1] * scale, t0 + dur * pts[i][0]); };
   const mix = ctx.createGain();
@@ -58,8 +65,7 @@ export function zombieVoice(ctx, dest, noise, kind, vol, t0 = ctx.currentTime, m
   const out = ctx.createGain(); out.gain.value = Math.max(0.0001, LEVEL * K.gain * vol); out.connect(dest);
   const dry = ctx.createGain(); dry.gain.value = 1 - v.reverb * 0.5; fin.connect(dry).connect(out);
   if (echoBus && !PHONE) { // one echo (a convolver) shared by every voice: a convolver per voice was far too heavy with a crowd groaning
-    if (!R.echo) { R.echo = ctx.createConvolver(); R.echo.buffer = R.ir; const lpw = ctx.createBiquadFilter(); lpw.type = "lowpass"; lpw.frequency.value = 1400; R.echo.connect(lpw).connect(echoBus); }
-    const send = ctx.createGain(); send.gain.value = v.reverb * LEVEL * K.gain * vol; fin.connect(send).connect(R.echo);
+    const send = ctx.createGain(); send.gain.value = v.reverb * LEVEL * K.gain * vol; fin.connect(send).connect(echoOf(ctx, R));
   }
   for (const o of srcs) { o.start(t0); o.stop(end + 0.1); } ns.start(t0, Math.random() * Math.max(0.1, noise.duration - dur - 0.2)); ns.stop(end + 0.1);
   active++; ns.onended = () => { active--; };

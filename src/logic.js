@@ -1,5 +1,5 @@
 import { BALANCE as B, wardenStageFor, partNameFor } from "../public/balance.js";
-import { zoneLayoutFor, partLayoutFor } from "../public/terrain.js";
+import { zoneLayoutFor, partLayoutFor, mapScale } from "../public/terrain.js";
 import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock, GEAR, weaponsHeld, lightsHeld, weaponCapOf, lightCapOf } from "../public/backpack.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 2 }; // two-player co-op: both players share one run (server.js: the clock follows one player's ticks)
@@ -15,6 +15,23 @@ const CONSUME_COST = { food: 3, water: 8 };
 const SPEAR_WOOD_COST = 15;
 const DODGE_STAMINA_COST = 15;
 const HIT_COOLDOWN = 2;
+const AMMO_BOX_ROUNDS = 5; // a loose ammo box in the forest
+// The most one bite can take, by who bit (the server cannot see the creature, so it bounds what a client may claim). Zombies: the heaviest bite (BALANCE.sealedCave.kinds); the
+// night creatures: their range in client.js (stalker 6-12, the others 10-20); the Warden: its own cap.
+const damageCapFor = (kind) => (kind === "zombie" ? Math.max(...Object.values(B.sealedCave.kinds).map((k) => k.bite[1])) : kind === "stalker" ? 12 : kind === "warden" ? B.warden.attack.damageCap : 20);
+// Where a pickup_ammo comes from decides how many rounds it gives (never a number from the client): a loose box "ab-N", a hut's cache "hut-N-ammo", the Warden's cache. A debug server
+// still accepts a plain amount (the test helpers).
+function ammoPickup(state, action) { // → { rounds, id } or null
+  const id = action.id;
+  if (id === undefined) return state.debugEnabled && Number.isInteger(action.amount) && action.amount >= 1 && action.amount <= 50 ? { rounds: action.amount, id: null } : null;
+  if (typeof id !== "string") return null;
+  let m;
+  if ((m = /^ab-([0-9]{1,2})$/.exec(id))) return { rounds: AMMO_BOX_ROUNDS, id };
+  if ((m = /^hut-([0-9])-ammo$/.exec(id)) && +m[1] < B.huts.count) return { rounds: B.huts.cacheAmmo, id };
+  if (id === "warden-cache") return { rounds: B.warden.cache.ammo, id };
+  return null;
+}
+const zombieSite = (id) => { for (const k in B.sealedCave.sites) { const S = B.sealedCave.sites[k]; if (S.zombies.some((z) => z.id === id) || (S.inside || []).some((z) => z.id === id)) return k; } return null; };
 // Survival pacing (game seconds). Was 1200 / 300 / 16 / 1, which emptied thirst in 5 minutes and stamina in 6s of sprinting.
 const HUNGER_EMPTY_SECS = 2400; // longer days and bigger islands: 40 min from full to empty
 const THIRST_EMPTY_SECS = 900;  // 15 min
@@ -75,7 +92,7 @@ export function setup(players) {
     day: 1, time: B.time.startTime, isNight: false, nightIn: nightInSecs(1, B.time.startTime),
     health: 100, stamina: 100, hunger: 100, thirst: 100,
     wood: 0, food: 0, water: 0, shelters: [], hasGun: false, gunAmmoGiven: false, hasSpear: false, hasTorch: false, hasFlashlight: false, hasBane: false, hasShovel: false, hasBreaker: false, sealedOpen: false, zombieEvent: false, hiddenOpen: false, hiddenEvent: false, zombiesDead: [], boatBuilt: false, hasFuel: false, ammo: 0,
-    clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], medkits: 0, sprays: 0, sprayTaken: false,
+    clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], nodesUsed: {}, medkits: 0, sprays: 0, sprayTaken: false,
     uc: B.uc.startBalance, ucReceipts: [], // UC wallet: credited only by creditUc() (server side), spent by upgrade_backpack
     backpackLevel: B.backpack.startLevel, lootLeft: {}, gatherSeq: 0, lastGather: null, // carrying limits: BALANCE.backpack
     level: 1, map: "forest", levelLocked: false, seed: 0, layout: null, partAt: {},
@@ -103,6 +120,10 @@ export function validateAction(state, playerId, action) {
     case "gather":
       if (!RESOURCES.includes(action.resource)) return { ok: false, error: "unknown resource" };
       if (action.want !== undefined && !(Number.isInteger(action.want) && action.want >= 1 && action.want <= GATHER_AMOUNT[action.resource])) return { ok: false, error: "bad amount" }; // what is left in the node; never more than a normal gather
+      if (action.node !== undefined) { // two players: the node is shared, so a tree / bush the friend has already emptied cannot be gathered again
+        if (typeof action.node !== "string" || !/^[a-z]{3,8}_-?[0-9]{1,6}_-?[0-9]{1,6}$/.test(action.node)) return { ok: false, error: "bad node" };
+        if (((state.nodesUsed || {})[action.node] || 0) >= nodeCap(action.resource)) return { ok: false, error: "already taken" };
+      }
       if (roomFor(state, action.resource) <= 0) return { ok: false, error: "storage full" }; // checked before stamina: a full pack costs nothing
       if (state.stamina < GATHER_STAMINA_COST) return { ok: false, error: "too exhausted" };
       return { ok: true };
@@ -111,12 +132,12 @@ export function validateAction(state, playerId, action) {
       if (state[action.resource] < CONSUME_COST[action.resource]) return { ok: false, error: "not enough" };
       return { ok: true };
     case "build_shelter":
-      if (typeof action.spotId !== "number") return { ok: false, error: "spotId required" };
+      if (!Number.isInteger(action.spotId) || action.spotId < 0 || action.spotId > 39) return { ok: false, error: "spotId required" };
       if (state.shelters.includes(action.spotId)) return { ok: false, error: "already built here" };
       if (state.wood < SHELTER_WOOD_COST) return { ok: false, error: "not enough wood" };
       return { ok: true };
     case "take_damage":
-      if (typeof action.amount !== "number" || action.amount <= 0) return { ok: false, error: "bad amount" };
+      if (typeof action.amount !== "number" || !Number.isFinite(action.amount) || action.amount <= 0) return { ok: false, error: "bad amount" };
       if (state.clock - state.lastHitAt < HIT_COOLDOWN) return { ok: false, error: "cooldown" };
       return { ok: true };
     case "find_artifact": {
@@ -137,6 +158,11 @@ export function validateAction(state, playerId, action) {
       const g = typeof action.item === "string" && Object.hasOwn(GEAR, action.item) ? GEAR[action.item] : null;
       if (!g) return { ok: false, error: "unknown item" };
       if (state[g.key]) return { ok: false, error: "already have it" };
+      if (action.slot !== undefined) { // two players, two Heavy Rock Breakers: each can be taken once, by either of them
+        if ((action.item !== "breaker" && action.item !== "bane") || !(action.slot === 0 || action.slot === 1)) return { ok: false, error: "bad slot" };
+        if (action.item === "breaker" && (state.brkTaken || []).includes(action.slot)) return { ok: false, error: "already taken" };
+        if (action.item === "bane" && (state.baneTaken || {})[action.slot]) return { ok: false, error: "already taken" }; // (the other player holds that one)
+      }
       if (g.kind === "weapon" && weaponsHeld(state) >= weaponCapOf(state)) return { ok: false, error: "weapon limit" };
       if (g.kind === "light" && lightsHeld(state) >= lightCapOf(state)) return { ok: false, error: "light limit" };
       return { ok: true };
@@ -157,9 +183,12 @@ export function validateAction(state, playerId, action) {
       if (!state.hasGun) return { ok: false, error: "no gun" };
       if (state.ammo <= 0) return { ok: false, error: "no ammo" };
       return { ok: true };
-    case "pickup_ammo": // a box of rounds: the amount is small and fixed by the box, never a number the client makes up
-      if (action.amount !== undefined && !(Number.isInteger(action.amount) && action.amount >= 1 && action.amount <= 50)) return { ok: false, error: "bad amount" };
+    case "pickup_ammo": { // a box of rounds: where it comes from decides the amount, never a number the client makes up, and a box can be taken once
+      const p = ammoPickup(state, action);
+      if (!p) return { ok: false, error: "unknown ammo" };
+      if (p.id && (state.ammoLooted || []).includes(p.id)) return { ok: false, error: "already taken" };
       return { ok: true };
+    }
     case "dodge":
       if (state.stamina < DODGE_STAMINA_COST) return { ok: false, error: "too exhausted" };
       return { ok: true };
@@ -171,6 +200,7 @@ export function validateAction(state, playerId, action) {
     case "hut_supplies":
       if (typeof action.id !== "string" || !/^[a-z0-9-]{1,24}$/.test(action.id)) return { ok: false, error: "id required" }; // hut-N, and the crates / dig spots of the landmarks and caves (loc-lumber, cave1-crate, ...)
       if ((state.hutsLooted || []).length + Object.keys(state.lootLeft || {}).length >= 60) return { ok: false, error: "nothing left to loot" };
+      if (/^hut-/.test(action.id) && !(/^hut-[0-9]$/.test(action.id) && +action.id.slice(4) < B.huts.count)) return { ok: false, error: "no such hut" };
       if ((state.hutsLooted || []).includes(action.id)) return { ok: false, error: "already looted" };
       if (!planLoot(state, lootContents(state, action)).any) return { ok: false, error: "storage full" }; // nothing fits: the crate stays as it is
       return { ok: true };
@@ -218,12 +248,14 @@ export function validateAction(state, playerId, action) {
       return { ok: true };
     }
     case "open_sealed": { // the Heavy Rock Breaker brings the last boulder of a sealed cave down ("sealed" = the new cave, "hidden" = the Hidden cave)
+      if (action.site !== "sealed" && action.site !== "hidden") return { ok: false, error: "unknown cave" };
       const k = sealedKeys(action.site);
       if (!state.hasBreaker) return { ok: false, error: "needs the Heavy Rock Breaker" };
       if (state[k.open]) return { ok: false, error: "already open" };
       return { ok: true };
     }
     case "zombie_event": { // the zombies come out: once per game and cave
+      if (action.site !== "sealed" && action.site !== "hidden") return { ok: false, error: "unknown cave" };
       const k = sealedKeys(action.site);
       if (!state[k.open]) return { ok: false, error: "still sealed" };
       if (state[k.event]) return { ok: false, error: "already happened" };
@@ -231,6 +263,7 @@ export function validateAction(state, playerId, action) {
     }
     case "zombie_dead": // one zombie killed: saved, so it does not come back after a refresh
       if (!allZombieIds().includes(action.id)) return { ok: false, error: "unknown zombie" };
+      if (!state[sealedKeys(zombieSite(action.id)).open]) return { ok: false, error: "that cave is still sealed" }; // nothing has come out yet, so nothing can have been killed
       if ((state.zombiesDead || []).includes(action.id)) return { ok: false, error: "already dead" };
       return { ok: true };
     case "warden_door": // the player forces the Ancient Cave's stone door
@@ -387,6 +420,11 @@ export function applyAction(state, playerId, action) {
     const asked = action.want === undefined ? GATHER_AMOUNT[action.resource] : action.want;
     const granted = Math.min(asked, roomFor(s, action.resource));
     s[action.resource] = (s[action.resource] || 0) + granted;
+    if (action.node !== undefined && granted >= asked) { // the node is emptied one charge (a tree has several): the friend's screen and a late joiner see the same
+      const used = { ...(s.nodesUsed || {}) };
+      if (used[action.node] !== undefined || Object.keys(used).length < 800) used[action.node] = (used[action.node] || 0) + 1;
+      s.nodesUsed = used;
+    }
     s.gatherSeq = (s.gatherSeq || 0) + 1;
     s.lastGather = { seq: s.gatherSeq, resource: action.resource, granted, requested: asked }; // the client keeps a node while granted < requested
     s.message = granted < asked ? "Gathered " + granted + " " + action.resource + " — your pack is full, the rest stays here." : "Gathered " + action.resource + ".";
@@ -407,7 +445,7 @@ export function applyAction(state, playerId, action) {
     return s;
   }
   if (action.type === "take_damage") {
-    const amount = clamp(action.amount, 0, lv.maxHit);
+    const amount = clamp(action.amount, 0, Math.min(lv.maxHit, damageCapFor(action.kind)));
     s.health = clamp(s.health - amount, 0, 100);
     if (isFirstNight(s)) s.health = Math.max(s.health, Math.min(state.health, B.firstNight.minHealth)); // night 1 on Calm Shores: harass and drain, never kill
     s.lastHitAt = s.clock;
@@ -436,8 +474,12 @@ export function applyAction(state, playerId, action) {
     else s.message = "Picked up the flare gun (" + s.ammo + " rounds).";
     return s;
   }
-  if (action.type === "take_gear") { s[GEAR[action.item].key] = true; return s; }
-  if (action.type === "drop_gear") { s[GEAR[action.item].key] = false; return s; }
+  if (action.type === "take_gear") { s[GEAR[action.item].key] = true; if (action.slot !== undefined) { if (action.item === "bane") s.baneTaken = { ...(s.baneTaken || {}), [action.slot]: playerId }; else s.brkTaken = [...(s.brkTaken || []), action.slot]; } return s; }
+  if (action.type === "drop_gear") {
+    s[GEAR[action.item].key] = false;
+    if (action.item === "bane" && s.baneTaken) { const t = { ...s.baneTaken }; for (const k in t) if (t[k] === playerId) delete t[k]; s.baneTaken = t; } // (two players: the Bane that was put down lies there again)
+    return s;
+  }
   if (action.type === "drop_gun") { s.hasGun = false; s.message = "You put the flare gun down."; return s; }
   if (action.type === "drop_spear") { s.hasSpear = false; s.message = "You left the spear behind."; return s; }
   if (action.type === "fire_gun") {
@@ -449,7 +491,8 @@ export function applyAction(state, playerId, action) {
     return s;
   }
   if (action.type === "pickup_ammo") {
-    const amt = typeof action.amount === "number" ? action.amount : 5;
+    const p = ammoPickup(s, action), amt = p.rounds;
+    if (p.id) s.ammoLooted = [...(s.ammoLooted || []), p.id]; // (shared: a box taken by one player is gone for the other)
     s.ammo = s.ammo + amt;
     s.message = "Found " + amt + " rounds of ammo (" + s.ammo + " total).";
     return s;
@@ -575,6 +618,7 @@ export function viewFor(state, playerId) {
 // The rules above are written for a single survivor, so they are not touched: the server (server.js) builds, for the player who acts, a flat state = the shared world +
 // that player's personal part, runs validateAction / applyAction on it exactly as in a one-player game, then puts the personal part back into that player's slot and the
 // shared part back into the world. Seat 0's personal part simply lives in the main state (a one-player game is therefore byte for byte what it always was).
+export const nodeCap = (resource) => (resource === "wood" ? B.wood.chargesPerTree : 1); // how many gathers a node gives before it is gone
 export const PERSONAL_KEYS = [
   "health", "stamina", "hunger", "thirst",                                                              // the body
   "wood", "food", "water", "ammo", "medkits", "sprays",                                                  // the pack
@@ -587,3 +631,40 @@ export const isPersonalKey = (k) => PERSONAL_SET.has(k);
 export function freshPersonal() { const f = setup(["_"]), out = {}; for (const k of PERSONAL_KEYS) out[k] = f[k]; return out; } // a survivor who has just washed ashore
 export function personalOf(state) { const out = {}; for (const k of PERSONAL_KEYS) if (k in state) out[k] = state[k]; return out; }
 export function mergePersonal(state, slice) { return { ...state, ...slice }; }
+
+
+// ── where a player has to be for an action ───────────────────────────────────────────────────────────────────────────────────────
+// The server does not see the island, but it knows where the named areas are (zoneLayoutFor) and which part lies in which area (partAt), and it knows the last position the player
+// reported (server.js, from the position messages). For the actions tied to one of those places it checks that the player is in the neighbourhood: within ZONE_REACH metres of the
+// centre of the area (the pads are 12-17 m, so this is generous), or inside the right cave. Anything the server cannot place (loose pickups, trees, huts) is not checked here.
+const ZONE_REACH = 80;
+function zoneCentre(state, area) {
+  const d0 = (B.zones.maps[state.map] || {})[area]; if (!d0) return null;
+  const lay = state.layout && state.layout[area], a = (lay ? lay.a : d0.a) * Math.PI / 180, r = lay ? lay.r : d0.r, S = mapScale(state.map);
+  return { x: Math.cos(a) * r * S, z: Math.sin(a) * r * S, reach: ZONE_REACH + (d0.pad || B.zones.pad.radius) };
+}
+export function partArea(state, idx) { // which area (or cave) the vehicle part with this index lies in: { area } or { cave }
+  const base = B.parts[idx] && B.parts[idx].name; if (!base) return null;
+  for (const k in B.caves.parts) if (B.caves.parts[k] === base) return { cave: k };
+  const at = state.partAt || {}; for (const area in at) if (at[area] === base) return { area };
+  for (const area in B.zones.parts) if (B.zones.parts[area] === base && (B.zones.maps[state.map] || {})[area] && !(B.zones.movableParts[state.map] || { areas: [] }).areas.includes(area)) return { area };
+  for (const area in B.zones.parts) if (B.zones.parts[area] === base && (B.zones.maps[state.map] || {})[area]) return { area }; // (no seed: the original arrangement)
+  return null;
+}
+export function presenceNeeded(action) { // do these actions need to know where the player is?
+  const t = action.type, id = typeof action.id === "string" ? action.id : "";
+  return t === "find_artifact" || t === "find_fuel" || t === "cave_loot" || t === "open_sealed" || t === "zombie_event" || t === "solve_code" || (t === "hut_supplies" && /^(loc-[a-z]+|c[1-4]-.*|cave[1-4]-.*)$/.test(id));
+}
+export function presenceError(state, action, here) { // here = { x, z, c } (c: the cave they are in, "" outside) → an error text, or null when it is fine
+  const inCave = !!here.c, near = (area) => { const z = zoneCentre(state, area); return !z || (!inCave && Math.hypot(here.x - z.x, here.z - z.z) <= z.reach); };
+  const caveOf = (id) => { const m = /^c(?:ave)?([1-4])-/.exec(id); return m ? "cave" + m[1] : null; };
+  switch (action.type) {
+    case "find_artifact": { const m = /^part-([0-9]+)$/.exec(action.id || ""); const w = m && partArea(state, +m[1]); if (!w) return null; return w.cave ? (here.c === w.cave ? null : "too far") : near(w.area) ? null : "too far"; }
+    case "hut_supplies": { const id = action.id || "", m = /^loc-([a-z]+)$/.exec(id), cv = caveOf(id); if (m) return near(m[1]) ? null : "too far"; if (cv) return here.c === cv ? null : "too far"; return null; }
+    case "cave_loot": { const cv = caveOf(action.id || ""); return inCave && (!cv || here.c === cv) ? null : "too far"; }
+    case "find_fuel": return inCave ? null : "too far";
+    case "open_sealed": case "zombie_event": return near(action.site === "hidden" ? "hidden" : "sealed") ? null : "too far";
+    case "solve_code": return near(state.map === "ruins" ? "library" : "station") ? null : "too far";
+    default: return null;
+  }
+}

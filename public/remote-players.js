@@ -7,7 +7,7 @@
 //   * a player in a different place (c: the cave they are in, "" = outside) is not drawn, their coordinates would be far away.
 import * as THREE from "three";
 
-const DELAY = 0.12, SNAP = 12, KEEP = 24, STALE = 6; // seconds behind / metres / snapshots kept / seconds without news before the avatar is hidden
+const DELAY = 0.18, EXTRAP = 0.25, SMOOTH = 14, SNAP = 12, KEEP = 24, STALE = 6; // seconds behind / seconds it may carry on past the newest news / how fast the drawn avatar follows its target / metres / snapshots kept / seconds without news before the avatar is hidden
 
 function nameTag(text) {
   const cv = document.createElement("canvas"); cv.width = 256; cv.height = 64;
@@ -19,8 +19,8 @@ function nameTag(text) {
   return sp;
 }
 
-export function createRemotePlayers({ scene, SkeletonUtils, getTemplate }) {
-  const peers = new Map();
+export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, gearKit }) {
+  const peers = new Map(), pool = {}; // pool: avatars built ahead of time (prebuild), so the first sight of the other player does not stall a frame
 
   function buildModel(ch) { // → { group, mixer, acts } or null while the character file has not arrived
     const tpl = getTemplate(ch);
@@ -36,14 +36,16 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate }) {
     acts.run = tpl.acts.run ? mixer.clipAction(tpl.acts.run.getClip()) : null; // (the girl without a run clip: a fast walk)
     for (const k in acts) if (acts[k]) { acts[k].play(); acts[k].enabled = k === "idle"; }
     acts.idle.time = tpl.acts.idle.time; acts.idle.paused = true; // idle = the walk frozen at its legs-together frame (the same trick as the local player)
+    mixer.update(0); // (posed at idle now: the rucksack below is placed against the shoulder blades of that pose, as it is on the local player)
+    let gear = null; try { gear = gearKit ? gearKit(clone, group, ch) : null; } catch { gear = null; } // the rucksack, the weapons, the torch: what the other player carries
     group.updateMatrixWorld(true);
     const top = new THREE.Box3().setFromObject(clone).max.y; // (the name floats a little above the head, whatever size the model has)
     const tag = nameTag("Friend"); tag.position.set(0, (top > 0 ? top : 1) * 1.25, 0); group.add(tag);
-    return { group, mixer, acts, state: "idle", tag };
+    return { group, mixer, acts, state: "idle", tag, gear, body: clone };
   }
 
   function dispose(p) {
-    if (p.model) { scene.remove(p.model.group); p.model.mixer.stopAllAction(); p.model.tag.material.map.dispose(); p.model.tag.material.dispose(); p.model = null; }
+    if (p.model) { if (p.model.gear) p.model.gear.dispose(); scene.remove(p.model.group); p.model.mixer.stopAllAction(); p.model.tag.material.map.dispose(); p.model.tag.material.dispose(); p.model = null; }
   }
 
   function onPeer(msg) {
@@ -55,38 +57,75 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate }) {
     p.snaps.push({ t, x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw });
     if (p.snaps.length > KEEP) p.snaps.shift();
     p.c = msg.c || ""; p.a = msg.a; p.sp = msg.sp; p.lastAt = t;
+    p.carry = { g: msg.g | 0, h: msg.h | 0, t: msg.t | 0, f: msg.f | 0 }; p.act = msg.act | 0; // act: 0 none, 1 gather, 2 search / pick up, 3 dig, 4 eat / drink
   }
   function onLeft(id) { const p = peers.get(id); if (p) { dispose(p); peers.delete(id); } }
-  function clear() { for (const p of peers.values()) dispose(p); peers.clear(); }
+  function clear() { for (const p of peers.values()) dispose(p); peers.clear(); for (const k in pool) { const m = pool[k]; if (m.gear) m.gear.dispose(); m.mixer.stopAllAction(); m.tag.material.map.dispose(); m.tag.material.dispose(); delete pool[k]; } }
+  function prebuild(ch) { // build the avatar of that castaway now (behind the loading screen); false while its model file has not arrived
+    if (pool[ch]) return true; const m = buildModel(ch); if (!m) return false; m.group.visible = false; pool[ch] = m; return true;
+  }
+  const takeModel = (ch) => { const m = pool[ch]; if (m) { delete pool[ch]; return m; } return buildModel(ch); };
 
   const shortest = (a, b) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; else if (d < -Math.PI) d += Math.PI * 2; return d; };
-  function update(dt, here) { // here: where the local player is ("" outside, or the cave they are in)
-    const now = performance.now() / 1000, tt = now - DELAY;
+  const tgt = { x: 0, y: 0, z: 0, yaw: 0 };
+  function update(dt, here, viewer) { // here: where the local player is ("" outside, or the cave they are in); viewer: their position (the avatar of a far friend is drawn more cheaply on a phone)
+    const now = performance.now() / 1000, tt = now - DELAY, sm = 1 - Math.exp(-SMOOTH * Math.min(dt, 0.1));
     for (const p of peers.values()) {
       const S = p.snaps; if (!S.length) continue;
-      if (!p.model) { p.model = buildModel(p.ch); if (!p.model) continue; scene.add(p.model.group); p.model.group.visible = false; }
+      if (!p.model) { p.model = takeModel(p.ch); if (!p.model) continue; scene.add(p.model.group); p.model.group.visible = false; }
       const M = p.model, show = p.c === here && now - p.lastAt < STALE;
-      if (M.group.visible !== show) M.group.visible = show;
+      if (M.group.visible !== show) { M.group.visible = show; if (!show) p.disp = null; }
       if (!show) continue;
-      let a = S[0], b = S[0];
-      if (tt >= S[S.length - 1].t) a = b = S[S.length - 1]; // no newer news yet: stay on the latest position
-      else if (tt > S[0].t) for (let i = 0; i < S.length - 1; i++) if (S[i].t <= tt && tt <= S[i + 1].t) { a = S[i]; b = S[i + 1]; break; }
-      const k = b.t > a.t ? Math.min(1, Math.max(0, (tt - a.t) / (b.t - a.t))) : 1;
-      M.group.position.set(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k);
-      M.group.rotation.y = a.yaw + shortest(a.yaw, b.yaw) * k;
+      // where the avatar should be: between the two news items around "now minus DELAY"; when the news is late it carries on at the last speed for a moment (a late packet must not freeze it)
+      const last = S[S.length - 1];
+      if (tt <= S[0].t) { tgt.x = S[0].x; tgt.y = S[0].y; tgt.z = S[0].z; tgt.yaw = S[0].yaw; }
+      else if (tt >= last.t) {
+        tgt.x = last.x; tgt.y = last.y; tgt.z = last.z; tgt.yaw = last.yaw;
+        const prev = S.length > 1 ? S[S.length - 2] : null;
+        if (prev && last.t > prev.t) {
+          const over = Math.min(tt - last.t, EXTRAP), f = over * (1 - 0.5 * over / EXTRAP), dtn = last.t - prev.t; let vx = (last.x - prev.x) / dtn, vz = (last.z - prev.z) / dtn, vy = (last.y - prev.y) / dtn; const sp = Math.hypot(vx, vz);
+          if (sp > 14) { vx *= 14 / sp; vz *= 14 / sp; } // (never run off after a jump)
+          tgt.x += vx * f; tgt.z += vz * f; tgt.y += Math.max(-3, Math.min(3, vy)) * f;
+        }
+      } else {
+        for (let i = 0; i < S.length - 1; i++) if (S[i].t <= tt && tt <= S[i + 1].t) {
+          const a = S[i], b = S[i + 1], k = b.t > a.t ? (tt - a.t) / (b.t - a.t) : 1;
+          tgt.x = a.x + (b.x - a.x) * k; tgt.y = a.y + (b.y - a.y) * k; tgt.z = a.z + (b.z - a.z) * k; tgt.yaw = a.yaw + shortest(a.yaw, b.yaw) * k; break;
+        }
+      }
+      // the drawn avatar eases towards that target (a little network jitter never shows); a jump (a teleport, a cave) is shown at once
+      if (!p.disp || Math.hypot(tgt.x - p.disp.x, tgt.z - p.disp.z) > SNAP) p.disp = { x: tgt.x, y: tgt.y, z: tgt.z, yaw: tgt.yaw };
+      else { const d = p.disp; d.x += (tgt.x - d.x) * sm; d.y += (tgt.y - d.y) * sm; d.z += (tgt.z - d.z) * sm; d.yaw += shortest(d.yaw, tgt.yaw) * sm; }
+      M.group.position.set(p.disp.x, p.disp.y, p.disp.z); M.group.rotation.y = p.disp.yaw;
+      if (M.gear && p.carry) M.gear.apply(p.carry); // (only changes when they pick something up, put it away or switch)
+      const far = phone && viewer ? Math.hypot(p.disp.x - viewer.x, p.disp.z - viewer.z) : 0; // (phones only: a friend more than 20 m away is animated every other frame, and 35 m away has no name tag)
+      if (phone && M.tag.visible !== far < 35) M.tag.visible = far < 35;
       // animation: idle / walk / run, cross-faded like the local player's; without a run clip a run is a faster walk
       const sprintFx = p.a === 2 && !M.acts.run, want = sprintFx ? "walk" : p.a === 2 ? "run" : p.a === 1 ? "walk" : "idle";
       if (want !== M.state) { const from = M.acts[M.state], to = M.acts[want]; if (from && to) { to.enabled = true; from.crossFadeTo(to, 0.2, false); } M.state = want; }
       if (M.acts.walk) M.acts.walk.setEffectiveTimeScale(sprintFx ? 1.7 : THREE.MathUtils.clamp(p.sp / 3.6, 0.55, 1.4));
       if (M.acts.run) M.acts.run.setEffectiveTimeScale(THREE.MathUtils.clamp(p.sp / 7, 0.7, 1.25));
-      M.mixer.update(dt);
+      { // short action poses on top of the walk / idle clip: lean to gather, search and dig; a lift of the head to eat; an overhead swing with the hammer (carry.h 4)
+        const ph = performance.now() / 1000, hammer = p.carry && p.carry.h === 4, act = hammer ? 5 : (p.act | 0), b = M.body;
+        let lean = 0, bob = 0;
+        if (act === 1) lean = 0.55 + Math.sin(ph * 7) * 0.08;
+        else if (act === 2) lean = 0.5;
+        else if (act === 3) { lean = 0.5 + Math.sin(ph * 9) * 0.2; bob = Math.abs(Math.sin(ph * 9)) * -0.05; }
+        else if (act === 4) lean = -0.18 + Math.sin(ph * 6) * 0.05;
+        else if (act === 5) lean = -0.35 + (Math.sin(ph * 5) * 0.5 + 0.5) * 0.95;
+        M.lean = (M.lean || 0) + (lean - (M.lean || 0)) * Math.min(1, dt * 12);
+        b.rotation.x = M.lean; b.position.y = bob;
+      }
+      p.accDt = (p.accDt || 0) + dt;
+      if (phone && far > 20 && ((p.fr = (p.fr || 0) + 1) & 1)) continue; // (phones: the skeleton of a far friend is posed every other frame)
+      M.mixer.update(p.accDt); p.accDt = 0;
     }
   }
   function partner() { // where the other player is right now (the newest news, not the smoothed avatar): the minimap, the compass and the big map point at it. c = the cave they are in ("" outside)
     const now = performance.now() / 1000;
-    for (const p of peers.values()) { const l = p.snaps[p.snaps.length - 1]; if (l && now - p.lastAt < STALE * 3) return { id: p.id, x: l.x, y: l.y, z: l.z, c: p.c, ch: p.ch }; }
+    for (const p of peers.values()) { const l = p.snaps[p.snaps.length - 1]; if (l && now - p.lastAt < STALE * 3) return { id: p.id, x: l.x, y: l.y, z: l.z, c: p.c, ch: p.ch, a: p.a | 0, sp: +p.sp || 0, t: p.carry ? p.carry.t : 0, f: p.carry ? p.carry.f : 0, act: p.act | 0, h: p.carry ? p.carry.h : 0 }; }
     return null;
   }
-  const debug = () => [...peers.values()].map((p) => { const m = p.model, l = p.snaps[p.snaps.length - 1] || {}; return { id: p.id, ch: p.ch, c: p.c, built: !!m, visible: !!(m && m.group.visible), state: m && m.state, size: m && (() => { const b = new THREE.Box3().setFromObject(m.group), v = new THREE.Vector3(); b.getSize(v); let meshes = 0, vis = 0; m.group.traverse((o) => { if (o.isMesh) { meshes++; if (o.visible) vis++; } }); return { h: +v.y.toFixed(3), w: +v.x.toFixed(3), meshes, vis, scale: +m.group.children[0].scale.x.toFixed(4) }; })(), shown: m && [+m.group.position.x.toFixed(2), +m.group.position.y.toFixed(2), +m.group.position.z.toFixed(2)], latest: [l.x, l.y, l.z], snaps: p.snaps.length }; });
-  return { onPeer, onLeft, update, clear, partner, count: () => peers.size, debug };
+  const debug = () => [...peers.values()].map((p) => { const m = p.model, l = p.snaps[p.snaps.length - 1] || {}; return { id: p.id, ch: p.ch, c: p.c, built: !!m, visible: !!(m && m.group.visible), state: m && m.state, size: m && (() => { const b = new THREE.Box3().setFromObject(m.group), v = new THREE.Vector3(); b.getSize(v); let meshes = 0, vis = 0; m.group.traverse((o) => { if (o.isMesh) { meshes++; if (o.visible) vis++; } }); return { h: +v.y.toFixed(3), w: +v.x.toFixed(3), meshes, vis, scale: +m.group.children[0].scale.x.toFixed(4) }; })(), gear: m && m.gear && m.gear.state(), shown: m && [+m.group.position.x.toFixed(2), +m.group.position.y.toFixed(2), +m.group.position.z.toFixed(2)], latest: [l.x, l.y, l.z], snaps: p.snaps.length }; });
+  return { onPeer, onLeft, update, clear, prebuild, partner, count: () => peers.size, debug };
 }

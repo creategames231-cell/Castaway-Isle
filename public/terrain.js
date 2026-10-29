@@ -1379,7 +1379,7 @@ export function installPolish(ctx) {
   function setQuality(name, noSave) { // noSave: the automatic step-down for a slow frame rate must not become the saved choice
     if (PHONE) name = "low"; // phones stay on the light preset, even if another saved setting or caller asks for more detail
     const L = LEVELS[name] || LEVELS.medium; current = name = LEVELS[name] ? name : "medium"; qLevelName = name;
-    const pr = Math.min(window.devicePixelRatio || 1, PHONE ? Math.min(L.pr, 1) : L.pr); // phones: render at 1x (a 3x screen would draw 9x the pixels)
+    const pr = Math.min(window.devicePixelRatio || 1, PHONE ? Math.min(L.pr, 1) * (ctx.scale ? ctx.scale() : 1) : L.pr); // phones: render at 1x or less (a 3x screen would draw 9x the pixels); ctx.scale: a weak phone, or one that is still slow, draws fewer pixels still
     renderer.setPixelRatio(pr); composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight);
     const wasShadow = renderer.shadowMap.enabled;
     const shadowSize = PHONE ? Math.min(L.shadow, 512) : L.shadow;
@@ -2487,7 +2487,7 @@ export function placeHuts() {
         e.onTake = () => { if (TL.lootGate({ type: "hut_supplies", id: hut.id })) return false; TL.send({ type: "action", action: { type: "hut_supplies", id: hut.id } }); TL.pushToast(HC.text.supplyTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 }); };
       } else if (pk.what === "ammo") {
         e.label = HC.text.ammoLabel;
-        e.onTake = () => { TL.send({ type: "action", action: { type: "pickup_ammo", amount: HC.cacheAmmo } }); TL.pushToast(HC.text.ammoTaken, true); };
+        e.onTake = () => { TL.send({ type: "action", action: { type: "pickup_ammo", id: hut.id + "-ammo" } }); TL.pushToast(HC.text.ammoTaken, true); };
       } else {
         e.label = HC.text.noteLabel;
         e.onTake = () => { revealSpade(); TL.pushToast(HC.text.noteRead, true); TL.playTone({ freq: 300, type: "sine", duration: 0.35, gain: 0.2, slideTo: 520 }); };
@@ -3299,7 +3299,8 @@ function buildLumber(K, P, s) { // abandoned lumber camp: the hunter's cabin key
   for (const [x, z, w, d] of [[-6, -3, 3.8, 2], [-6.6, 1.2, 3.8, 1.8], [5.5, -5, 3.8, 1.8]]) solidAt(s, x, z, w, d); // the log piles
   entryAt(s, 3.9, 4.5, 1.0, LT.keyLabel, () => { if (hasItem("key-cabin")) { TLZ.pushToast(LT.crateEmpty, true); return false; } collect("key-cabin"); TLZ.pushToast(LT.keyTaken, true); TLZ.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 700 }); return false; });
   noteEntry(s, 3.0, 4.9, 1.0, "n-lumber"); crateEntry(s, -3.6, 5.2, 0.7, "loc-lumber");
-  breakerItem(K, s, -0.9, 2.9); // the Heavy Rock Breaker that opens the sealed cave
+  breakerItem(K, s, -0.9, 2.9, 0); // the Heavy Rock Breaker that opens the sealed cave
+  if (TLZ.G.seats && TLZ.G.seats.length > 1 && !TLZ.G.spectator) breakerItem(K, s, 5.0, 4.6, 1); // two players: a second hammer a few steps away, on the ground beside the workbench with the red toolbox, one for each
 }
 function buildStation(K, P, s) { // overgrown research station: a code-locked locker with the Toolkit, a desk with notes
   const { THREE, box, cyl, plane } = K, g = new THREE.Group(), R = mkRand(103), wall = K.mat(0x7d8479, 0.95), roof = K.mat(0x4b5446, 0.95), moss = K.mat(P.moss, 1), vine = K.mat(0x3f6a2e, 1, 0, { side: THREE.DoubleSide }), led = K.basic(0x38ff7a), dark = K.mat(0x2a2d2f, 0.6, 0.4);
@@ -3481,7 +3482,7 @@ function buildCaravan(K, P, s) { // wrecked caravan, far out: a broken wagon, to
 // at a time, top boulders first; stepping away pauses it. Each boulder that falls stops blocking (ZN.solids), and when the last one is down the mouth is open, the
 // server remembers it (open_sealed) and client.js is told (TLZ.sealed.opened) so the zombies can come out. client.js provides TLZ.sealed: strike / fall / opened / restore.
 const SCS = {}; // site key ("sealed", "hidden") -> its state
-let breakerGroup = null, breakerEntry = null;
+const breakers = []; // the Heavy Rock Breaker(s) lying at the lumber camp: one in a one-player game, two in a two-player game (each hammer can be taken once; { g: group, entry, slot })
 const siteKeys = { sealed: { open: "sealedOpen", event: "zombieEvent" }, hidden: { open: "hiddenOpen", event: "hiddenEvent" } };
 function lumpyBoulder(THREE) {
   const geo = new THREE.IcosahedronGeometry(1, 2), p = geo.attributes.position;
@@ -3599,6 +3600,7 @@ function buildSealedSite(K, P, s, key) {
   // where things are in the world (client.js uses it for the dust, the shaking, and to let the zombies out)
   const ox = Math.sin(s.yaw), oz = Math.cos(s.yaw);
   site.info = { key, s, outX: ox, outZ: oz, mouth: { x: s.x, z: s.z, h: s.h } };
+  if (TLZ.sealed && TLZ.sealed.known) TLZ.sealed.known(site.info); // (client.js keeps it: the zombies of the other player's game are built from it)
   // the interaction spot in front of the boulders: examine / break / enter, depending on what is true now
   const hasBreaker = () => !!TLZ.G.hasBreaker;
   site.entry = entryAt(s, 0, 3.6, 1.0,
@@ -3622,13 +3624,22 @@ function buildCliffMouth(K, P, x, z, h, outX, outZ) { // the Deep cave: the same
   ZN.entrances.push({ key: "cliffs", x, z, h, outX, outZ, big: true });
   ZN.anims.push((t) => { fc.vines.forEach((v, i) => { v.rotation.z = Math.sin(t * 0.8 + i * 1.3) * 0.05; }); });
 }
-function strikeSealed(site, t) { // one blow of the Heavy Rock Breaker: shake the next boulder, dust, then it tumbles away
+function strikeSealed(site, t, remote) { // one blow of the Heavy Rock Breaker: shake the next boulder, dust, then it tumbles away (remote: the other player's blow, shown here too)
   const k = site.order[site.struck]; if (k === undefined) return;
   const b = site.boulders[k], last = site.struck === site.order.length - 1, w = sealedWorld(site, b.lx, b.ly, b.lz);
   b.alive = false; b.fall = { at: t + 0.32, vx: (Math.random() - 0.5) * 1.2, vy: 1.6, vz: 2.4 + Math.random() * 1.4, spin: (Math.random() - 0.5) * 4, bounced: 0, done: false };
   site.struck++; site.nextAt = t + Math.max(0.1, BALANCE.sealedCave.strikeSecs - BALANCE.sealedCave.impactSecs); // (the next swing starts now-ish: swing + recover = strikeSecs)
-  if (TLZ.sealed) TLZ.sealed.strike(w, last);
-  if (last) { site.work = false; site.state = "open"; TLZ.send({ type: "action", action: { type: "open_sealed", site: site.key } }); site.finishing = true; } // the cave only answers once the last boulder has finished falling (sealedTick)
+  if (TLZ.sealed) TLZ.sealed.strike(w, last, !!remote);
+  if (!remote && TLZ.evt) TLZ.evt("sst", { s: site.key, n: site.struck }); // the other player sees the same stone come down
+  if (last) {
+    site.work = false; site.swingAt = 0; site.state = "open"; site.remoteLast = !!remote;
+    if (!remote) TLZ.send({ type: "action", action: { type: "open_sealed", site: site.key } }); else if (TLZ.sealed) TLZ.sealed.stop(); // (their blow: they told the server, and my hammer, if it was up, comes down)
+    site.finishing = true; // the cave only answers once the last boulder has finished falling (sealedTick)
+  }
+}
+export function sealedRemoteStrike(key, n) { // the other player brought down stones: bring down the same ones here (a blow that was already shown is ignored)
+  const site = SCS[key]; if (!site || !site.info || !(n > 0)) return;
+  while (site.struck < n && site.state === "sealed" && site.struck < site.order.length) strikeSealed(site, site.lastT || 0, true);
 }
 function sealedTick(site, t) {
   if (!site.info) return;
@@ -3636,9 +3647,19 @@ function sealedTick(site, t) {
   const v = TLZ.G.view, C = BALANCE.sealedCave, K = siteKeys[site.key];
   if (v && !site.synced) { // a saved game: the boulders are already gone
     site.synced = true;
-    if (v[K.open] && site.state === "sealed") { for (const b of site.boulders) { b.alive = false; b.mesh.visible = false; } site.state = "open"; site.work = false; if (TLZ.sealed) TLZ.sealed.restore(site.info, !!v[K.event]); }
+    if (v[K.open] && site.state === "sealed") { for (const b of site.boulders) { b.alive = false; b.mesh.visible = false; } site.state = "open"; site.work = false; if (TLZ.sealed) TLZ.sealed.restore(site.info, !!v[K.event], false); }
+  } else if (v && v[K.open] && site.state === "sealed") { // the other player opened it and their blows did not reach us in time (a lost message, a late join): after a few seconds it is simply open here too
+    site.openSeenAt = site.openSeenAt || t;
+    if (t - site.openSeenAt > 4) { for (const b of site.boulders) { b.alive = false; b.mesh.visible = false; } site.state = "open"; site.work = false; site.swingAt = 0; if (TLZ.sealed) TLZ.sealed.restore(site.info, !!v[K.event], true); }
   }
-  if (v && v.hasBreaker && breakerGroup && breakerGroup.visible) { breakerGroup.visible = false; if (breakerEntry) breakerEntry.taken = true; } // the tool is yours already (a saved game)
+  if (v && breakers.length) { // a hammer that somebody has taken is gone for both players; once I hold one, the other hammer stays on the ground for my friend (no prompt for me)
+    const gone = v.brkTaken || [];
+    for (const b of breakers) {
+      if (breakers.length === 1) { if (v.hasBreaker && b.g.visible) { b.g.visible = false; if (b.entry) b.entry.taken = true; } continue; } // (the tool is yours already: a saved game)
+      if (gone.includes(b.slot) && b.g.visible) b.g.visible = false;
+      if (b.entry) b.entry.taken = gone.includes(b.slot) || !!v.hasBreaker;
+    }
+  }
   if (site.work && TLZ.player) { // breaking: one blow every strikeSecs while you stay within reach. Each blow is a real swing: the hammer goes up, and comes down on the stone impactSecs later
     const m = site.info.mouth, d = Math.hypot(TLZ.player.position.x - m.x, TLZ.player.position.z - m.z);
     if (d > C.reach + 3) { site.work = false; site.swingAt = 0; TLZ.pushToast(scText().paused, true); if (TLZ.sealed) TLZ.sealed.stop(); }
@@ -3659,22 +3680,25 @@ function sealedTick(site, t) {
     if (rest > 2.1) { const k = Math.max(0, 1 - (rest - 2.1) / 0.5); b.mesh.scale.copy(b.s0).multiplyScalar(k); if (k <= 0) { f.done = true; b.mesh.visible = false; } }
   }
   if (site.finishing && !site.finishAt && site.boulders.every((b) => !b.fall || b.fall.done)) site.finishAt = t + 0.5; // every boulder is down and out of the way: a short beat, then the cave answers
-  if (site.finishAt && t >= site.finishAt) { site.finishAt = 0; site.finishing = false; if (TLZ.sealed) TLZ.sealed.opened(site.info, !(TLZ.G.view && TLZ.G.view[K.event])); }
+  if (site.finishAt && t >= site.finishAt) { site.finishAt = 0; site.finishing = false; if (TLZ.sealed) TLZ.sealed.opened(site.info, !(TLZ.G.view && TLZ.G.view[K.event]), !!site.remoteLast); }
 }
 // The Heavy Rock Breaker: lies by the stump in the lumber camp (built from buildLumber). The server keeps it (take_gear), like the spade.
-function breakerItem(K, s, lx, lz) {
+function breakerItem(K, s, lx, lz, slot) {
   const { THREE, box, cyl } = K, g = new THREE.Group(), steel = K.mat(0x8b9094, 0.35, 0.75), wood = K.mat(0x6b4a2b, 0.9), dk = K.mat(0x3a3d40, 0.5, 0.6);
   cyl(g, 0.045, 0.05, 1.35, wood, 0, 0.1, 0, 0, 0, Math.PI / 2, 7);                    // the handle, lying on the ground
   box(g, 0.34, 0.3, 0.3, steel, 0.62, 0.22, 0); box(g, 0.1, 0.34, 0.34, dk, 0.82, 0.22, 0); box(g, 0.14, 0.1, 0.3, steel, 0.5, 0.42, 0); // the heavy head and a wedge
   box(g, 0.05, 0.05, 0.1, K.basic(0xffb04a), -0.6, 0.15, 0.06);                         // a spot of orange paint at the grip end
-  const p = worldAt(s, lx, lz); g.position.set(p.x, TLZ.islandHeight(p.x, p.z), p.z); g.rotation.y = s.yaw + 0.6; g.updateMatrixWorld(true);
-  TLZ.scene.add(g); TLZ.decor.push(g); ZN.groups.push(g); breakerGroup = g;
-  const T = scText();
-  breakerEntry = entryAt(s, lx, lz, 0.5, T.breakerLabel, () => {
+  const p = worldAt(s, lx, lz); g.position.set(p.x, TLZ.islandHeight(p.x, p.z), p.z); g.rotation.y = s.yaw + 0.6 + slot * 1.4; g.updateMatrixWorld(true);
+  TLZ.scene.add(g); TLZ.decor.push(g); ZN.groups.push(g);
+  const T = scText(), rec = { g, entry: null, slot };
+  rec.entry = entryAt(s, lx, lz, 0.5, T.breakerLabel, () => {
     if (TLZ.G.hasBreaker) return false;
-    TLZ.send({ type: "action", action: { type: "take_gear", item: "breaker" } }); g.visible = false;
+    const two = TLZ.G.seats && TLZ.G.seats.length > 1;
+    if (two && (((TLZ.G.view && TLZ.G.view.brkTaken) || []).includes(slot))) { TLZ.pushToast("Your friend already took this one", true); return false; }
+    TLZ.send({ type: "action", action: two ? { type: "take_gear", item: "breaker", slot } : { type: "take_gear", item: "breaker" } }); g.visible = false;
     TLZ.pushToast(T.breakerTaken, true);
   });
+  breakers.push(rec);
   if (TLZ.addPickupBeam) TLZ.addPickupBeam(g, 0xffb04a, true);
 }
 
@@ -3685,7 +3709,7 @@ export function resetZones() {
   ZN.groups.length = 0;
   for (const g of ZN.res.geo) g.dispose(); for (const m of ZN.res.mat) m.dispose();
   ZN.res.geo.length = 0; ZN.res.mat.length = 0; ZN.entrances.length = 0; ZN.gates = {}; ZN.anims = []; ZN.solids = []; ZN.lookoutTop = null;
-  for (const k in SCS) delete SCS[k]; breakerGroup = null; breakerEntry = null; ZN.caveStone = null; ZN.hillMat = null;
+  for (const k in SCS) delete SCS[k]; breakers.length = 0; ZN.caveStone = null; ZN.hillMat = null;
 }
 
 export function buildZones(mapId) {

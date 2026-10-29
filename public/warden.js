@@ -9,7 +9,7 @@
 import * as THREE_NS from "three";
 import { BALANCE, wardenStageFor } from "/balance.js";
 import { ZN, solidAtPoint, solidBetween } from "/terrain.js";
-import { CAVE, doorInfo, shakeDoor, setDoorGlow, breakDoor, caveDust } from "/caves.js";
+import { CAVE, doorInfo, shakeDoor, setDoorGlow, breakDoor, caveDust, cavePoint } from "/caves.js";
 import { GLTFLoader } from "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js";
 import { createHealthBar } from "/healthbar.js";
@@ -76,10 +76,9 @@ export function initWarden(ctx) {
 
 export function resetWarden() {
   if (C && S.bane) {
-    C.scene.remove(S.bane.mesh);
-    const j = C.ammoBoxes.indexOf(S.bane); if (j !== -1) C.ammoBoxes.splice(j, 1);
-    for (const g of S.baneRes.geo) g.dispose();
-    for (const m of S.baneRes.mat) m.dispose();
+    for (const b of [S.bane, S.bane2]) { if (!b) continue; C.scene.remove(b.mesh); const j = C.ammoBoxes.indexOf(b); if (j !== -1) C.ammoBoxes.splice(j, 1); }
+    for (const R of S.baneRess || [S.baneRes]) { for (const g of R.geo) g.dispose(); for (const m of R.mat) m.dispose(); }
+    S.baneRess = null; S.bane2 = null;
   }
   if (C) { C.G.hasBane = false; if (C.G.weapon === "bane") C.G.weapon = "gun"; C.G.wardenFear = 0; C.G.wardenAtmos = 0; C.G.shakeW = false; }
   if (C) for (const f of S.flares) { C.scene.remove(f.sp); f.sp.material.dispose(); }
@@ -436,13 +435,14 @@ function buildBane(THREE) {
   g.userData.pickupGem = gem; g.userData.pickupBeam = beam; // client animatePickupBeam() bobs / pulses them once revealed
   return { group: g, geo, mat };
 }
+const worldRng = (salt) => rng(((C.G.worldSeed | 0) ^ salt) | 0); // the same dice on both computers of a shared game (the world seed is the same)
 function findBaneSite() {
-  const B = W.bane, H = C.islandHeight, T = W.territory;
+  const B = W.bane, H = C.islandHeight, T = W.territory, rnd = worldRng(0x1b3a7c5);
   const far = (x, z, p, d) => !p || Math.hypot(x - p.x, z - p.z) >= d;
   const exit = C.boatSpot ? C.boatSpot.pos : null;
   for (let level = 0; level < 2; level++) {
     for (let i = 0; i < B.tries / 2; i++) {
-      const a = Math.random() * Math.PI * 2, r = (15 + Math.random() * 43) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const a = rnd() * Math.PI * 2, r = (15 + rnd() * 43) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (H(x, z) < T.minLandHeight) continue;
       if (Math.hypot(x - T.spawnX, z - T.spawnZ) < B.minFromSpawn) continue;
       if (level === 0) {
@@ -458,26 +458,40 @@ function findBaneSite() {
   }
   return null;
 }
+// The Bane lies in ONE fixed place, the same in every game, one player or two: deep in the Hidden cave (the small cave behind the boulders; it takes the Heavy Rock Breaker to get in), in its north chamber.
+const BANE_SPOT = { cave: "cave1", cell: [14, 3], entrance: "hidden", cell2: [17, 6] }; // (two players: a second Bane lies a little way off at cell2, one for each of them)
+function baneInCave(slot = 0) { // → { x, z, mark } or null when this map has no Hidden cave (then it lies out in the open, as before)
+  const p = cavePoint(BANE_SPOT.cave, slot ? BANE_SPOT.cell2 : BANE_SPOT.cell), en = ZN.entrances.find((e) => e.key === BANE_SPOT.entrance);
+  return p && en ? { x: p.x, z: p.z, mark: { x: en.x + en.outX * 3, z: en.z + en.outZ * 3 } } : null; // (mark: where the map points once the hunt has started: the mouth of that cave)
+}
 function spawnBane() {
   S.baneTried = true;
-  const site = findBaneSite(); if (!site) return;
-  const R = buildBane(C.THREE), h = C.islandHeight(site.x, site.z);
+  spawnBaneAt(0);
+  if (S.bane && S.bane.inCave && C.G.seats && C.G.seats.length > 1 && !C.G.spectator) { const first = S.bane; spawnBaneAt(1); S.bane2 = S.bane; S.bane = first; } // two players: two Banes in the Hidden cave
+}
+function spawnBaneAt(slot) {
+  const cave = baneInCave(slot), site = cave || findBaneSite(); if (!site) return;
+  const R = buildBane(C.THREE), h = cave ? 0 : C.islandHeight(site.x, site.z);
   R.group.position.set(site.x, h, site.z); C.scene.add(R.group);
-  S.baneRes = R;
-  S.bane = { mesh: R.group, pos: new C.THREE.Vector3(site.x, h, site.z), taken: false, hidden: true, isBane: true, carry: "weapon", carryKey: "bane", label: W.bane.label, onTake: takeBane };
+  if (cave) { const bm = R.group.userData.pickupBeam; bm.scale.y = 0.4; bm.position.y = 1.4; R.group.visible = false; } // (a shorter beam under the cave roof; it is drawn only while you are in that cave)
+  (S.baneRess || (S.baneRess = [])).push(R); S.baneRes = R;
+  S.bane = { mesh: R.group, pos: new C.THREE.Vector3(site.x, h, site.z), markAt: cave ? cave.mark : null, inCave: cave ? BANE_SPOT.cave : null, slot, taken: false, hidden: true, isBane: true, carry: "weapon", carryKey: "bane", label: W.bane.label, onTake: () => takeBane(slot) };
   C.ammoBoxes.push(S.bane); // existing pickup / prompt code handles it; hidden:true keeps it off the minimap until the hunt starts
-  if (C.G.view && C.G.view.hasBane) { // after a refresh the server still says you carry it: it is not lying out there again
+  const owners = (C.G.view && C.G.view.baneTaken) || {};
+  if (C.G.view && C.G.view.hasBane && (owners[slot] ? owners[slot] === C.G.you : slot === 0)) { // after a refresh the server still says you carry it: it is not lying out there again
     S.bane.taken = true; C.softHide(R.group); (C.G.carried || (C.G.carried = {})).bane = { mesh: R.group, dy: 0, item: S.bane };
   }
 }
-function takeBane() {
-  C.send({ type: "action", action: { type: "take_gear", item: "bane" } }); C.G.weapon = "bane"; // the server keeps it (hasBane); the client mirrors it every frame
+function takeBane(slot) {
+  const two = C.G.seats && C.G.seats.length > 1 && !C.G.spectator;
+  if (two && (((C.G.view && C.G.view.baneTaken) || {})[slot])) { C.pushToast("Your friend already took this one", true); return false; }
+  C.send({ type: "action", action: two ? { type: "take_gear", item: "bane", slot } : { type: "take_gear", item: "bane" } }); C.G.weapon = "bane"; // the server keeps it (hasBane); the client mirrors it every frame
   C.playTone({ freq: 330, type: "triangle", duration: 0.5, gain: 0.3, slideTo: 880 });
   C.pushToast(W.bane.tookText, true);
 }
 function revealBane() {
   if (!S.bane || S.bane.taken || !S.bane.hidden) return;
-  S.bane.hidden = false; S.bane.mesh.userData.pickupBeam.visible = true; S.bane.mesh.userData.pickupGem.visible = true;
+  for (const b of [S.bane, S.bane2]) { if (!b) continue; b.hidden = false; b.mesh.userData.pickupBeam.visible = true; b.mesh.userData.pickupGem.visible = true; }
 }
 
 // called by client.js meleeAttack(): only the Bane hurts the Warden; spear / others just get a message
@@ -487,6 +501,10 @@ export function hitWarden(kind, fx, fz) {
   if (d > W.bane.reach || d < 0.001 || (dx * fx + dz * fz) / d < W.bane.dot) return;
   const now = performance.now();
   if (kind !== "bane") { if (now - S.shrugAt > 2500) { S.shrugAt = now; C.pushToast(W.bane.shrugText, true); } return; }
+  if (C.pair && C.pair.on() && !C.pair.owner()) { // the friend's computer runs the Warden: tell it, and show the blow here at once
+    S.hitAt = now; C.floatText("-" + W.bane.damage, "#9dff4a", rp); C.playTone({ freq: 220, type: "square", duration: 0.1, gain: 0.3, slideTo: 90 });
+    C.pair.evt("wh", { x: +pl.x.toFixed(1), z: +pl.z.toFixed(1) }); return;
+  }
   S.hp = Math.max(0, S.hp - W.bane.damage); S.hitAt = now; S.stagger = now + W.bane.staggerMs; C.send({ type: "action", action: { type: "warden_hit" } }); // the server keeps its hp / death, so a refresh does not heal it
   C.floatText("-" + W.bane.damage, "#9dff4a", rp);
   C.playTone({ freq: 220, type: "square", duration: 0.1, gain: 0.3, slideTo: 90 });
@@ -494,6 +512,20 @@ export function hitWarden(kind, fx, fz) {
   if (!S.hunting) startHunt();
   if (S.state === PATROL || S.state === ALERT || S.state === WINDUP || S.state === SEARCH || S.state === CHECK || S.state === POUND) { shakeTent(S.poundSpot, false); S.known = { x: C.player.position.x, z: C.player.position.z, t: now }; S.seenAt = now; enter(STALK, now); } // a hit wakes it / breaks its attack
   S.nextAttackAt = Math.max(S.nextAttackAt, now + W.bane.rearmGraceMs);
+}
+export function friendHitWarden(x, z) { // (the computer that runs the Warden) the friend hit it with the Bane
+  if (!C || !S.built || S.state === DEAD || !(x === x) || !(z === z)) return;
+  const now = performance.now(), rp = S.root.position;
+  S.hp = Math.max(0, S.hp - W.bane.damage); S.hitAt = now; S.stagger = now + W.bane.staggerMs; C.send({ type: "action", action: { type: "warden_hit" } });
+  C.floatText("-" + W.bane.damage, "#9dff4a", rp);
+  if (S.hp <= 0) { die(now); return; }
+  if (!S.hunting) startHunt();
+  if (S.state === PATROL || S.state === ALERT || S.state === WINDUP || S.state === SEARCH || S.state === CHECK || S.state === POUND) { shakeTent(S.poundSpot, false); S.known = { x, z, t: now }; S.seenAt = now; enter(STALK, now); }
+  S.nextAttackAt = Math.max(S.nextAttackAt, now + W.bane.rearmGraceMs);
+}
+export function friendTookCache() { // (the computer that runs the Warden) the friend opened the cache: the same enraged chase as when it is opened here
+  if (!C || !S.built || !S.entry || S.entry.taken) return;
+  S.entry.taken = true; C.softHide(S.cache);
 }
 function die(now) {
   if (S.grabbing) { S.grabbing = false; C.endSeize(); } // it lets go: you fall
@@ -512,14 +544,14 @@ function startHunt() { // from now on it chases the player anywhere on land; the
 
 // ── placement: one territory on the far side of the island, near the exit / relics, never on water or inside a shelter ring ──
 function findTerritory() {
-  const T = W.territory, R = T.radius, H = C.islandHeight, pl = C.player;
+  const T = W.territory, R = T.radius, H = C.islandHeight, pl = C.player, rnd = worldRng(0x4d2e9f1);
   const land = (x, z) => H(x, z) >= T.minLandHeight;
   const far = (x, z, p, d) => !p || Math.hypot(x - p.x, z - p.z) >= d;
   const exit = C.boatSpot ? C.boatSpot.pos : null;
   let best = null, bestScore = Infinity;
   for (let level = 0; level < 4 && !best; level++) { // relax items -> relics -> exit standoff -> spawn distance, never the shelter / land rules
     for (let i = 0; i < T.tries / 4; i++) {
-      const a = Math.random() * Math.PI * 2, r = (22 + Math.random() * 36) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const a = rnd() * Math.PI * 2, r = (22 + rnd() * 36) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (!land(x, z)) continue;
       let ring = 0; for (let k = 0; k < T.ringSamples; k++) { const b = (k / T.ringSamples) * Math.PI * 2; if (land(x + Math.cos(b) * R, z + Math.sin(b) * R)) ring++; }
       if (ring < T.ringLandMin) continue;
@@ -570,9 +602,9 @@ function trySpawn() {
   root.position.set(T.cx, H(T.cx, T.cz) + 0.02, T.cz);
   if (rig.boss) root.scale.setScalar(W.body.scaleX); else root.scale.set(W.body.scaleX, W.body.scaleY, W.body.scaleX); // taller and much bulkier (the boss model keeps its own proportions: uniform)
   C.scene.add(root);
-  let ca = Math.random() * Math.PI * 2, cxp = T.cx, czp = T.cz;
+  const crnd = worldRng(0x6a1d3b7); let ca = crnd() * Math.PI * 2, cxp = T.cx, czp = T.cz;
   for (let i = 0; i < 40; i++) { // the cache: inside the territory, a few metres from the Warden, on land
-    const d = W.cache.offsetMin + Math.random() * (W.cache.offsetMax - W.cache.offsetMin);
+    const d = W.cache.offsetMin + crnd() * (W.cache.offsetMax - W.cache.offsetMin);
     ca += 0.7; const x = T.cx + Math.cos(ca) * d, z = T.cz + Math.sin(ca) * d;
     if (H(x, z) >= W.territory.minLandHeight) { cxp = x; czp = z; break; }
   }
@@ -616,7 +648,7 @@ const vol = (distance, range) => clamp01(1 - distance / range);
 function enter(state, now) {
   S.state = state; S.enterAt = now; S.hitDone = false; S.stuck = 0; if (state !== EMERGE) S.emerging = false; if (state !== POUND) S.poundUp = false;
   if (state === WINDUP) S.atk = pickAttack();
-  S.root.userData.windupAt = state === WINDUP ? now : 0; // client.js updateThreat() reads windupAt for the red screen-edge arrow / vignette
+  S.root.userData.windupAt = state === WINDUP && S.tgtLocal !== false ? now : 0; // client.js updateThreat() reads windupAt for the red screen-edge arrow / vignette (not when it is winding up at the friend)
   addToRadar(); // the Warden is on the danger radar (within radar range) whenever it is alive
   const A = W.audio;
   if (state === ALERT) {
@@ -988,11 +1020,74 @@ export function noteNoise(x, z, radius) {
 }
 
 export function updateWarden(dt) {
+  updateWardenCore(dt);
+  sendWardenSnapshot();
+}
+const STATE_LIST = [DEAD, PATROL, ALERT, STALK, WINDUP, STRIKE, COOLDOWN, SEARCH, CHECK, POUND, GUARD, EMERGE, GRAB], ATK_LIST = ["slam", "swipe", "grab"];
+let wsSentAt = 0;
+function sendWardenSnapshot() { // (the computer that runs the Warden → the friend's, ten times a second)
+  if (!C || !C.pair || !C.pair.on() || !C.pair.owner() || !S.built || !C.pair.online()) return;
+  const now = performance.now(); if (now - wsSentAt < 100) return; wsSentAt = now;
+  const rp = S.root.position, fl = (S.moving ? 1 : 0) | (S.hunting ? 2 : 0) | (now < S.stagger ? 4 : 0) | (now - S.hitAt < 140 ? 8 : 0) | (S.tgtLocal === false ? 16 : 0);
+  C.pair.evt("ws", [+rp.x.toFixed(2), +rp.z.toFixed(2), +S.yaw.toFixed(2), STATE_LIST.indexOf(S.state), Math.round(S.hp), fl, +S.curSpeed.toFixed(1), Math.max(0, ATK_LIST.indexOf(S.atk)), +S.gl.toFixed(2), +S.gt.toFixed(2)]);
+}
+export function applyWardenSnapshot(d) { // (the friend's computer → this one) where the Warden is and what it is doing
+  if (!Array.isArray(d) || d.length < 10 || !d.every((n) => typeof n === "number" && n === n)) return;
+  S.net = { x: d[0], z: d[1], yaw: d[2], st: STATE_LIST[d[3]] || PATROL, hp: d[4], fl: d[5], sp: d[6], atk: ATK_LIST[d[7]] || "slam", gl: d[8], gt: d[9], at: performance.now() };
+}
+// The Warden the other computer runs: the same body, gliding to the news, posed from what it is doing; the fear, the heartbeat and the stomps are this player's own.
+function updateWardenPuppet(dt, now) {
+  const n = S.net, G = C.G, v = G.view, pl = C.player, r = S.root, rp = r.position;
+  if (n) {
+    const ex = n.x - rp.x, ez = n.z - rp.z, k = 1 - Math.exp(-14 * dt);
+    if (Math.hypot(ex, ez) > 10) { rp.x = n.x; rp.z = n.z; } else { rp.x += ex * k; rp.z += ez * k; }
+    let d = n.yaw - S.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); S.yaw += d * Math.min(1, dt * 10); r.rotation.y = S.yaw;
+    S.moving = !!(n.fl & 1); S.curSpeed = n.sp; S.atk = n.atk; S.gl = n.gl; S.gt = n.gt; S.hp = n.hp; S.tgtLocal = !!(n.fl & 16); // (16: it is aimed at this player)
+    if ((n.fl & 2) && !S.hunting) startHunt();
+    S.hunting = !!(n.fl & 2);
+    if (n.fl & 4) S.stagger = now + 250;
+    if ((n.fl & 8) && now - S.hitAt > 300) S.hitAt = now;
+    if (n.st !== S.state) {
+      const old = S.state; S.state = n.st; S.enterAt = now; S.hitDone = false; if (n.st !== EMERGE) S.emerging = false; if (n.st !== POUND) S.poundUp = false;
+      S.root.userData.windupAt = n.st === WINDUP && S.tgtLocal ? now : 0; addToRadar();
+      const dMe = Math.hypot(pl.position.x - rp.x, pl.position.z - rp.z), A = W.audio;
+      if (n.st === DEAD && old !== DEAD) {
+        if (S.grabbing) { S.grabbing = false; C.endSeize(); }
+        S.hunting = false; removeFromRadar();
+        C.playTone({ freq: 70, type: "sawtooth", duration: 1.6, gain: 0.35, slideTo: 25 }); C.playNoiseBurst({ duration: 1.2, filterType: "lowpass", freq: 200, q: 0.5, gain: 0.25 }); C.pushToast(W.bane.fallenText, true);
+      } else if (n.st === ALERT && S.tgtLocal) { C.pushToast(W.hintText, true); C.playTone({ freq: 140, type: "sawtooth", duration: 0.7, gain: A.creakGain, slideTo: 90 }); S.beatStage = 0; S.nextBeatAt = now; }
+      else if (n.st === WINDUP && dMe < 40) { C.sfxGrowlAt(S.root, A.growl); C.playTone({ freq: 48, type: "sawtooth", duration: 0.9, gain: 0.3, slideTo: 30 }); }
+      else if (n.st === STRIKE && dMe < 30) { C.playNoiseBurst({ duration: 0.22, filterType: "bandpass", freq: 900, q: 0.7, gain: A.whooshGain }); C.playTone({ freq: 420, type: "sawtooth", duration: 0.2, gain: 0.2, slideTo: 120 }); if (S.tgtLocal) { G.shakeW = false; G.shakeMag = 0.3; G.shakeUntil = now + 420; } }
+    }
+  }
+  rp.y = C.islandHeight(rp.x, rp.z) + 0.02;
+  const dx = pl.position.x - rp.x, dz = pl.position.z - rp.z, dist = Math.hypot(dx, dz), under = !!G.inCave;
+  if (S.moving) { const st = Math.floor(S.phase / Math.PI); if (st !== S.lastStep) { S.lastStep = st; stomp(dist); } }
+  pose(dt, now);
+  if (under || S.state === DEAD) { G.wardenFear = 0; G.shakeW = false; G.wardenAtmos = 0; return; }
+  const inShelter = C.isInShelter();
+  fearFx(now, dist, inShelter); ambientAudio(now, Math.hypot(pl.position.x - S.cx, pl.position.z - S.cz), dist); huntAudio(now, dist);
+  if (S.state !== PATROL && S.state !== GUARD) C.threat(dist);
+}
+function updateWardenCore(dt) {
   if (!C) return;
   const G = C.G, v = G.view;
   if (!v || v.gameOver || v.win || G.menuMode) { if (S.built || S.bane || S.flares.length) resetWarden(); return; } // over / won / menu: everything is torn down
   if (G.paused || G.escaping) return;
   if (!S.baneTried && C.player) spawnBane(); // the hidden weapon exists from the start of a run, so it can be found before the Warden is free
+  if (S.bane && S.bane.inCave) { // (it lies in a cave: only there)
+    const owners = v.baneTaken || {}, two = !!S.bane2;
+    for (const b of [S.bane, S.bane2]) {
+      if (!b) continue;
+      const owner = owners[b.slot], theirs = !!owner && owner !== G.you;
+      if (two) { // two players, two Banes: the one the friend holds is gone here; once I hold one, the other is left lying for the friend (no prompt for me)
+        if (theirs) { if (!b.friend) { b.friend = true; b.taken = true; } }
+        else { if (b.friend) { b.friend = false; b.taken = false; } if (b.lock && !v.hasBane) { b.lock = false; b.taken = false; } if (v.hasBane && !b.taken) { b.lock = true; b.taken = true; } }
+      }
+      if (!b.taken || b.lock) b.mesh.visible = !b.friend && G.inCave === b.inCave;
+      else if (b.friend) b.mesh.visible = false;
+    }
+  }
   if (!isWardenFree()) { G.wardenAtmos = 0; return; } // still sealed behind the stone door (stage trapped / stirring), or the escape scene is playing
   if (v.wardenDead && !S.built) return; // killed before a refresh: it stays dead
   const now = performance.now();
@@ -1000,30 +1095,42 @@ export function updateWarden(dt) {
   if (!S.built && !trySpawn()) return;
   if (dt > 0.1) dt = 0.1;
   updateFlares(dt, now);
+  const pairing = !!(C.pair && C.pair.on()), friend = pairing ? C.pair.friend() : null;
+  if (pairing && !C.pair.owner()) { S.wasPuppet = true; updateWardenPuppet(dt, now); return; } // the friend's computer runs the Warden
+  if (S.wasPuppet) { S.wasPuppet = false; S.net = null; S.roamT = null; S.known = null; S.moving = false; if (S.state !== DEAD) enter(PATROL, now); } // the friend left: this computer runs it from here
   if (S.state === DEAD) { pose(dt, now); G.wardenFear = 0; G.shakeW = false; G.wardenAtmos = 0; return; }
 
   const D = W.difficulty[G.level] || W.difficulty[2], K = earlyK(v), pl = C.player, r = S.root, rp = r.position;
   S.D = D;
-  const px = pl.position.x, pz = pl.position.z, under = !!G.inCave;
-  if (under) S.prevPx = null; else { if (S.prevPx !== null) S.pspeed = Math.hypot(px - S.prevPx, pz - S.prevPz) / Math.max(dt, 0.001); S.prevPx = px; S.prevPz = pz; }
+  const meUnder = !!G.inCave, meX = pl.position.x, meZ = pl.position.z;
+  if (meUnder) S.prevPx = null; else { if (S.prevPx !== null) S.pspeed = Math.hypot(meX - S.prevPx, meZ - S.prevPz) / Math.max(dt, 0.001); S.prevPx = meX; S.prevPz = meZ; }
+  // who it goes for: the nearer of the players on land (the friend only counts while they are in the game); underground nobody can be reached
+  const friendOut = !!friend && friend.c === "", me = { x: meX, z: meZ, local: true };
+  let tgt = me;
+  if (friendOut && (meUnder || Math.hypot(friend.x - rp.x, friend.z - rp.z) < Math.hypot(meX - rp.x, meZ - rp.z))) tgt = { x: friend.x, z: friend.z, local: false };
+  S.tgtLocal = tgt.local;
+  const px = tgt.x, pz = tgt.z, under = tgt.local ? meUnder : false;
+  const dMe = meUnder ? 999 : Math.hypot(meX - rp.x, meZ - rp.z), homeMe = meUnder ? 999 : Math.hypot(meX - S.cx, meZ - S.cz);
   const dx = under ? 0 : px - rp.x, dz = under ? 0 : pz - rp.z, dist = under ? 999 : Math.hypot(dx, dz);
   const homeDist = under ? 999 : Math.hypot(px - S.cx, pz - S.cz);
-  const inShelter = !under && C.isInShelter();
-  const torchLit = !!G.hasTorch && !G.torchStowed && !!v.isNight; // a lit torch makes you easier to spot, but keeps it back when it gets close
+  const tpos = { x: px, z: pz }, inSpotT = (sp) => (tgt.local ? playerInSpot(sp) : Math.hypot(sp.pos.x - px, sp.pos.z - pz) < C.SAFE_RADIUS);
+  const inShelter = !under && (tgt.local ? C.isInShelter() : builtSpots().some((sp) => inSpotT(sp)));
+  const torchLit = tgt.local ? !!G.hasTorch && !G.torchStowed && !!v.isNight : friend.t === 2 && !!v.isNight; // a lit torch makes you easier to spot, but keeps it back when it gets close
+  const flashOn = tgt.local ? !!(G.hasFlashlight && G.flashOn) : friend.f === 1, sprinting = tgt.local ? !!G.sprintingNow : friend.a === 2, pspeed = tgt.local ? S.pspeed : friend.sp || 0;
   const SS = W.senses.sight, HR = W.senses.hearing;
   let sightR = SS.range * D.detect * K.sense * (v.isNight ? SS.nightMult : 1) * (v.weather === "storm" ? SS.stormMult : 1);
-  if (torchLit) sightR *= SS.torchMult; if (G.hasFlashlight && G.flashOn) sightR *= SS.flashlightMult;
+  if (torchLit) sightR *= SS.torchMult; if (flashOn) sightR *= SS.flashlightMult;
   const staggered = now < S.stagger, blind = now < S.blindUntil;
   const facing = dist > 0.01 ? (dx * Math.sin(S.yaw) + dz * Math.cos(S.yaw)) / dist : 1;
   const seen = !under && !inShelter && !blind && dist < sightR && (dist < SS.nearRadius * K.sense || facing > SS.fovDot);
-  const noiseR = (G.sprintingNow ? HR.sprint : S.pspeed > 0.6 ? HR.walk : 0) * D.sense * K.sense * (inShelter ? 0.35 : 1);
+  const noiseR = (sprinting ? HR.sprint : pspeed > 0.6 ? HR.walk : 0) * D.sense * K.sense * (inShelter ? 0.35 : 1);
   const heard = !under && !seen && dist < noiseR;
   S.moving = false;
   let faceX = 0, faceZ = 0, lookAtPlayer = false;
 
   if (seen) { S.known = { x: px, z: pz, t: now }; S.seenAt = now; }
   else if (heard) { const e = W.senses.noiseError; S.known = { x: px + (Math.random() - 0.5) * e, z: pz + (Math.random() - 0.5) * e, t: now, heard: true }; }
-  if (inShelter && now - S.seenAt < 4000) { let bd = 1e9; for (const sp of builtSpots()) { const d = sp.pos.distanceTo(pl.position); if (d < bd) { bd = d; S.suspect = sp.id; } } } // it saw you duck into a shelter
+  if (inShelter && now - S.seenAt < 4000) { let bd = 1e9; for (const sp of builtSpots()) { const d = Math.hypot(sp.pos.x - px, sp.pos.z - pz); if (d < bd) { bd = d; S.suspect = sp.id; } } } // it saw you duck into a shelter
   if (S.lure && now > S.lure.until) S.lure = null;
   // shelter safety has priority over everything: no attack ever starts or lands while the player is protected
   if (inShelter && (S.state === WINDUP || S.state === STRIKE)) enter(STALK, now);
@@ -1038,7 +1145,7 @@ export function updateWarden(dt) {
   if (S.enraged && now > S.enrageUntil) S.enraged = false;
 
   // you went into a cave: it cannot follow. It waits outside the entrance for a while, then wanders off
-  if (under) {
+  if (under) { // (both players underground: it waits outside the cave you went into)
     if (!S.wasUnderground) {
       S.wasUnderground = true; S.guardUntil = now + W.cave.guardSecs * 1000; S.known = null; S.suspect = -1; shakeTent(S.checkSpot, false);
       const ret = CAVE.ret, out = ret ? { x: Math.sin(ret.yaw), z: Math.cos(ret.yaw) } : null;
@@ -1060,7 +1167,7 @@ export function updateWarden(dt) {
       if (now < S.pauseUntil) { S.yaw += dt * W.patrol.scanRate; r.rotation.y = S.yaw; break; }
       if (!S.roamT || now > S.nextRoamAt || Math.hypot(S.roamT.x - rp.x, S.roamT.z - rp.z) < W.patrol.arrive) {
         if (S.roamT && Math.hypot(S.roamT.x - rp.x, S.roamT.z - rp.z) < W.patrol.arrive) { S.roamT = null; S.pauseUntil = now + W.patrol.pauseSecs * 1000 * 0.5; break; }
-        S.roamT = pickRoam(under || S.caveIgnore ? null : pl.position, W.hunt.persistent && !under); S.nextRoamAt = now + W.track.retargetSecs * 1000;
+        S.roamT = pickRoam(under || S.caveIgnore ? null : tpos, W.hunt.persistent && !under); S.nextRoamAt = now + W.track.retargetSecs * 1000;
       }
       step(S.roamT.x, S.roamT.z, spdBase * W.track.speedMult, dt);
       if (S.moving) { S.stuck = 0; faceX = S.roamT.x - rp.x; faceZ = S.roamT.z - rp.z; } else { S.stuck += dt; if (S.stuck > W.patrol.stuckSecs) { S.roamT = null; S.stuck = 0; } }
@@ -1109,7 +1216,7 @@ export function updateWarden(dt) {
       faceX = sp.pos.x - rp.x; faceZ = sp.pos.z - rp.z;
       if (!S.inspectAt) S.inspectAt = now;
       if (now - S.inspectAt >= W.shelter.inspectSecs * 1000) {
-        const inside = playerInSpot(sp), suspects = S.suspect === sp.id && now - S.seenAt < 9000;
+        const inside = inSpotT(sp), suspects = S.suspect === sp.id && now - S.seenAt < 9000;
         if (W.shelter.canBreak && (inside || suspects)) { S.poundStart = now; S.poundNext = now + 300; S.poundHits = 0; S.poundSpot = sp; enter(POUND, now); }
         else { S.checked[sp.id] = now + 45000; S.checkSpot = null; S.suspect = -1; startSearch(now); }
       }
@@ -1119,13 +1226,13 @@ export function updateWarden(dt) {
       const sp = S.poundSpot;
       if (!sp || !builtSpots().includes(sp)) { shakeTent(sp, false); S.poundSpot = null; enter(PATROL, now); break; }
       faceX = sp.pos.x - rp.x; faceZ = sp.pos.z - rp.z;
-      if (seen && !playerInSpot(sp)) { shakeTent(sp, false); enter(STALK, now); break; } // you came out: it goes for you
+      if (seen && !inSpotT(sp)) { shakeTent(sp, false); enter(STALK, now); break; } // you came out: it goes for you
       if (now >= S.poundNext) {
         S.poundNext = now + W.shelter.hitEverySecs * 1000; S.poundHits++; S.strike = 1; S.wind = 0;
         S.tentUntil = now + 140;
         C.playNoiseBurst({ duration: 0.18, filterType: "bandpass", freq: 700, q: 1.2, gain: 0.5 }); C.playTone({ freq: 80, type: "sine", duration: 0.25, gain: 0.5, slideTo: 38 });
         C.burst(sp.pos.x, sp.pos.y + 0.6, sp.pos.z, 0x7a6548, 6);
-        if (playerInSpot(sp)) { G.shakeW = false; G.shakeMag = 0.22; G.shakeUntil = now + 300; if (S.poundHits === 1) C.pushToast(W.shelter.poundText, true); }
+        if (playerInSpot(sp)) { G.shakeW = false; G.shakeMag = 0.22; G.shakeUntil = now + 300; if (S.poundHits === 1) C.pushToast(W.shelter.poundText, true); } // (my own shelter shaking round me)
       }
       shakeTent(sp, now < S.tentUntil);
       S.poundUp = (S.poundNext - now) < W.shelter.hitEverySecs * 1000 * 0.45;
@@ -1141,6 +1248,7 @@ export function updateWarden(dt) {
     }
     case WINDUP: // rears back, arms up, eyes flare: a readable 900 ms telegraph, no damage
       lookAtPlayer = true;
+      if (!tgt.local && S.atk === "grab") S.atk = "slam"; // (the friend is never grabbed: the grab ties the player to this computer's Warden)
       if (under) enter(GUARD, now);
       else if (dist > W.detect.windupRadius + 2.5 || blind) enter(STALK, now);
       else if (now - S.enterAt >= W.attack.windupMs * D.windup * (S.atk === "grab" ? W.attack.kinds.grab.windupMult : 1)) enter(STRIKE, now);
@@ -1151,8 +1259,12 @@ export function updateWarden(dt) {
       if (!S.hitDone && now - S.enterAt >= W.attack.strikeMs * W.attack.hitAt) {
         S.hitDone = true;
         if (!under && !inShelter && dist < (KD.reach || W.attack.reach) && !solidBetween(rp.x, rp.z, px, pz)) { // (a wall between you and it stops the claw)
-          const dodged = now < (C.G.dodgeSafeUntil || 0);
-          if (kind === "grab") { if (!dodged) { S.grabbing = true; S.released = false; C.seizePlayer(handHold); C.sfxGrowlAt(S.root, W.audio.growl); enter(GRAB, now); break; } }
+          const dodged = tgt.local && now < (C.G.dodgeSafeUntil || 0);
+          if (!tgt.local) { // the friend: their computer takes the damage (and the throw)
+            const lo = KD.damageMin !== undefined ? KD.damageMin : W.attack.damageMin, hi = KD.damageMax !== undefined ? KD.damageMax : W.attack.damageMax;
+            C.pair.evt("wdmg", { a: +Math.min(W.attack.damageCap, (lo + Math.random() * (hi - lo)) * D.damage).toFixed(1), x: +rp.x.toFixed(1), z: +rp.z.toFixed(1) });
+            if (kind === "swipe") { const fx = Math.sin(S.yaw), fz = Math.cos(S.yaw), lx = Math.cos(S.yaw), lz = -Math.sin(S.yaw); C.pair.evt("wthrow", { vx: +(lx * KD.knockSpeed + fx * KD.knockSpeed * 0.5).toFixed(2), vy: KD.knockUp, vz: +(lz * KD.knockSpeed + fz * KD.knockSpeed * 0.5).toFixed(2) }); }
+          } else if (kind === "grab") { if (!dodged) { S.grabbing = true; S.released = false; C.seizePlayer(handHold); C.sfxGrowlAt(S.root, W.audio.growl); enter(GRAB, now); break; } }
           else {
             const lo = KD.damageMin !== undefined ? KD.damageMin : W.attack.damageMin, hi = KD.damageMax !== undefined ? KD.damageMax : W.attack.damageMax;
             C.sendDamage("warden", rp, Math.min(W.attack.damageCap, (lo + Math.random() * (hi - lo)) * D.damage));
@@ -1200,13 +1312,13 @@ export function updateWarden(dt) {
     S.yaw += d * Math.min(1, dt * W.move.turnRate); r.rotation.y = S.yaw;
   }
   rp.y = C.islandHeight(rp.x, rp.z) + 0.02;
-  if (S.moving) { const st = Math.floor(S.phase / Math.PI); if (st !== S.lastStep) { S.lastStep = st; stomp(dist); } }
+  if (S.moving) { const st = Math.floor(S.phase / Math.PI); if (st !== S.lastStep) { S.lastStep = st; stomp(dMe); } }
   pose(dt, now);
-  if (under) { G.wardenFear = 0; G.shakeW = false; G.wardenAtmos = 0; return; }
-  fearFx(now, dist, inShelter);
-  ambientAudio(now, homeDist, dist);
-  huntAudio(now, dist);
-  if (S.state !== PATROL && S.state !== GUARD) C.threat(dist); // adds to the shared fear / growl system once it has noticed the player
+  if (meUnder) { G.wardenFear = 0; G.shakeW = false; G.wardenAtmos = 0; return; }
+  fearFx(now, dMe, C.isInShelter());
+  ambientAudio(now, homeMe, dMe);
+  huntAudio(now, dMe);
+  if (S.state !== PATROL && S.state !== GUARD) C.threat(dMe); // adds to the shared fear / growl system once it has noticed the player
 }
 
 // ?debug=1 only (client.js __dbg.spawnWarden): put the Warden's home at (x, z). Builds it now if it is not built yet, otherwise moves it.

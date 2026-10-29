@@ -13,6 +13,7 @@
 
 import http from "node:http";
 import os from "node:os";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,7 +54,7 @@ const FAST = process.env.CASTAWAY_TEST_FAST === "1"; // tests only: short timers
 const SEAT_GRACE_MS = FAST ? 2000 : 60 * 1000;      // a player who disconnects keeps their seat this long (a refresh, a Wi-Fi blip, a laptop waking up)
 const EMPTY_ROOM_MS = FAST ? 2000 : 10 * 60 * 1000; // a room nobody is in, and that never started a game, is forgotten after this
 const HEARTBEAT_MS = FAST ? 700 : 20 * 1000;       // every open socket is pinged; one that misses two rounds is dead (a closed laptop) and is dropped
-const LIMITS = { pos: [15, 20], act: [20, 30], any: [60, 90], join: [3, 6] }; // per socket: [messages per second, burst]
+const LIMITS = { pos: [15, 20], act: [20, 30], any: [60, 90], join: [3, 6], evt: [40, 80] }; // per socket: [messages per second, burst]
 const logErr = (what, err) => console.error("[" + new Date().toISOString() + "] " + what + ":", err && err.stack ? err.stack.split("\n").slice(0, 4).join("\n") : err);
 function safeSend(ws, text) { // a closed or broken socket must never throw into the game code
   try { if (ws.readyState === 1) ws.send(text); } catch (err) { logErr("send failed", err); try { ws.terminate(); } catch { /* gone */ } }
@@ -76,7 +77,7 @@ process.on("uncaughtException", (err) => { // log it and keep serving (a run of 
 process.on("unhandledRejection", (err) => logErr("unhandledRejection", err));
 
 function freshGame() {
-  return { status: "waiting", seats: [], state: null, extra: {}, result: null, conns: new Map(), lastActive: Date.now() };
+  return { status: "waiting", seats: [], state: null, extra: {}, tokens: {}, result: null, conns: new Map(), lastActive: Date.now() };
 }
 
 function getRoom(name) {
@@ -94,7 +95,7 @@ function snapshotRooms() {
   const out = {};
   for (const [name, r] of rooms) {
     if (!r.state) continue;
-    out[name] = { status: r.status, seats: r.seats, state: r.state, extra: r.extra || {}, result: r.result, lastActive: r.lastActive };
+    out[name] = { status: r.status, seats: r.seats, state: r.state, extra: r.extra || {}, tokens: r.tokens || {}, result: r.result, lastActive: r.lastActive };
   }
   return JSON.stringify({ version: 1, savedAt: Date.now(), rooms: out });
 }
@@ -122,7 +123,7 @@ function loadRooms() {
     const now = Date.now();
     for (const [name, r] of Object.entries(data.rooms || {})) {
       if (!r || !r.state || typeof name !== "string" || now - (r.lastActive || 0) > ROOM_IDLE_MS) continue;
-      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...logic.rerollParts(r.state), debugEnabled: DEBUG_ACTIONS }, extra: r.extra && typeof r.extra === "object" ? r.extra : {}, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
+      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...logic.rerollParts(r.state), debugEnabled: DEBUG_ACTIONS }, extra: r.extra && typeof r.extra === "object" ? r.extra : {}, tokens: r.tokens && typeof r.tokens === "object" ? r.tokens : {}, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
       n++;
     }
   } catch (err) {
@@ -207,17 +208,95 @@ function relayToOthers(room, from, payload) {
   const text = JSON.stringify(payload);
   for (const [other, id] of room.conns) if (other !== from && id !== payload.id) safeSend(other, text);
 }
+// What happens in the shared world and has to look the same to both players (the stones coming down, the zombies and where they are, a hit on a zombie) is passed from one player
+// to the other as {type:"evt", k, d}: k = what it is (a few letters), d = its small payload. Like the positions the server does not keep it and does not decide anything with it.
+const EVT_KIND = /^[a-z]{1,8}$/;
+function handleEvt(room, ws, playerId, msg) {
+  if (!room.seats.includes(playerId) || room.seats.length < 2 || room.status !== "playing") return;
+  if (!allow(ws, "evt")) return;
+  if (typeof msg.k !== "string" || !EVT_KIND.test(msg.k)) return;
+  const text = JSON.stringify({ type: "evt", from: playerId, k: msg.k, d: msg.d });
+  for (const [other, id] of room.conns) if (other !== ws && id !== playerId && room.seats.includes(id)) safeSend(other, text); // (the players only, not a spectator)
+}
 const POS_FIELDS = ["x", "y", "z", "yaw", "sp"];
+const smallInt = (v, max) => (Number.isInteger(v) && v >= 0 && v <= max ? v : 0);
+const MAX_SPEED = 40, POS_SLACK = 20, TP_GAP_MS = 8000; // m/s (the fastest thing in the game is the car, 24), metres of slack, and how often a "teleport" (a start, an escape drive) is believed
 function handlePos(room, ws, playerId, msg) {
   if (!room.seats.includes(playerId)) return; // spectators are not in the game
   if (!allow(ws, "pos")) return; // at most ~15 a second per connection
   for (const k of POS_FIELDS) if (typeof msg[k] !== "number" || !Number.isFinite(msg[k])) return;
-  if (Math.abs(msg.x) > 5000 || Math.abs(msg.z) > 5000) return;
+  if (Math.abs(msg.x) > 5000 || Math.abs(msg.z) > 5000 || Math.abs(msg.y) > 500 || Math.abs(msg.sp) > 200) return;
+  const now = Date.now(), mem = (room.mem || (room.mem = {}))[playerId] || (room.mem[playerId] = {}), c = typeof msg.c === "string" ? msg.c.slice(0, 12) : "", last = mem.pos;
+  if (last && last.c === c && !(room.state && room.state.debugEnabled)) { // too fast to be walking, running or driving: ignored (not shown to the friend, not remembered); a few in a row put the player back where they were
+    const dt = Math.min(5, Math.max(0.02, (now - last.t) / 1000)), moved = Math.hypot(msg.x - last.x, msg.z - last.z);
+    if (moved > MAX_SPEED * dt + POS_SLACK) {
+      if (msg.tp === 1 && now - (mem.lastTpAt || 0) > TP_GAP_MS) mem.lastTpAt = now; // a jump the client says it made on purpose (a cave, the drive out): believed, but not often
+      else { mem.posBad = (mem.posBad || 0) + 1; if (mem.posBad >= 5) { mem.posBad = 0; safeSend(ws, JSON.stringify({ type: "snap", x: last.x, y: last.y, z: last.z, c: last.c })); } return; }
+    }
+  }
+  mem.posBad = 0; mem.pos = { x: msg.x, y: msg.y, z: msg.z, c, t: now };
   relayToOthers(room, ws, {
     type: "peer", id: playerId, x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, sp: msg.sp,
     a: msg.a === 1 || msg.a === 2 ? msg.a : 0, // 0 idle, 1 walk, 2 run
-    ch: msg.ch === "castaway2" ? "castaway2" : "castaway", c: typeof msg.c === "string" ? msg.c.slice(0, 12) : "",
+    ch: msg.ch === "castaway2" ? "castaway2" : "castaway", c,
+    g: smallInt(msg.g, 31), h: smallInt(msg.h, 4), t: smallInt(msg.t, 2), f: smallInt(msg.f, 1), act: smallInt(msg.act, 5), // what they carry and hold (their avatar shows it): bits of owned gear, the item in the hand, the torch, the flashlight
   });
+}
+
+// ── who is who ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// A playerId is public (the other player sees it in "seats"), so it proves nothing. The first time a playerId joins a room the server issues a secret token for it ({type:"welcome"});
+// only its hash is kept. Joining as that playerId again needs the token, so nobody can take someone else's seat just by sending their id. (A room saved before tokens existed has seated
+// ids without a token: the first join with such an id gets a token, from then on it is protected.)
+const MAX_IDENTITIES = 12; // players + spectators a room remembers
+const hashToken = (t) => crypto.createHash("sha256").update(t).digest("hex");
+const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
+function authenticate(room, id, token) { // → { ok, issued } ; issued = a new secret to hand to this client
+  const known = room.tokens && room.tokens[id];
+  if (known) {
+    if (typeof token !== "string" || !TOKEN_RE.test(token)) return { ok: false };
+    const a = Buffer.from(hashToken(token)), b = Buffer.from(known);
+    return { ok: a.length === b.length && crypto.timingSafeEqual(a, b) };
+  }
+  room.tokens = room.tokens || {};
+  if (Object.keys(room.tokens).length >= MAX_IDENTITIES && !room.seats.includes(id)) return { ok: false, full: true };
+  const t = crypto.randomBytes(24).toString("base64url");
+  room.tokens[id] = hashToken(t);
+  return { ok: true, issued: t };
+}
+
+// ── what a client may claim ───────────────────────────────────────────────────────────────────────────────────────────────────
+// The rules in src/logic.js check costs, limits and "once only". These checks add what only the server's own clock can know: how often an action may happen, and how much time a tick
+// may report. (They are written to be generous: a normal player never meets them.)
+const ACTION_GAP_MS = { gather: 350, fire_gun: 400, warden_hit: 350, use_medkit: 500, consume: 250, craft_spear: 500, dodge: 300, use_spray: 400 }; // the shortest time between two of the same action, per player
+const CODE_TRIES = 5, CODE_LOCK_MS = 30 * 1000; // a 3-digit keypad code must not be guessed by trying all 1000: after 5 wrong tries the player waits 30 s
+function guardAction(room, id, action, now) { // → { error } to refuse, or { action } (possibly rewritten) to go on
+  const mem = (room.mem || (room.mem = {}))[id] || (room.mem[id] = {}), type = action.type;
+  if (type === "tick" && typeof action.dt === "number" && Number.isFinite(action.dt) && action.dt > 0 && action.dt <= 3) {
+    // A tick reports the time that has passed. The time it may report is paid for by real time: every tick earns the seconds since the player's last tick (a little extra, for a laggy
+    // moment), up to a few seconds saved up, and spends what it reports. A client cannot fast-forward hunger, stamina, the storm or the day by sending ticks faster or with bigger numbers.
+    const el = mem.lastTickAt ? Math.min(10, (now - mem.lastTickAt) / 1000) : 1.5;
+    mem.lastTickAt = now; mem.tickBudget = Math.min(4, (mem.tickBudget === undefined ? 0 : mem.tickBudget) + el * 1.25);
+    const dt = Math.min(action.dt, mem.tickBudget); mem.tickBudget -= dt;
+    if (dt < 0.02) return { quiet: true }; // (nothing to add: a burst of ticks)
+    action = { ...action, dt };
+  }
+  const gap = ACTION_GAP_MS[type];
+  if (gap) { if (mem[type] && now - mem[type] < gap) return { error: "too fast" }; mem[type] = now; }
+  if (type === "solve_code" && mem.codeLockUntil > now) return { error: "too many tries" };
+  return { action };
+}
+function checkPresence(room, id, action, flat, now) { // in a two-player game a player who claims to open a crate, take a part or enter a code must have been near it a moment ago
+  if (room.seats.length < 2 || !logic.presenceNeeded(action)) return null; // (a one-player game sends no positions and has nobody to cheat)
+  const mem = room.mem && room.mem[id], pos = mem && mem.pos;
+  if (!pos || now - pos.t > 15000) return "position unknown";
+  return logic.presenceError(flat, action, pos);
+}
+function noteVerdict(room, id, action, verdict, now) { // wrong keypad codes are counted
+  if (action.type !== "solve_code") return;
+  const mem = (room.mem || (room.mem = {}))[id] || (room.mem[id] = {});
+  if (verdict.ok) { mem.codeFails = 0; return; }
+  mem.codeFails = mem.codeFails || 0;
+  if (verdict.error === "wrong code" && ++mem.codeFails >= CODE_TRIES) { mem.codeFails = 0; mem.codeLockUntil = now + CODE_LOCK_MS; }
 }
 
 function sendError(ws, error) {
@@ -237,6 +316,10 @@ function handleMessage(room, ws, raw) {
   if (msg.type === "join") {
     if (!allow(ws, "join")) return;
     if (typeof msg.playerId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(msg.playerId)) return sendError(ws, "playerId required");
+    if (room.conns.has(ws) && room.conns.get(ws) !== msg.playerId) return sendError(ws, "already joined"); // a connection cannot turn into somebody else
+    const auth = authenticate(room, msg.playerId, msg.token);
+    if (!auth.ok) return sendError(ws, auth.full ? "room full" : "bad token"); // (the connection stays unregistered: it cannot act, relay positions or take a seat)
+    if (auth.issued) safeSend(ws, JSON.stringify({ type: "welcome", playerId: msg.playerId, token: auth.issued }));
     room.conns.set(ws, msg.playerId);
     if (room.away) delete room.away[msg.playerId]; // back within the grace time: the seat was kept
     if (msg.ch === "castaway" || msg.ch === "castaway2") (room.chars || (room.chars = {}))[msg.playerId] = msg.ch;
@@ -268,6 +351,7 @@ function handleMessage(room, ws, raw) {
   if (!playerId) return sendError(ws, "join first");
 
   if (msg.type === "pos") return handlePos(room, ws, playerId, msg);
+  if (msg.type === "evt") return handleEvt(room, ws, playerId, msg);
 
   if (msg.type === "action") {
     if (!allow(ws, "act")) return sendError(ws, "slow down");
@@ -277,18 +361,24 @@ function handleMessage(room, ws, raw) {
     // every player's tick drains their OWN hunger / thirst / stamina, but only the clock owner's tick moves the world (two ticking players would make the day run twice as fast)
     const worldTick = !(msg.action.type === "tick" && room.seats.length > 1 && playerId !== clockOwner(room));
     ensureExtra(room);
-    const flat = stateFor(room, playerId);
+    const now = Date.now(), guard = guardAction(room, playerId, msg.action, now);
+    if (guard.error) return sendError(ws, guard.error);
+    if (guard.quiet) return;
+    const action = guard.action, flat = stateFor(room, playerId);
+    const away = checkPresence(room, playerId, action, flat, now);
+    if (away) return sendError(ws, away);
     let verdict;
     try {
-      verdict = logic.validateAction(flat, playerId, msg.action);
+      verdict = logic.validateAction(flat, playerId, action);
     } catch (err) {
       console.error("validateAction threw:", err);
       return sendError(ws, "server error");
     }
+    noteVerdict(room, playerId, action, verdict, now);
     if (!verdict.ok) return sendError(ws, verdict.error || "invalid action");
     let next;
     try {
-      next = logic.applyAction(flat, playerId, msg.action);
+      next = logic.applyAction(flat, playerId, action);
     } catch (err) {
       console.error("applyAction threw:", err);
       return sendError(ws, "server error");
@@ -306,6 +396,8 @@ function handleMessage(room, ws, raw) {
 
   if (msg.type === "reset") {
     if (!room.seats.includes(playerId)) return sendError(ws, "spectators cannot reset");
+    const running = room.state && room.state.levelLocked && !room.state.gameOver, hostOnline = new Set(room.conns.values()).has(room.seats[0]);
+    if (running && room.seats.length > 1 && playerId !== room.seats[0] && hostOnline) return sendError(ws, "only the host can restart the shared game"); // (a guest must not wipe a running co-op game)
     const enough = room.seats.length >= logic.meta.minPlayers;
     room.state = enough ? newState(room.seats) : null;
     room.status = enough ? "playing" : "waiting";

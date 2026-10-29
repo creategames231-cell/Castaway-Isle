@@ -11,10 +11,10 @@ import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postpro
 import { initCaves, buildCaves, cavePoint, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/caves.js";
 import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/terrain.js";
 import { setOutdoorsVisible, updateNearPlants, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain.js";
-import { forestHeight, solidBetween } from "/terrain.js";
-import { debugForceAttack, wardenWarmGroup, initWarden, updateWarden, resetWarden, hitWarden, flareShot, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/warden.js";
+import { forestHeight, solidBetween, sealedRemoteStrike } from "/terrain.js";
+import { debugForceAttack, wardenWarmGroup, initWarden, updateWarden, resetWarden, hitWarden, flareShot, applyWardenSnapshot, friendHitWarden, friendTookCache, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/warden.js";
 import { wardenStageFor } from "/balance.js";
-import { zombieVoice, setZombieEcho } from "/zombie-voice.js";
+import { zombieVoice, setZombieEcho, prepareZombieVoice } from "/zombie-voice.js";
 import { createHealthBar } from "/healthbar.js";
 import { PHONE, preloadZombieModels, zombieWarmGroup, buildZombieBody, animateZombieBody, disposeZombieBody, setZombieBlind } from "/zombie-models.js";
 import { createRemotePlayers } from "/remote-players.js";
@@ -228,7 +228,10 @@ function applyAudioPrefs() {
   footBus.gain.value = audioPrefs.foot; musicBus.gain.value = audioPrefs.music;
 }
 function ensureAudio() {
-  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (!actx) { // "playback": a bigger audio buffer, so a busy moment (a zombie coming out of its cave, a crowd, a second player) does not make the sound crackle
+    const AC = window.AudioContext || window.webkitAudioContext;
+    try { actx = new AC({ latencyHint: "playback" }); } catch { actx = new AC(); }
+  }
   if (actx.state === "suspended") actx.resume();
   return actx;
 }
@@ -312,11 +315,16 @@ function initAudioGraph() {
   if (masterGain) return;
   const A = B.audio, g = () => ctx.createGain();
   const lim = ctx.createDynamicsCompressor(); // keeps overlapping sounds from clipping
-  lim.threshold.value = A.limiter.threshold; lim.knee.value = A.limiter.knee; lim.ratio.value = A.limiter.ratio; lim.attack.value = A.limiter.attack; lim.release.value = A.limiter.release; lim.connect(ctx.destination);
+  lim.threshold.value = A.limiter.threshold; lim.knee.value = A.limiter.knee; lim.ratio.value = A.limiter.ratio; lim.attack.value = A.limiter.attack; lim.release.value = A.limiter.release;
+  { // a last safety stage: below 0.8 the sound passes untouched, above it bends smoothly towards 1 (so a loud pile-up of sounds is never hard-clipped by the sound card, which is the harsh "khar khar")
+    const n = 1025, curve = new Float32Array(n); for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1, a = Math.abs(x); curve[i] = Math.sign(x) * (a < 0.8 ? a : 0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2)); }
+    const soft = ctx.createWaveShaper(); soft.curve = curve; lim.connect(soft); soft.connect(ctx.destination);
+  }
   outGain = g(); outGain.connect(lim);
   worldLP = ctx.createBiquadFilter(); worldLP.type = "lowpass"; worldLP.frequency.value = 20000; worldLP.Q.value = 0.5; worldLP.connect(outGain);
   masterGain = g(); footBus = g(); creatureBus = g(); ambBus = g(); musicBus = g();
   setZombieEcho(creatureBus); // the zombie voice's echo
+  try { prepareZombieVoice(ctx); } catch { /* it is made on the first growl instead */ }
   for (const b of [masterGain, footBus, creatureBus, ambBus]) b.connect(worldLP);
   musicBus.connect(outGain);
   { // cave echo: one convolver fed by every world bus; the send level and brightness change per cave (updateEnvAudio)
@@ -514,7 +522,7 @@ function loadCharacterTemplate(name, path) {
 }
 loadCharacterTemplate("castaway", "/models/castaway.glb");
 loadCharacterTemplate("castaway2", "/models/castaway2.glb");
-const remote = createRemotePlayers({ scene, SkeletonUtils, getTemplate: (k) => characterTemplates[k] }); // the other player of a two-player game (public/remote-players.js)
+const remote = createRemotePlayers({ scene, SkeletonUtils, getTemplate: (k) => characterTemplates[k], phone: PHONE, gearKit: buildAvatarGear }); // the other player of a two-player game (public/remote-players.js)
 // The male run cycle lives in castaway-running.glb. It shares the castaway skeleton, so the clip is bound straight onto the
 // castaway model: no model swap while sprinting (no flicker, the held weapon stays attached).
 let maleRunClip = null, maleRunScene = null;
@@ -764,6 +772,7 @@ const JUMP_RIGS = {
 const PICK_SECS = 0.95;
 const PICK_GRAB_AT = 0.34; // the moment the hand reaches the item (the pickup sound waits for it)
 function startPickupAnim() {
+  G.actK = 2; G.actUntil = performance.now() + 1200; // (the friend sees you bend down)
   if (G.pickT > 0 || G.sitting || G.climb || G.lookout || G.jumpY > 0 || G.jumpWind > 0 || G.landT > 0 || (G.rowPose && G.rowPose.amt > 0.01)) return;
   G.pickT = PICK_SECS;
 }
@@ -1111,23 +1120,27 @@ function animateCreatureBob(c, dt, moving) {
 }
 // ── attack telegraph: growl + rear back (WINDUP_MS) before the bite lands ──
 const WINDUP_MS = 450, ATTACK_COOLDOWN_MS = 2200;
-function tickAttack(c, dist, playerInShelter, now) {
-  const ud = c.userData;
+function tickAttack(c, dist, playerInShelter, now, tg) { // tg: who it goes for ({ x, z, local }), default: this player
+  const ud = c.userData; if (!tg) tg = TG_ME;
   if (ud.windupAt) {
     if (playerInShelter || dist > 3.4) { ud.windupAt = 0; return; } // player slipped away
     if (now - ud.windupAt >= WINDUP_MS) {
       ud.windupAt = 0; ud.nextAttackAt = now + ATTACK_COOLDOWN_MS; ud.lungeAt = now;
       if (dist < 2.6) {
-        const dx = player.position.x - c.position.x, dz = player.position.z - c.position.z, l = Math.hypot(dx, dz) || 1;
+        const dx = tg.x - c.position.x, dz = tg.z - c.position.z, l = Math.hypot(dx, dz) || 1;
         c.position.x += (dx / l) * 0.8; c.position.z += (dz / l) * 0.8; // lunge
-        sendDamage(ud.kind, c.position);
+        if (tg.local) sendDamage(ud.kind, c.position);
+        else { // the friend is bitten: their computer takes the damage
+          const range = ud.kind === "stalker" ? [6, 12] : [10, 20]; let amount = range[0] + Math.random() * (range[1] - range[0]); if (G.level === 1) amount *= B.calmShoresDamageMult;
+          sendEvt("zbite", { a: +amount.toFixed(1), n: ud.kind, x: +c.position.x.toFixed(1), z: +c.position.z.toFixed(1) });
+        }
       }
     }
     return;
   }
   if (dist < 2.3 && !playerInShelter && now >= (ud.nextAttackAt || 0)) {
     ud.windupAt = now;
-    sfxGrowlAt(c, 1);
+    if (tg.local) sfxGrowlAt(c, 1);
   }
 }
 
@@ -1694,7 +1707,8 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   { const eb = document.getElementById("escapeBanner"); if (eb) eb.classList.remove("show"); document.body.classList.remove("ending"); camera.fov = 62; camera.updateProjectionMatrix(); }
   G.worldSeed = worldSeed > 0 ? Math.floor(worldSeed) : 0;
   G.map = mapId; seed = G.worldSeed || 1337;
-  if (mapId === "forest") preloadZombieModels(); // the sealed cave's zombies (public/zombie-models.js): their bodies download in the background while the world is built (warmUp() waits for them)
+  zombieModelsReady = false; if (mapId === "forest") preloadZombieModels().then(() => { zombieModelsReady = true; }, () => { zombieModelsReady = true; }); else zombieModelsReady = true;
+  if (false) preloadZombieModels(); // the sealed cave's zombies (public/zombie-models.js): their bodies download in the background while the world is built (warmUp() waits for them)
   MAP_S = B.map.scale = B.map.scales[mapId] || B.map.scales.forest; syncMapScale(); // the desert island is bigger than the forest one
   for (const n of nodes) scene.remove(n.mesh); nodes.length = 0;
   for (const a of artifacts) scene.remove(a.mesh); artifacts.length = 0;
@@ -1776,7 +1790,10 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   await stage("areas");
   player = createPlayer();
   const startH = islandHeight(10, 18);
-  player.position.set(10, startH, 18);
+  { // two players: they do not start inside each other, a few steps apart side by side (the same spot for one player, as always)
+    const two = G.seats && G.seats.length > 1 && !G.spectator, side = two ? (Math.max(0, G.seats.indexOf(G.you)) === 0 ? -1.6 : 1.6) : 0;
+    player.position.set(10 + side, islandHeight(10 + side, 18), 18);
+  }
   scene.add(player);
 
   const woodFactory = isRuins ? createRubble : createTreeReal;
@@ -1848,7 +1865,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
       mesh.position.set(x, h, z);
       addPickupBeam(mesh, 0x7dff6b, true);
       scene.add(mesh);
-      ammoBoxes.push({ mesh, pos: new THREE.Vector3(x, h, z), taken: false });
+      ammoBoxes.push({ mesh, pos: new THREE.Vector3(x, h, z), taken: false, id: "ab-" + i }); // (the id tells the server which box it is: a box can be taken once, and it decides the rounds)
       break;
     }
   }
@@ -1943,8 +1960,8 @@ function createBoatBeacon() {
 }
 
 // A point on land B.map.spawnRing metres from the player (the old fixed 20-38 m ring around the island centre would leave a player at the far edge of the bigger island alone).
-function placeCreatureNear(c) {
-  const R = B.map.spawnRing, px = player ? player.position.x : 10, pz = player ? player.position.z : 18;
+function placeCreatureNear(c, at) { // at: { x, z } the player it is placed near (default: this one)
+  const R = B.map.spawnRing, px = at ? at.x : player ? player.position.x : 10, pz = at ? at.z : player ? player.position.z : 18;
   let x = px, z = pz + R[0];
   for (let tries = 0; tries < 40; tries++) {
     const a = Math.random() * Math.PI * 2, r = R[0] + Math.random() * (R[1] - R[0]);
@@ -1953,13 +1970,15 @@ function placeCreatureNear(c) {
   }
   c.position.set(x, islandHeight(x, z) + 0.02, z);
 }
-function spawnCreatures() {
+let creatureSeq = 0;
+function spawnCreatures(friend) { // friend: the other player when they are outside too (every player outside is hunted by the full number)
   if (creatures.length) return;
-  const n = LEVEL_COUNT[G.level] || 3;
-  for (let i = 0; i < n; i++) {
+  const n = LEVEL_COUNT[G.level] || 3, hunted = [G.inCave ? null : "me", friend ? "friend" : null].filter(Boolean);
+  for (const who of hunted) for (let i = 0; i < n; i++) {
     const kind = Math.random() < 0.4 ? "stalker" : "brute";
     const c = createCreature(kind);
-    placeCreatureNear(c);
+    c.userData.hunts = who; c.userData.nid = ++creatureSeq;
+    placeCreatureNear(c, who === "friend" ? friend : null);
     scene.add(c); creatures.push(c);
   }
 }
@@ -1972,7 +1991,7 @@ function spawnGuards() {
   guards.length = 0;
   for (const n of nodes) {
     if (n.type !== "water") continue;
-    const gd = createCreature();
+    const gd = createCreature(); gd.userData.gid = guards.length;
     const a = Math.random() * Math.PI * 2;
     gd.position.set(n.pos.x + Math.cos(a) * 3, islandHeight(n.pos.x, n.pos.z) + 0.02, n.pos.z + Math.sin(a) * 3);
     gd.userData.speed = 2.0 + Math.random() * 0.6;
@@ -1982,17 +2001,22 @@ function spawnGuards() {
   }
 }
 function updateGuards(dt) {
+  if (pairOn() && !simOwner()) { const nowP = performance.now(); for (const gd of guards) glideMob(gd, dt, nowP, true); return; } // the other computer runs the guards
   const v = G.view;
+  const friend0 = pairOn() ? partnerPos() : null, friend = friend0 && friend0.c === "" ? friend0 : null, meOut = !G.inCave;
+  if (!meOut && !friend) return;
   const builtIds = (v && v.shelters) || [];
   const builtSpots = campSpots.filter((s) => builtIds.includes(s.id));
-  let playerInShelter = false;
-  for (const spot of builtSpots) if (player.position.distanceTo(spot.pos) < SAFE_RADIUS) { playerInShelter = true; break; }
+  let playerInShelter0 = false;
+  for (const spot of builtSpots) if (player.position.distanceTo(spot.pos) < SAFE_RADIUS) { playerInShelter0 = true; break; }
+  TG_ME.shelter = playerInShelter0; TG_FRIEND.shelter = !!friend && shelterNear(builtSpots, friend.x, friend.z);
   const now = performance.now();
   for (const gd of guards) {
-    const toPlayer = new THREE.Vector3().subVectors(player.position, gd.position); toPlayer.y = 0;
+    const tg = mobTarget(gd.position, meOut, friend), playerInShelter = tg.shelter;
+    const toPlayer = new THREE.Vector3(tg.x - gd.position.x, 0, tg.z - gd.position.z);
     const dist = toPlayer.length();
     const distFromHome = gd.position.distanceTo(gd.userData.home);
-    nearestThreatDist = Math.min(nearestThreatDist, dist);
+    if (meOut) nearestThreatDist = Math.min(nearestThreatDist, Math.hypot(player.position.x - gd.position.x, player.position.z - gd.position.z));
     const disengaged = gd.userData.disengageUntil && now < gd.userData.disengageUntil;
     if (disengaged) {
       if (distFromHome > 1) {
@@ -2044,9 +2068,10 @@ function updateGuards(dt) {
       gd.userData.blockedTimer = 0;
     }
     gd.position.y = islandHeight(gd.position.x, gd.position.z) + 0.02;
-    gd.lookAt(player.position.x, gd.position.y, player.position.z);
-    animateCreatureBob(gd, dt, disengaged ? distFromHome > 1 : true);
-    tickAttack(gd, dist, playerInShelter, now);
+    gd.lookAt(tg.x, gd.position.y, tg.z);
+    const gmoving = disengaged ? distFromHome > 1 : true; gd.userData.netMoving = gmoving;
+    animateCreatureBob(gd, dt, gmoving);
+    tickAttack(gd, dist, playerInShelter, now, tg);
   }
 }
 
@@ -2059,7 +2084,7 @@ initTorch({ // buried torch + hidden spade (terrain.js)
   pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n), lootGate,
 });
 initZones({ // fixed areas (terrain.js)
-  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, lootGate, softHide, get sealed() { return sealedHooks; }, get caveAssets() { return caveAssets; }, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
+  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, evt: (k, d) => sendEvt(k, d), lootGate, softHide, get sealed() { return sealedHooks; }, get caveAssets() { return caveAssets; }, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
   get player() { return player; },
 });
 initCaves({ // the three caves (caves.js)
@@ -2074,6 +2099,7 @@ initWarden({
   sendDamage, sfxGrowlAt, playTone: (o) => playTone(Object.assign({ destination: creatureBus }, o)), playNoiseBurst: (o) => playNoiseBurst(Object.assign({ destination: creatureBus }, o)), pushToast, isInShelter: isNearAnyShelter, send, burst, nodes, decor,
   threat: (d) => { nearestThreatDist = Math.min(nearestThreatDist, d); },
   floatText, registerKill,
+  pair: { on: () => pairOn(), owner: () => simOwner(), friend: () => partnerPos(), online: () => (G.onlineIds || []).length > 1, evt: (k, d) => sendEvt(k, d) }, // two players: who runs the Warden, and the other player
 });
 initWardenStory({ // the Warden's story before it walks the island: signs, clues, the escape scene (warden.js)
   THREE, scene, G, islandHeight, nodes, decor, send, pushToast, playTone, playNoiseBurst, burst,
@@ -2138,6 +2164,7 @@ function triggerHitFeedback(amount) {
 }
 
 const AIM_SHOULDER = 0.75, AIM_RISE = 0.45, AIM_LOOK_UP = 0.5; // metres
+const LOOK_ABOVE_HEAD = 0.4; // metres: the camera aims this much higher, so the centre dot sits above the character's head (lower = dot nearer the head, 0 = how it was)
 // ── Interior view ─────────────────────────────────────────────────────────────────────────────────────────
 // Inside a hut, the research station, the hunter's cabin or the buried library the third-person camera used to hang outside the walls
 // (all you saw was the outside of a wall). Now the camera is kept inside the room and raised so the whole room can be seen, the roof is
@@ -2226,7 +2253,7 @@ function updateCamera() {
   G.aimBlend = (G.aimBlend || 0) + (aimTarget - (G.aimBlend || 0)) * (1 - Math.exp(-6 * dtF));
   const ab = G.aimBlend, offX = -Math.cos(G.yaw) * AIM_SHOULDER * ab, offZ = Math.sin(G.yaw) * AIM_SHOULDER * ab;
   camera.position.set(camX + offX, camY + AIM_RISE * ab, camZ + offZ);
-  camera.lookAt(player.position.x + offX, player.position.y - (G.jumpY || 0) * 0.6 + 1.3 + AIM_LOOK_UP * ab, player.position.z + offZ);
+  camera.lookAt(player.position.x + offX, player.position.y - (G.jumpY || 0) * 0.6 + 1.3 + LOOK_ABOVE_HEAD + AIM_LOOK_UP * ab, player.position.z + offZ);
   player.rotation.y = G.yaw + (G.relYaw || 0);
   if (DEBUG && G.dbgCam) G.dbgCam(camera, player); // ?debug=1 only: test camera
 }
@@ -2520,7 +2547,7 @@ function sendDamage(kind, from, fixedAmount) {
   G.lastHitKind = kind; G.lastHitAtMs = now; // who landed the latest bite (the end screen explains a Warden death)
   let amount = fixedAmount !== undefined ? fixedAmount : range[0] + Math.random() * (range[1] - range[0]); // the Warden passes its own bounded amount
   if (G.level === 1 && fixedAmount === undefined) amount *= B.calmShoresDamageMult; // Calm Shores: gentler bites
-  send({ type: "action", action: { type: "take_damage", amount } });
+  send({ type: "action", action: { type: "take_damage", amount, kind: typeof kind === "string" ? kind.slice(0, 16) : "" } }); // (the server bounds the bite by who bit)
   triggerHitFeedback(amount);
   sfxHurt();
 }
@@ -2553,6 +2580,175 @@ function sfxMelee() {
 // (cliffs, huts, zone walls, the waterline, shelters), die to the same weapons (the flare gun, the spear, the Warden's Bane) and bite with the same sendDamage() as every creature.
 // The server remembers that the cave was opened (sealedOpen), that the escape already happened (zombieEvent) and which zombies died (zombiesDead): after a refresh the survivors
 // are put back around the cave mouth (their exact spots are not saved) and the event never plays twice. A zombie that has left the cave stays where it is, day and night.
+// ── Two players and the zombies ──────────────────────────────────────────────────────────────────────────────────
+// One player's computer RUNS the zombies (the sim owner: the same rule as the server's day clock, the first seated player who is connected). It lets them out, moves them, bites whoever
+// is nearest (a bite on the friend is sent to the friend's computer) and ten times a second tells the other computer where they all are and how they are ("zs"). The other computer only
+// shows them (puppets: the same bodies, gliding to the news) and tells the owner what it did to them (a shot or a spear hit "zh", the spray "zb"). The stones are shown on both:
+// every blow is passed on ("sst", terrain.js). Alone (or with the friend away) everything is exactly as in a one-player game.
+const pairOn = () => !!(G.seats && G.seats.length > 1 && !G.spectator);
+function simOwner() {
+  if (!pairOn()) return true;
+  const online = new Set(G.onlineIds || []), who = G.seats.find((id) => online.has(id)) || G.seats[0];
+  return who === G.you;
+}
+function partnerPos() { // { x, z, c } the newest news of the friend (c = the cave they are in, "" outside); nobody once they have left the game
+  if (!pairOn()) return null;
+  const p = remote.partner();
+  return p && (G.onlineIds || []).includes(p.id) ? p : null;
+}
+function sendEvt(k, d) { if (pairOn()) send({ type: "evt", k, d }); }
+const sealedInfos = {}; // site key -> where its cave mouth is (terrain.js tells us when the site is built)
+let zidIdx = null;
+function zombieIds() { // every zombie of the game in one fixed order (the same on both computers), so a snapshot can name them by number
+  if (!zidIdx) { const list = [], S = B.sealedCave.sites; for (const key of Object.keys(S).sort()) { for (const e of S[key].zombies) list.push(e.id); for (const e of S[key].inside || []) list.push(e.id); } zidIdx = { list, at: new Map(list.map((id, i) => [id, i])) }; }
+  return zidIdx;
+}
+const zombieById = (id) => zombies.find((q) => q.userData.id === id);
+let zsSentAt = 0, zombiesPuppet = false;
+const pendingSnap = new Map(); // zombie id -> its newest snapshot entry, for a zombie that could not be built yet (retried every frame, never dropped)
+const warnedPuppet = new Set();
+function sendZombieSnapshot(now) { // (owner → friend, ten times a second)
+  if (now - zsSentAt < 100) return; zsSentAt = now;
+  if (!G.onlineIds || G.onlineIds.length < 2) return; // nobody to tell
+  const at = zombieIds().at, out = [];
+  for (const z of zombies) {
+    const ud = z.userData, i = at.get(ud.id); if (i === undefined) continue;
+    const st = ud.state === "dead" ? 3 : ud.state === "emerge" ? 2 : ud.state === "chase" ? 1 : 0;
+    const fl = (ud.netMoving ? 1 : 0) | (ud.windupAt ? 2 : 0) | (now < (ud.blindUntil || 0) ? 4 : 0) | (now < ud.stunUntil ? 8 : 0);
+    out.push([i, +z.position.x.toFixed(2), +z.position.z.toFixed(2), +z.rotation.y.toFixed(2), st, Math.max(0, Math.round(ud.health)), fl, +(ud.netSpd || 0).toFixed(1)]);
+  }
+  if (out.length) send({ type: "evt", k: "zs", d: out });
+}
+function makePuppet(id) { // a zombie the friend's computer runs, built here from the same roster entry
+  const S = B.sealedCave.sites;
+  for (const key in S) {
+    let info = sealedInfos[key];
+    if (!info) { // the cave site is not built here (yet): its mouth is still known from the map's entrances, so the zombie can be built all the same
+      const en = ZN.entrances.find((e) => e.key === key); if (!en) continue;
+      info = { key, s: { x: en.x, z: en.z, h: 0 }, outX: en.outX, outZ: en.outZ, mouth: { x: en.x, z: en.z, h: 0 } };
+    }
+    const ei = S[key].zombies.findIndex((e) => e.id === id);
+    if (ei >= 0) return spawnZombie(S[key].zombies[ei], info, false, ei);
+    const ins = (S[key].inside || []).find((e) => e.id === id);
+    if (ins) {
+      const p = cavePoint(S[key].cave, ins.cell); if (!p) return null;
+      const z = createZombie(ins.kind, ins.id), ud = z.userData; ud.site = key; ud.inCave = S[key].cave; ud.role = "inside"; ud.state = "wander"; ud.home.set(p.x, 0, p.z);
+      z.position.set(p.x, 0.02, p.z); z.visible = false; scene.add(z); zombies.push(z); return z;
+    }
+  }
+  return null;
+}
+function applyZombieSnapshot(list) { // (friend → me) where every zombie is and how it is
+  if (!Array.isArray(list) || !player) return;
+  const ids = zombieIds().list, dead = (G.view && G.view.zombiesDead) || [], now = performance.now();
+  for (const it of list) {
+    if (!Array.isArray(it) || it.length < 8) continue;
+    const id = ids[it[0]]; if (!id || !(it[1] === it[1]) || !(it[2] === it[2])) continue;
+    let z = zombieById(id);
+    if (!z) {
+      if (it[4] === 3 || dead.includes(id)) continue;
+      z = makePuppet(id);
+      if (!z) { pendingSnap.set(id, it); if (!warnedPuppet.has(id)) { warnedPuppet.add(id); console.warn("[co-op] cannot build zombie " + id + " yet; retrying"); } continue; }
+      pendingSnap.delete(id);
+      z.position.set(it[1], islandHeight(it[1], it[2]) + 0.02, it[2]); z.rotation.y = it[3];
+      if (it[4] === 2) sfxZombieEmerge(z);
+    }
+    const ud = z.userData; if (ud.state === "dead") continue;
+    ud.net = { x: it[1], z: it[2], yaw: it[3], fl: it[6] | 0, sp: +it[7] || 0 };
+    if (it[4] === 3) { ud.health = 0; ud.state = "dead"; ud.deadAt = now; ud.windupAt = 0; if (ud.bar) ud.bar.sprite.visible = false; if (ud.blindOn) { ud.blindOn = false; setZombieBlind(z, false); } sfxZombieDie(z); continue; }
+    if (it[5] < ud.health) { // somebody hit it
+      ud.hitFlash = 0.2;
+      if (now - (ud.localHitAt || 0) > 800) floatText("-" + (ud.health - it[5]), "#ff8a4a", z.position);
+      sfxZombieHurt(z);
+    }
+    ud.health = it[5]; ud.netState = it[4]; ud.state = it[4] === 1 ? "chase" : "wander"; ud.dispersing = it[4] === 2;
+  }
+}
+function adoptZombies() { // the friend left and this computer runs the zombies from now on: they carry on from where they were
+  for (const z of zombies) { const ud = z.userData; delete ud.net; ud.target = null; ud.windupAt = 0; if (ud.netState === 2) { ud.state = "wander"; ud.dispersing = true; } }
+}
+function onEvt(msg) { // the friend's news
+  const d = msg.d;
+  try {
+    if (msg.k === "sst") { if (d && typeof d.s === "string" && Number.isInteger(d.n)) sealedRemoteStrike(d.s, d.n); }
+    else if (msg.k === "nd") { if (d && typeof d.id === "string" && Number.isFinite(d.c)) { const n = nodes.find((q) => nodeId(q) === d.id); if (n) nodeLeft(n, Math.min(n.type === "wood" ? n.charges : 1, d.c)); } } // the friend gathered it
+    else if (msg.k === "pk") { if (d && typeof d.key === "string") { const e = ammoBoxes.find((q) => !q.taken && pickKey(q) === d.key); if (e) { e.taken = true; softHide(e.mesh); if (G.nearAmmo === e) G.nearAmmo = null; } } } // the friend took it
+    else if (msg.k === "zs") { if (pairOn() && !simOwner()) applyZombieSnapshot(d); }
+    else if (msg.k === "ms") { if (pairOn() && !simOwner()) applyMobSnapshot(d); }
+    else if (msg.k === "ws") { if (pairOn() && !simOwner()) applyWardenSnapshot(d); }
+    else if (msg.k === "wh") { if (d && simOwner() && typeof d.x === "number" && typeof d.z === "number") friendHitWarden(d.x, d.z); } // the friend hit the Warden with the Bane
+    else if (msg.k === "wf") { if (d && simOwner() && [d.ox, d.oy, d.oz, d.dx, d.dy, d.dz].every((n) => typeof n === "number" && Math.abs(n) < 1e5)) flareShot(d.ox, d.oy, d.oz, d.dx, d.dy, d.dz); } // the friend fired a flare
+    else if (msg.k === "wc") { if (simOwner()) friendTookCache(); } // the friend opened the Warden's cache
+    else if (msg.k === "wdmg") { // the Warden (run by the friend's computer) hit me
+      if (d && typeof d.a === "number" && d.a > 0 && d.a <= 60 && player && !G.spectator && started) sendDamage("warden", { x: +d.x || 0, z: +d.z || 0 }, d.a);
+    } else if (msg.k === "wthrow") { // ... and its backhand throws me
+      if (d && [d.vx, d.vy, d.vz].every((n) => typeof n === "number" && Math.abs(n) <= 40) && player && started && !G.seized && performance.now() >= (G.dodgeSafeUntil || 0)) throwPlayer(d.vx, d.vy, d.vz, 16, null);
+    }
+    else if (msg.k === "ch") { // the friend hit a creature (m: with the spear, which kills it) / a guard (g)
+      if (d && simOwner()) {
+        const c = d.g !== undefined ? guards.find((q) => q.userData.gid === d.g) : creatures.find((q) => q.userData.nid === d.n);
+        if (c) { const ud = c.userData; ud.health = d.m ? 0 : (ud.health || 1) - 1; if (ud.health <= 0) { scene.remove(c); const list = d.g !== undefined ? guards : creatures; list.splice(list.indexOf(c), 1); registerKill(); } }
+      }
+    }
+    else if (msg.k === "zh") { // a hit the friend landed on a zombie
+      if (d && simOwner() && typeof d.a === "number" && d.a > 0 && d.a <= 100) { const z = zombieById(d.id); if (z) damageZombie(z, d.a, +d.x || 0, +d.z || 0); }
+    } else if (msg.k === "zb") { // the friend blinded a zombie
+      if (d && simOwner() && typeof d.ms === "number") { const z = zombieById(d.id); if (z && z.userData.state !== "dead") { const ud = z.userData; ud.blindUntil = performance.now() + Math.min(10000, Math.max(0, d.ms)); ud.windupAt = 0; ud.blindOn = true; setZombieBlind(z, true); } }
+    } else if (msg.k === "zbite") { // a zombie the friend's computer runs bit me
+      if (d && typeof d.a === "number" && d.a > 0 && d.a <= 40 && player && !G.spectator && started) sendDamage(typeof d.n === "string" ? d.n.slice(0, 16) : "zombie", { x: +d.x || 0, z: +d.z || 0 }, d.a);
+    }
+  } catch (err) { console.warn("evt failed:", err); }
+}
+// ── the night creatures and the water guards, the same two ways ───────────────────────────────────────────────────
+function mobTarget(pos, meOut, friend) { // the nearer of the players who are outside: a shared { x, z, local, shelter, d } (shelter flags are set by the caller)
+  let tg = null, d = Infinity;
+  if (meOut) { TG_ME.x = player.position.x; TG_ME.z = player.position.z; d = Math.hypot(TG_ME.x - pos.x, TG_ME.z - pos.z); tg = TG_ME; }
+  if (friend) { const dp = Math.hypot(friend.x - pos.x, friend.z - pos.z); if (dp < d) { TG_FRIEND.x = friend.x; TG_FRIEND.z = friend.z; d = dp; tg = TG_FRIEND; } }
+  if (tg) tg.d = d;
+  return tg;
+}
+function shelterNear(builtSpots, x, z) { for (const spot of builtSpots) if (Math.hypot(spot.pos.x - x, spot.pos.z - z) < SAFE_RADIUS) return true; return false; }
+const deadNids = new Map(); // creatures this player has shot that the other computer has not removed yet (a snapshot must not bring them back)
+let msSentAt = 0;
+function sendMobSnapshot(now) { // (owner → friend, ten times a second): the night creatures and the water guards
+  if (now - msSentAt < 100) return; msSentAt = now;
+  if (!G.onlineIds || G.onlineIds.length < 2) return;
+  const fl = (c) => (c.userData.netMoving ? 1 : 0) | (c.userData.windupAt ? 2 : 0) | (c.userData.lungeAt && now - c.userData.lungeAt < 180 ? 4 : 0);
+  send({ type: "evt", k: "ms", d: {
+    c: creatures.map((c) => [c.userData.nid, c.userData.kind === "stalker" ? 1 : 0, +c.position.x.toFixed(2), +c.position.z.toFixed(2), +c.rotation.y.toFixed(2), fl(c), +c.scale.x.toFixed(2)]),
+    g: guards.map((g) => [g.userData.gid, +g.position.x.toFixed(2), +g.position.z.toFixed(2), +g.rotation.y.toFixed(2), fl(g)]),
+  } });
+}
+function applyMobSnapshot(d) { // (friend → me)
+  if (!d || !Array.isArray(d.c) || !Array.isArray(d.g) || !player) return;
+  const now = performance.now(); for (const [k, t] of deadNids) if (now - t > 4000) deadNids.delete(k);
+  const seen = new Set();
+  for (const it of d.c) {
+    if (!Array.isArray(it) || it.length < 7 || !(it[2] === it[2]) || !(it[3] === it[3])) continue;
+    const nid = it[0]; seen.add(nid); if (deadNids.has(nid)) continue;
+    let c = creatures.find((q) => q.userData.nid === nid);
+    if (!c) { c = createCreature(it[1] ? "stalker" : "brute"); c.userData.nid = nid; c.position.set(it[2], islandHeight(it[2], it[3]) + 0.02, it[3]); c.rotation.y = it[4]; scene.add(c); creatures.push(c); }
+    c.userData.net = { x: it[2], z: it[3], yaw: it[4], fl: it[5], s: it[6] };
+  }
+  for (let i = creatures.length - 1; i >= 0; i--) if (!seen.has(creatures[i].userData.nid)) { scene.remove(creatures[i]); creatures.splice(i, 1); } // gone on the other computer (day came, shot, ...)
+  for (const it of d.g) { if (!Array.isArray(it) || it.length < 5) continue; const g = guards.find((q) => q.userData.gid === it[0]); if (g) g.userData.net = { x: it[1], z: it[2], yaw: it[3], fl: it[4], s: 1 }; }
+  const gseen = new Set(d.g.map((it) => it[0])); for (let i = guards.length - 1; i >= 0; i--) if (!gseen.has(guards[i].userData.gid)) { scene.remove(guards[i]); guards.splice(i, 1); }
+}
+function glideMob(c, dt, now, isGuard) { // a creature or guard the other computer runs: glide to the news, show what it is doing
+  const ud = c.userData, n = ud.net, k = 1 - Math.exp(-14 * dt);
+  if (n) {
+    const ex = n.x - c.position.x, ez = n.z - c.position.z;
+    if (Math.hypot(ex, ez) > 8) { c.position.x = n.x; c.position.z = n.z; } else { c.position.x += ex * k; c.position.z += ez * k; }
+    c.rotation.y += wrapAngle(n.yaw - c.rotation.y) * Math.min(1, dt * 10);
+    if (n.s && Math.abs(c.scale.x - n.s) > 0.001) c.scale.setScalar(n.s);
+    if (n.fl & 2) { if (!ud.windupAt) { ud.windupAt = now; sfxGrowlAt(c, 1); } } else { if (ud.windupAt) ud.lungeAt = now; ud.windupAt = 0; }
+  }
+  c.position.y = islandHeight(c.position.x, c.position.z) + 0.02;
+  animateCreatureBob(c, dt, !!(n && (n.fl & 1)));
+  const dx = player.position.x - c.position.x, dz = player.position.z - c.position.z, dist = Math.hypot(dx, dz);
+  nearestThreatDist = Math.min(nearestThreatDist, dist);
+  if (!isGuard && !ud.warned && dist < B.radar.warnGrowlRange) { ud.warned = true; sfxGrowlAt(c, 0.85); }
+}
 const zombies = [];
 const zombieEvents = {}; // site key ("sealed" / "hidden") -> { t0, info, growled }
 const insideDue = {}; // site key -> info: the zombies that live inside its cave are built one per frame once you walk in (not all at once, and not while the crowd is coming out)
@@ -2777,10 +2973,10 @@ function spawnInside(info) { // builds ONE missing zombie of that cave per call 
   return left;
 }
 // The boulders came down for good (terrain.js calls this): rumble, dust, a growl from inside, then the zombies come out one after another
-function startZombieEvent(info) {
+function startZombieEvent(info, quiet) { // quiet: the server was already told (by the player who made the last blow)
   if (zombieEvents[info.key]) return;
   const now = performance.now(); zombieEvents[info.key] = { t0: now, info, growled: false };
-  send({ type: "action", action: { type: "zombie_event", site: info.key } });
+  if (!quiet) send({ type: "action", action: { type: "zombie_event", site: info.key } });
   insideDue[info.key] = info; // (the ones inside the cave are built when you walk in)
   const m = info.mouth;
   for (let i = 0; i < 4; i++) setTimeout(() => { burst(m.x + (Math.random() - 0.5) * 4, m.h + 0.3, m.z + (Math.random() - 0.5) * 4, 0x9a9288, 14); }, i * 260);
@@ -2788,8 +2984,8 @@ function startZombieEvent(info) {
   if (performance.now() - lastStoneAt > 15000) showHint(B.sealedCave.text.opened); // (when the stones were just broken the server has already shown this very message at the last strike: not twice)
 }
 let lastStoneAt = -1e9;
-let zombieEventAt = 0;
-function updateZombieEvent() {
+let zombieEventAt = 0, zombieModelsReady = true; // (the zombie bodies have arrived: the escape does not start before, so the owner never gets ahead of the friend)
+function updateZombieEvent(spawn = true) { // spawn false: the other computer runs the zombies, this one only hears the cave
   const nowE = performance.now(); if (nowE - zombieEventAt < 100) return; zombieEventAt = nowE; // (ten times a second is plenty: the roster is searched and arrays are built on every call)
   for (const key in zombieEvents) {
     const ev = zombieEvents[key]; if (ev.done) continue; // (it used to go on for the rest of the session: arrays built and the roster searched every frame)
@@ -2798,22 +2994,34 @@ function updateZombieEvent() {
     let pending = 0;
     for (const { e, i } of rosterEntries(ev.info)) {
       if (zombies.some((q) => q.userData.id === e.id)) continue;
-      if (t >= e.at) { const z = spawnZombie(e, ev.info, true, i); if (z) sfxZombieEmerge(z); } else pending++;
+      if (t >= e.at) { if (spawn && zombieModelsReady) { const z = spawnZombie(e, ev.info, true, i); if (z) sfxZombieEmerge(z); } } else pending++;
     }
     if (!pending && t > 40) ev.done = true; // everyone is out (kept in the table so the same event cannot start again this session)
   }
 }
 const sealedHooks = {
-  strike(w, last) { sfxRockStrike(); burst(w.x, w.y, w.z, 0x8c8f90, last ? 20 : 12); shakeCamera(0.5, 0.2); gear.breakUntil = performance.now() + (last ? 900 : B.sealedCave.strikeSecs * 1000 + 700); if (last) lastStoneAt = performance.now(); },
+  known(info) { sealedInfos[info.key] = info; },
+  strike(w, last, remote) { // remote: the friend's blow (the hammer is theirs, the stone and the noise are shared)
+    if (!remote || !player || Math.hypot(player.position.x - w.x, player.position.z - w.z) < 70) { sfxRockStrike(); burst(w.x, w.y, w.z, 0x8c8f90, last ? 20 : 12); shakeCamera(0.5, 0.2); }
+    if (!remote) gear.breakUntil = performance.now() + (last ? 900 : B.sealedCave.strikeSecs * 1000 + 700);
+    if (last) lastStoneAt = performance.now();
+  },
   swing() { // the hammer goes up (terrain.js: the blow lands impactSecs later)
     const now = performance.now(); gear.breakAt = now; gear.breakUntil = now + B.sealedCave.strikeSecs * 1000 + 700;
     setTimeout(() => playNoiseBurst({ duration: 0.22, filterType: "bandpass", freq: 650, q: 0.7, gain: 0.22 }), B.sealedCave.impactSecs * 1000 - 170); // the whoosh of the hammer coming down
   },
   stop() { gear.breakUntil = Math.min(gear.breakUntil, performance.now() + 350); }, // you stepped away: the hammer comes down again
-  fall(w) { sfxRockFall(); burst(w.x, w.y + 0.2, w.z, 0x8c8f90, 8); shakeCamera(0.3, 0.12); },
-  opened(info, first) { if (first) startZombieEvent(info); },
-  restore(info, eventDone) { // a saved game where the cave is already open
-    if (!eventDone) { startZombieEvent(info); return; }
+  fall(w) { if (player && Math.hypot(player.position.x - w.x, player.position.z - w.z) > 70) return; sfxRockFall(); burst(w.x, w.y + 0.2, w.z, 0x8c8f90, 8); shakeCamera(0.3, 0.12); },
+  opened(info, first, byPartner) {
+    if (!pairOn()) { if (first) startZombieEvent(info); return; }
+    // two players: both computers show the cave opening; whoever made the last blow tells the server (it checks that they are there); the zombies are let out by the one that runs them
+    if (!byPartner) send({ type: "action", action: { type: "zombie_event", site: info.key } });
+    startZombieEvent(info, true);
+  },
+  restore(info, eventDone, late) { // a saved game where the cave is already open (late: the friend opened it and we only heard from the server)
+    sealedInfos[info.key] = info;
+    if (pairOn() && !simOwner()) return; // the friend's computer runs the zombies: they arrive here as news
+    if (!eventDone) { startZombieEvent(info, !!late && pairOn()); return; }
     for (const { e, i } of rosterEntries(info)) spawnZombie(e, info, false, i);
     insideDue[info.key] = info;
   },
@@ -2825,6 +3033,11 @@ function shakeCamera(secs, mag) { // the camera shake of the game lasts 0.42 s: 
 
 function damageZombie(z, amount, fromX, fromZ) {
   const ud = z.userData; if (ud.state === "dead") return;
+  if (pairOn() && !simOwner()) { // the friend's computer runs this zombie: tell it, and show the blow here at once
+    sendEvt("zh", { id: ud.id, a: amount, x: +fromX.toFixed(1), z: +fromZ.toFixed(1) });
+    ud.hitFlash = 0.2; ud.localHitAt = performance.now(); floatText(ud.health - amount > 0 ? "-" + amount : "Down!", "#ff8a4a", z.position);
+    return;
+  }
   ud.health -= amount; ud.stunUntil = performance.now() + 380; ud.windupAt = 0; ud.hitFlash = 0.2;
   const dx = z.position.x - fromX, dz = z.position.z - fromZ, l = Math.hypot(dx, dz) || 1; z.position.x += dx / l * 0.55; z.position.z += dz / l * 0.55; // a short stagger back
   floatText(ud.health > 0 ? "-" + amount : "Down!", "#ff8a4a", z.position);
@@ -2863,58 +3076,104 @@ function animateZombiePrimitive(z, dt, moving, speedNow, now) {
   r.arms[0].sh.rotation.z = 0.12; r.arms[1].sh.rotation.z = -0.12;
 }
 let builtSpotsKey = null, builtSpotsList = [];
+function zombieDeadStep(z, i, now) { // fall over, lie there a while, then sink away
+  const ud = z.userData, u = Math.min(1, (now - ud.deadAt) / 700); z.rotation.x = -Math.PI / 2 * (1 - Math.pow(1 - u, 2)); z.position.y = islandHeight(z.position.x, z.position.z) + 0.14 * u;
+  if (now - ud.deadAt > 9000) { z.scale.multiplyScalar(0.96); if (z.scale.x < 0.1) { scene.remove(z); disposeZombieBody(z); zombies.splice(i, 1); } }
+}
+// The zombies the other computer runs: the same bodies and voices, gliding to the news about where they are (applyZombieSnapshot) instead of thinking for themselves.
+function updateZombiePuppets(dt) {
+  updateZombieEvent(false);
+  if (pendingSnap.size) { const items = [...pendingSnap.values()]; pendingSnap.clear(); applyZombieSnapshot(items); } // zombies that could not be built yet: try again
+  if (!zombies.length || !player) return;
+  const now = performance.now(), inCave = !!G.inCave, k = 1 - Math.exp(-14 * dt);
+  for (let i = zombies.length - 1; i >= 0; i--) {
+    const z = zombies[i], ud = z.userData, isIn = !!ud.inCave;
+    if (isIn && G.inCave !== ud.inCave) { z.visible = false; continue; }
+    if (!isIn && inCave) continue;
+    if (ud.state === "dead") { zombieDeadStep(z, i, now); continue; }
+    const dist = Math.hypot(player.position.x - z.position.x, player.position.z - z.position.z);
+    nearestThreatDist = Math.min(nearestThreatDist, dist); zombieNearDist = Math.min(zombieNearDist, dist);
+    z.visible = isIn || dist < (PHONE ? 45 : 60); if (!z.visible) continue; updateZombieBar(z, dist);
+    if (ud.hitFlash > 0) ud.hitFlash -= dt;
+    const n = ud.net;
+    if (n) {
+      const ex = n.x - z.position.x, ez = n.z - z.position.z;
+      if (Math.hypot(ex, ez) > 6) { z.position.x = n.x; z.position.z = n.z; } else { z.position.x += ex * k; z.position.z += ez * k; }
+      z.rotation.y += wrapAngle(n.yaw - z.rotation.y) * Math.min(1, dt * 10);
+    }
+    z.position.y += (islandHeight(z.position.x, z.position.z) + 0.02 - z.position.y) * Math.min(1, dt * 12);
+    const blind = !!(n && (n.fl & 4)) || now < (ud.blindUntil || 0);
+    if (blind !== !!ud.blindOn) { ud.blindOn = blind; setZombieBlind(z, blind); }
+    if (n && (n.fl & 2)) { if (!ud.windupAt) { ud.windupAt = now; sfxZombieSnarl(z); } } else ud.windupAt = 0;
+    const moving = !!(n && (n.fl & 1)) && !(n.fl & 8), spd = n ? n.sp : 0;
+    animateZombie(z, dt, moving, moving ? spd : 0, now);
+    if (ud.netState === 2 && now - ud.growlAt > 1500 + (ud.phase % 1) * 700) { ud.growlAt = now; sfxZombieGrowlAt(z, 0.85); }
+    else if (ud.state === "chase" && !ud.sawAt) { ud.sawAt = now; if (now - ud.growlAt > 5000) { ud.growlAt = now; sfxZombieGrowlAt(z, 1); } }
+    else if (ud.state !== "chase") { ud.sawAt = 0; if (!inCave && dist < 30 && now - ud.growlAt > 9000 + (ud.phase % 1) * 6000) { ud.growlAt = now; sfxZombieGrowlAt(z, 0.55); } }
+  }
+}
+const TG_ME = { x: 0, z: 0, local: true, shelter: false }, TG_FRIEND = { x: 0, z: 0, local: false, shelter: false }; // who a zombie goes for (reused every frame)
 function updateZombies(dt) {
+  const puppet = pairOn() && !simOwner();
+  if (puppet !== zombiesPuppet) { zombiesPuppet = puppet; if (!puppet) adoptZombies(); }
+  if (puppet) { updateZombiePuppets(dt); return; }
   updateZombieEvent();
-  for (const key in insideDue) if (G.inCave === B.sealedCave.sites[key].cave && spawnInside(insideDue[key]) === 0) delete insideDue[key]; // one per frame while you are in that cave
+  const partner = partnerPos(); // the friend (when they are in the game): the zombies go for whoever of the two is nearer
+  for (const key in insideDue) { const cave = B.sealedCave.sites[key].cave; if ((G.inCave === cave || (partner && partner.c === cave)) && spawnInside(insideDue[key]) === 0) delete insideDue[key]; } // one per frame while somebody is in that cave
   if (!zombies.length || !player) return;
   const v = G.view, now = performance.now(), sc = B.sealedCave, mult = LEVEL_SPEED[G.level] || 1, inCave = !!G.inCave;
   const builtIds = (v && v.shelters) || [], builtKey = builtIds.join(",");
   if (builtKey !== builtSpotsKey) { builtSpotsKey = builtKey; builtSpotsList = campSpots.filter((s) => builtIds.includes(s.id)); } // (rebuilt only when a shelter is added, not every frame)
   const builtSpots = builtSpotsList;
   let inShelter = false; for (const spot of builtSpots) if (player.position.distanceTo(spot.pos) < SAFE_RADIUS) { inShelter = true; break; }
+  let friendShelter = false; if (partner) for (const spot of builtSpots) if (Math.hypot(spot.pos.x - partner.x, spot.pos.z - partner.z) < SAFE_RADIUS) { friendShelter = true; break; }
+  TG_ME.shelter = inShelter; TG_FRIEND.shelter = friendShelter;
+  const seen = PHONE ? 45 : 60;
   for (let i = zombies.length - 1; i >= 0; i--) {
-    const z = zombies[i], ud = z.userData, isIn = !!ud.inCave;
-    if (isIn && G.inCave !== ud.inCave) { z.visible = false; continue; }  // a zombie inside a cave sleeps unless you are in that cave
-    if (!isIn && inCave) continue;                                       // and the ones outside stand still while you are underground
-    if (ud.state === "dead") { // fall over, lie there a while, then sink away
-      const u = Math.min(1, (now - ud.deadAt) / 700); z.rotation.x = -Math.PI / 2 * (1 - Math.pow(1 - u, 2)); z.position.y = islandHeight(z.position.x, z.position.z) + 0.14 * u;
-      if (now - ud.deadAt > 9000) { z.scale.multiplyScalar(0.96); if (z.scale.x < 0.1) { scene.remove(z); disposeZombieBody(z); zombies.splice(i, 1); } }
-      continue;
-    }
-    const dx = player.position.x - z.position.x, dz = player.position.z - z.position.z, dist = Math.hypot(dx, dz);
-    nearestThreatDist = Math.min(nearestThreatDist, dist); zombieNearDist = Math.min(zombieNearDist, dist);
-    z.visible = isIn || dist < (PHONE ? 45 : 60); if (!z.visible) continue; updateZombieBar(z, dist); // far zombies are neither drawn nor animated (the skinned bodies are the costly part)
+    const z = zombies[i], ud = z.userData, isIn = !!ud.inCave, place = ud.inCave || "";
+    const mine = (G.inCave || "") === place, theirs = !!partner && partner.c === place; // who is in the place where this zombie is
+    if (!mine && !theirs) { if (isIn) z.visible = false; continue; } // a zombie inside a cave sleeps unless somebody is in that cave, and the ones outside stand still while everybody is underground
+    if (ud.state === "dead") { zombieDeadStep(z, i, now); continue; }
+    const dLocal = mine ? Math.hypot(player.position.x - z.position.x, player.position.z - z.position.z) : Infinity;
+    let tg = null, dist = Infinity;
+    if (mine) { TG_ME.x = player.position.x; TG_ME.z = player.position.z; tg = TG_ME; dist = dLocal; }
+    if (theirs) { const dp = Math.hypot(partner.x - z.position.x, partner.z - z.position.z); if (dp < dist) { TG_FRIEND.x = partner.x; TG_FRIEND.z = partner.z; tg = TG_FRIEND; dist = dp; } }
+    const inShelter = tg.shelter, dx = tg.x - z.position.x, dz = tg.z - z.position.z; // (from here on: the one it goes for)
+    if (mine) { nearestThreatDist = Math.min(nearestThreatDist, dLocal); zombieNearDist = Math.min(zombieNearDist, dLocal); }
+    z.visible = mine && (isIn || dLocal < seen);
+    if (!z.visible && !(theirs && dist < seen)) continue; // far zombies are neither drawn nor animated (the skinned bodies are the costly part)
+    if (z.visible) updateZombieBar(z, dLocal);
     if (ud.hitFlash > 0) ud.hitFlash -= dt;
     if (ud.state === "emerge") { // the scripted walk out of the cave mouth
       // it walks out at the pace of its own walk cycle (it used to cover the distance faster than its legs moved, so it slid) and sets off gently instead of at full speed from the first frame
       const v = ud.speed * Math.min(1, 0.4 + ud.emD * 0.5); ud.emD = Math.min(ud.emLen, ud.emD + v * dt);
       const u = ud.emD / ud.emLen, x = ud.from.x + (ud.to.x - ud.from.x) * u, zz = ud.from.z + (ud.to.z - ud.from.z) * u;
       z.position.set(x, islandHeight(x, zz) + 0.02, zz); z.rotation.y = Math.atan2(ud.to.x - ud.from.x, ud.to.z - ud.from.z);
-      animateZombie(z, dt, true, v, now);
-      if (now - ud.growlAt > 1500 + (ud.phase % 1) * 700) { ud.growlAt = now; sfxZombieGrowlAt(z, 0.85); } // it groans all the way out (one at a time across the whole crowd, see zombieSoundAt)
+      animateZombie(z, dt, true, v, now); ud.netMoving = true; ud.netSpd = v;
+      if (z.visible && now - ud.growlAt > 1500 + (ud.phase % 1) * 700) { ud.growlAt = now; sfxZombieGrowlAt(z, 0.85); } // it groans all the way out (one at a time across the whole crowd, see zombieSoundAt)
       if (u >= 1) ud.state = "wander"; // (one that sees you still turns on you at once: the detection below)
       continue;
     }
     if (ud.blindOn && now >= ud.blindUntil) { ud.blindOn = false; setZombieBlind(z, false); } // it can see again
-    if (now < ud.stunUntil) { animateZombie(z, dt, false, 0, now); continue; }
+    if (now < ud.stunUntil) { animateZombie(z, dt, false, 0, now); ud.netMoving = false; ud.netSpd = 0; continue; }
     if (now < (ud.blindUntil || 0)) { // blinded by the spray: it cannot see you, so it stumbles about, never follows and never bites until it recovers
       ud.windupAt = 0; if (ud.state === "chase") { ud.state = "wander"; ud.target = null; }
       if (!ud.target || now > ud.nextWanderAt) { const a = Math.random() * 6.28, r = 1.5 + Math.random() * 3; ud.target = new THREE.Vector3(z.position.x + Math.cos(a) * r, 0, z.position.z + Math.sin(a) * r); ud.nextWanderAt = now + 1200 + Math.random() * 1800; }
       const bs = ud.speed * 0.4; zombieStep(z, ud.target.x, ud.target.z, bs, dt);
       z.rotation.y += (wrapAngle(Math.atan2(ud.target.x - z.position.x, ud.target.z - z.position.z) - z.rotation.y)) * Math.min(1, dt * 3);
       z.position.y += (islandHeight(z.position.x, z.position.z) + 0.02 - z.position.y) * Math.min(1, dt * 12);
-      animateZombie(z, dt, true, bs, now); continue;
+      animateZombie(z, dt, true, bs, now); ud.netMoving = true; ud.netSpd = bs; continue;
     }
     const detect = isIn ? 13 : sc.detect * (v && v.isNight ? 1.15 : 1), homeD = Math.hypot(z.position.x - ud.home.x, z.position.z - ud.home.z);
-    if (ud.state === "wander" && dist < detect && !inShelter && !(!ud.dispersing && ud.role !== "chase" && homeD > sc.giveUp)) { ud.state = "chase"; ud.sawAt = now; if (now - ud.growlAt > 5000) { ud.growlAt = now; sfxZombieGrowlAt(z, 1); } }
+    if (ud.state === "wander" && dist < detect && !inShelter && !(!ud.dispersing && ud.role !== "chase" && homeD > sc.giveUp)) { ud.state = "chase"; ud.sawAt = now; if (z.visible && now - ud.growlAt > 5000) { ud.growlAt = now; sfxZombieGrowlAt(z, 1); } }
     if (ud.state === "chase" && (dist > sc.giveUp || (inShelter && now - (ud.shelterSince = ud.shelterSince || now) > 6000))) { ud.state = "wander"; ud.shelterSince = 0; if (ud.role === "chase") ud.home.copy(z.position); }
     if (!inShelter) ud.shelterSince = 0;
     let moving = false, spd = 0;
     if (ud.state === "chase") {
-      if (dist > 1.5 && !ud.windupAt) { spd = ud.speed * mult; zombieStep(z, player.position.x, player.position.z, spd, dt); moving = true; }
+      if (dist > 1.5 && !ud.windupAt) { spd = ud.speed * mult; zombieStep(z, tg.x, tg.z, spd, dt); moving = true; }
       for (const spot of builtSpots) { const fx = z.position.x - spot.pos.x, fz = z.position.z - spot.pos.z, d = Math.hypot(fx, fz); if (d < SAFE_RADIUS && d > 1e-3) { z.position.x = spot.pos.x + fx / d * SAFE_RADIUS; z.position.z = spot.pos.z + fz / d * SAFE_RADIUS; } } // never into a shelter
       z.rotation.y += (wrapAngle(Math.atan2(dx, dz) - z.rotation.y)) * Math.min(1, dt * 7);
-      tickZombieAttack(z, dist, inShelter, now);
+      tickZombieAttack(z, dist, inShelter, now, tg);
     } else { // wander near home, slowly, with pauses
       if (ud.dispersing) { // just out of the cave: straight to its own spot in the forest first
         if (homeD < 4) { ud.dispersing = false; ud.target = null; ud.nextWanderAt = 0; }
@@ -2931,24 +3190,26 @@ function updateZombies(dt) {
       }
     }
     z.position.y += (islandHeight(z.position.x, z.position.z) + 0.02 - z.position.y) * Math.min(1, dt * 12);
-    animateZombie(z, dt, moving, spd, now);
-    if (!inCave && ud.state === "wander" && dist < 30 && now - ud.growlAt > 9000 + (ud.phase % 1) * 6000) { ud.growlAt = now; sfxZombieGrowlAt(z, 0.55); } // an occasional groan, never a constant one
+    animateZombie(z, dt, moving, spd, now); ud.netMoving = moving; ud.netSpd = spd;
+    if (z.visible && !inCave && ud.state === "wander" && dLocal < 30 && now - ud.growlAt > 9000 + (ud.phase % 1) * 6000) { ud.growlAt = now; sfxZombieGrowlAt(z, 0.55); } // an occasional groan, never a constant one
   }
+  if (pairOn()) sendZombieSnapshot(now); // (the friend's computer shows them)
 }
-function tickZombieAttack(z, dist, inShelter, now) {
+function tickZombieAttack(z, dist, inShelter, now, tg) { // tg: who it goes for ({ x, z, local })
   const ud = z.userData;
   if (ud.windupAt) {
     if (inShelter || dist > 3.2) { ud.windupAt = 0; return; }
     if (now - ud.windupAt >= 500) {
       ud.windupAt = 0; ud.nextAttackAt = now + 1900;
-      if (dist < 2.3 && !solidBetween(z.position.x, z.position.z, player.position.x, player.position.z)) { // a wall or a locked door in the way: the swing hits nothing
+      if (dist < 2.3 && !solidBetween(z.position.x, z.position.z, tg.x, tg.z)) { // a wall or a locked door in the way: the swing hits nothing
         let amount = ud.bite[0] + Math.random() * (ud.bite[1] - ud.bite[0]); if (G.level === 1) amount *= B.calmShoresDamageMult;
-        sendDamage("zombie", z.position, amount);
+        if (tg.local) sendDamage("zombie", z.position, amount);
+        else sendEvt("zbite", { a: +amount.toFixed(1), x: +z.position.x.toFixed(1), z: +z.position.z.toFixed(1) }); // the friend is bitten: their computer takes the damage
       }
     }
     return;
   }
-  if (dist < 1.9 && !inShelter && now >= ud.nextAttackAt && !(now < ud.stunUntil)) { ud.windupAt = now; sfxZombieSnarl(z); }
+  if (dist < 1.9 && !inShelter && now >= ud.nextAttackAt && !(now < ud.stunUntil)) { ud.windupAt = now; if (z.visible) sfxZombieSnarl(z); }
 }
 
 // Sounds (all made in the browser, nothing to download): rock strikes and falls, the collapse, and the zombies. One growl per zombie per few seconds, so it never turns into a drone.
@@ -2971,6 +3232,7 @@ function panBus(x, z) { // a stereo panner at the world spot (x, z), seen from w
   const dx = x - player.position.x, dz = z - player.position.z, d = Math.hypot(dx, dz) || 1;
   const rel = Math.atan2(dx * Math.cos(G.yaw) - dz * Math.sin(G.yaw), dx * Math.sin(G.yaw) + dz * Math.cos(G.yaw));
   const pn = actx.createStereoPanner(); pn.pan.value = Math.max(-1, Math.min(1, Math.sin(rel) * 0.95)); pn.connect(creatureBus || masterGain);
+  setTimeout(() => { try { pn.disconnect(); } catch { /* gone already */ } }, 6000); // (a voice lasts 3.6 s at most: the panner must not stay in the audio graph for ever)
   return { pn, d };
 }
 function zombieBus(z) { // panned to where the zombie is, quieter with distance
@@ -3014,6 +3276,13 @@ function updateCreatures(dt) {
   const v = G.view;
   const isNight = v ? v.isNight : false;
   const weather = v ? v.weather : "clear";
+  const puppet = pairOn() && !simOwner(); // the other computer runs the creatures: here they are only shown
+  if (puppet) {
+    G.prevWeather = weather;
+    getCreatureGlowMat().opacity = isNight ? B.creatureGlow.nightOpacity : B.creatureGlow.dayOpacity;
+    const nowP = performance.now(); for (const c of creatures) glideMob(c, dt, nowP, false);
+    return;
+  }
   if (G.prevWeather === "storm" && weather !== "storm") {
     const now0 = performance.now();
     for (const c of creatures) {
@@ -3021,22 +3290,27 @@ function updateCreatures(dt) {
     }
   }
   G.prevWeather = weather;
-  if (isNight) spawnCreatures(); else despawnCreatures();
-  if (!creatures.length) return;
+  const friend = pairOn() ? partnerPos() : null, friendOut = !!friend && friend.c === "", meOut = !G.inCave;
+  if (isNight && (meOut || friendOut)) spawnCreatures(friendOut ? friend : null); else if (!isNight) despawnCreatures();
+  if (!creatures.length) { if (pairOn()) sendMobSnapshot(performance.now()); return; }
   const builtIds = (v && v.shelters) || [];
   const builtSpots = campSpots.filter((s) => builtIds.includes(s.id));
   let playerInShelter = false;
   for (const spot of builtSpots) if (player.position.distanceTo(spot.pos) < SAFE_RADIUS) { playerInShelter = true; break; }
+  TG_ME.shelter = playerInShelter; TG_FRIEND.shelter = !!friend && shelterNear(builtSpots, friend.x, friend.z);
   const speedMult = LEVEL_SPEED[G.level] || 1;
   const now = performance.now();
   getCreatureGlowMat().opacity = isNight ? B.creatureGlow.nightOpacity : B.creatureGlow.dayOpacity;
   for (let i = creatures.length - 1; i >= 0; i--) {
     const c = creatures[i];
-    const toPlayer = new THREE.Vector3().subVectors(player.position, c.position); toPlayer.y = 0;
+    if (!meOut && !friendOut) break; // everybody is underground: nothing hunts
+    let tg = mobTarget(c.position, meOut, friendOut ? friend : null);
+    const hunted = c.userData.hunts === "friend" ? (friendOut ? friend : null) : (meOut ? player.position : null) || (friendOut ? friend : null); // the player whose spot it is kept near
+    const toPlayer = new THREE.Vector3(tg.x - c.position.x, 0, tg.z - c.position.z);
     let dist = toPlayer.length();
-    if (dist > B.map.creatureLeash) { placeCreatureNear(c); c.userData.warned = false; toPlayer.subVectors(player.position, c.position); toPlayer.y = 0; dist = toPlayer.length(); } // outran it on the big map: it turns up again near you
-    nearestThreatDist = Math.min(nearestThreatDist, dist);
-    if (!c.userData.warned && dist < B.radar.warnGrowlRange) { c.userData.warned = true; sfxGrowlAt(c, 0.85); } // short warning before it ever strikes
+    if (hunted && Math.hypot(hunted.x - c.position.x, hunted.z - c.position.z) > B.map.creatureLeash) { placeCreatureNear(c, hunted); c.userData.warned = false; tg = mobTarget(c.position, meOut, friendOut ? friend : null); toPlayer.set(tg.x - c.position.x, 0, tg.z - c.position.z); dist = toPlayer.length(); } // outran it on the big map: it turns up again near you
+    const playerInShelter = tg.shelter;
+    if (meOut) { const dMe = Math.hypot(player.position.x - c.position.x, player.position.z - c.position.z); nearestThreatDist = Math.min(nearestThreatDist, dMe); if (!c.userData.warned && dMe < B.radar.warnGrowlRange) { c.userData.warned = true; sfxGrowlAt(c, 0.85); } } // short warning before it ever strikes
     if (c.userData.retreatUntil && now < c.userData.retreatUntil) {
       const away = toPlayer.clone().negate();
       if (away.lengthSq() > 0.001) { away.normalize(); c.position.addScaledVector(away, (c.userData.speed || 2) * 1.8 * dt); }
@@ -3081,10 +3355,12 @@ function updateCreatures(dt) {
       c.userData.blockedTimer = 0;
     }
     c.position.y = islandHeight(c.position.x, c.position.z) + 0.02;
-    c.lookAt(player.position.x, c.position.y, player.position.z);
-    animateCreatureBob(c, dt, disengaged ? true : (dist < 20 && dist > 0.6 && !c.userData.windupAt));
-    tickAttack(c, dist, playerInShelter, now);
+    c.lookAt(tg.x, c.position.y, tg.z);
+    const moving = disengaged ? true : (dist < 20 && dist > 0.6 && !c.userData.windupAt); c.userData.netMoving = moving;
+    animateCreatureBob(c, dt, moving);
+    tickAttack(c, dist, playerInShelter, now, tg);
   }
+  if (pairOn()) sendMobSnapshot(now); // (the friend's computer shows them)
 }
 
 // Which weapon is in hand. With both, the player picks with [X] (G.weapon); with only one it is that one.
@@ -3125,7 +3401,7 @@ function useSpray() { // key R: blind the zombies in the cone in front of you (B
     const ud = z.userData; if (ud.state === "dead" || (ud.inCave || null) !== (G.inCave || null)) continue; // only the zombies in the place you are in
     const dx = z.position.x - player.position.x, dz = z.position.z - player.position.z, d = Math.hypot(dx, dz);
     if (d > S.range || d < 0.001 || (dx * fx + dz * fz) / d < cosMin) continue;
-    ud.blindUntil = now + S.blindSecs * 1000; ud.windupAt = 0; ud.blindOn = true; setZombieBlind(z, true); floatText("Blind!", "#cfe8ff", z.position); hit++; // (white eyes while it is blind)
+    ud.blindUntil = now + S.blindSecs * 1000; ud.windupAt = 0; ud.blindOn = true; setZombieBlind(z, true); floatText("Blind!", "#cfe8ff", z.position); hit++; if (pairOn() && !simOwner()) sendEvt("zb", { id: ud.id, ms: S.blindSecs * 1000 }); // (white eyes while it is blind)
   }
   burst(player.position.x + fx * 2, player.position.y + 1.2, player.position.z + fz * 2, 0xdfe8ff, 18);
   playNoiseBurst({ duration: 0.55, filterType: "highpass", freq: 3200, q: 0.7, gain: 0.25 });
@@ -3379,6 +3655,59 @@ function ensureGear(tpl) {
   host.add(bag); gear.bag = bag; gear.tpl = tpl;
   return true;
 }
+// The OTHER player's gear (public/remote-players.js calls this for their avatar): the same rucksack, the same weapons on the back or in the hand, the torch and the flashlight as on
+// us (ensureGear), mounted on the avatar's own skeleton. apply({ g, h, t, f }) shows what they carry: g = bits of what they own (1 gun, 2 spear, 4 Bane, 8 torch, 16 flashlight),
+// h = what is in the hand (0 nothing, 1 gun, 2 spear, 3 Bane, 4 the hammer), t = the torch (0 none, 1 on the pack, 2 in the hand), f = the flashlight is on.
+function buildAvatarGear(root, holder, key) {
+  let hR = null, hL = null, sp = null;
+  root.traverse((o) => { if (/RightHand$/.test(o.name)) hR = o; else if (/LeftHand$/.test(o.name)) hL = o; else if (/Spine0?2$/.test(o.name)) sp = o; });
+  if (!hR || !hL) return null;
+  holder.updateMatrixWorld(true);
+  const q = GRIP_Q[key] || GRIP_Q.castaway, mkGrip = (hand, qq) => {
+    const w = new THREE.Group(), s = hand.getWorldScale(new THREE.Vector3()).x || 1;
+    w.scale.setScalar(1 / s);
+    const finger = hand.children.find((c) => c.isBone && c.position.length() > 0.001);
+    if (finger) w.position.copy(finger.position).multiplyScalar(0.55);
+    w.quaternion.fromArray(qq); hand.add(w); return w;
+  };
+  const rGrip = mkGrip(hR, q.melee), lGrip = mkGrip(hL, q.torch), items = {}, make = { gun: createGunHeld, spear: createSpearHeld, bane: createBaneGrip };
+  for (const k in make) { items[k] = make[k](); items[k].visible = false; rGrip.add(items[k]); }
+  const breaker = createBreakerHeld(); breaker.visible = false; rGrip.add(breaker);
+  const bag = new THREE.Group(), host = sp || root, qp = holder.getWorldQuaternion(new THREE.Quaternion()), qh = host.getWorldQuaternion(new THREE.Quaternion());
+  const at = host.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(...RUCKSACK_OFFSET).applyQuaternion(qp));
+  bag.scale.setScalar(1 / (host.getWorldScale(new THREE.Vector3()).x || 1));
+  bag.quaternion.copy(qh).invert().multiply(qp);
+  bag.position.copy(host.worldToLocal(at));
+  bag.add(createRucksack());
+  const sp0 = createSpearHeld(); sp0.scale.setScalar(0.75); sp0.position.set(0.1, -0.04, -0.02).multiplyScalar(RUCKSACK_SCALE); sp0.rotation.set(0.05, 0, -0.3);
+  const bn0 = createBaneGrip(); bn0.scale.setScalar(0.8); bn0.position.set(-0.08, 0.02, -0.02).multiplyScalar(RUCKSACK_SCALE); bn0.rotation.set(0.05, 0, 0.26);
+  const gun0 = createGunHeld(); gun0.rotation.x = Math.PI / 2 - 0.3; const gn0 = new THREE.Group(); gn0.add(gun0); gn0.rotation.y = Math.PI; gn0.position.set(-0.09, 0.0, -0.1).multiplyScalar(RUCKSACK_SCALE);
+  const tr0 = createTorchStow(THREE); tr0.scale.setScalar(0.85); tr0.position.set(0.19, -0.02, -0.03).multiplyScalar(RUCKSACK_SCALE); tr0.rotation.set(0, 0, -0.12);
+  const stow = { spear: sp0, bane: bn0, gun: gn0, torch: tr0 };
+  for (const k in stow) { bag.add(stow[k]); stow[k].visible = false; }
+  host.add(bag);
+  // a torch in the hand: the unlit torch with a small flame on top (no light of its own: the avatar must not cost a point light); a flashlight: a small tube with a bright lens
+  const torchH = new THREE.Group(); const tm = createTorchStow(THREE); tm.scale.setScalar(0.85); torchH.add(tm);
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 7), new THREE.MeshBasicMaterial({ color: 0xffa23c, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); flame.position.set(0, 0.62, 0); torchH.add(flame);
+  torchH.visible = false; lGrip.add(torchH);
+  const flash = new THREE.Group(); flash.add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.026, 0.17, 8), new THREE.MeshStandardMaterial({ color: 0x3c4046, roughness: 0.5, metalness: 0.5 })));
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.03, 0.025, 8), new THREE.MeshBasicMaterial({ color: 0xfff2b0, fog: false })); lens.position.y = 0.095; flash.add(lens); flash.position.set(0, 0.06, 0); flash.visible = false; lGrip.add(flash);
+  let lastKey = "";
+  return {
+    apply(b) {
+      const k = b.g + "|" + b.h + "|" + b.t + "|" + b.f; if (k === lastKey) return; lastKey = k;
+      const owned = { gun: !!(b.g & 1), spear: !!(b.g & 2), bane: !!(b.g & 4) }, hold = b.h === 1 ? "gun" : b.h === 2 ? "spear" : b.h === 3 ? "bane" : null, hammer = b.h === 4;
+      if (hold || hammer) rGrip.quaternion.fromArray(q[hammer ? "melee" : gripClass(hold)]);
+      for (const n in items) { items[n].visible = !hammer && hold === n; stow[n].visible = owned[n] && (hammer || hold !== n); }
+      breaker.visible = hammer;
+      stow.torch.visible = !!(b.g & 8) && b.t === 1;
+      torchH.visible = !!(b.g & 8) && b.t === 2;
+      flash.visible = !!(b.g & 16) && b.f === 1 && !torchH.visible;
+    },
+    state: () => ({ bag: bag.visible, held: Object.keys(items).filter((n) => items[n].visible), stowed: Object.keys(stow).filter((n) => stow[n].visible), hammer: breaker.visible, torch: torchH.visible, flash: flash.visible }),
+    dispose() { for (const o of [rGrip, lGrip, bag]) { o.traverse((n) => { if (n.isMesh && n.geometry) n.geometry.dispose(); }); o.removeFromParent(); } },
+  };
+}
 function updateHeldWeapon(v) {
   if (!player) return;
   const tpl = characterTemplates[attachedCharacterKey];
@@ -3588,15 +3917,33 @@ function floatText(text, color, at) {
   el.classList.remove("go"); void el.offsetWidth; el.classList.add("go");
 }
 // Server-confirmed gains only (a rejected action never shows a "+N").
+// Two players: a node (tree, bush, spring...) has the same id on both computers (the world is the same), `type_x_z`. What one player gathers goes to the other as "nd" (the charges
+// that are left), and the server keeps the count (state.nodesUsed) so a rejoin, a refresh and a gather of something already taken all agree.
+const nodeId = (n) => n.type + "_" + Math.round(n.pos.x * 10) + "_" + Math.round(n.pos.z * 10);
+function nodeLeft(n, left) { // the node has `left` gathers left: shrink the tree / take it away
+  if (n.type === "wood") {
+    while (n.charges > Math.max(left, 0)) { n.charges--; if (n.charges > 0) n.mesh.scale.multiplyScalar(B.wood.shrinkPerGather); }
+    if (n.charges > 0) return;
+  } else if (left > 0) return;
+  scene.remove(n.mesh);
+  const idx = nodes.indexOf(n); if (idx !== -1) nodes.splice(idx, 1);
+  if (G.nearNode === n) G.nearNode = null;
+  if (G.pendingNode === n) G.pendingNode = null;
+}
+let nodeSig = "";
+function syncNodes() { // the server's list of emptied nodes → this screen (a late joiner, a refresh, or the friend's gather that this screen has not heard of)
+  const used = G.view && G.view.nodesUsed; if (!used || !nodes.length) return;
+  let sum = 0; for (const k in used) sum += used[k];
+  const sig = sum + ":" + nodes.length; if (sig === nodeSig) return; nodeSig = sig;
+  const cap = (n) => (n.type === "wood" ? B.wood.chargesPerTree : 1);
+  for (let i = nodes.length - 1; i >= 0; i--) { const n = nodes[i], u = used[nodeId(n)]; if (u) nodeLeft(n, cap(n) - u); }
+}
 function removePendingNode() {
   const node = G.pendingNode;
   G.pendingNode = null;
   if (!node) return;
-  if (node.type === "wood" && --node.charges > 0) { node.mesh.scale.multiplyScalar(B.wood.shrinkPerGather); return; } // the tree stays until its last gather
-  scene.remove(node.mesh);
-  const idx = nodes.indexOf(node);
-  if (idx !== -1) nodes.splice(idx, 1);
-  if (G.nearNode === node) G.nearNode = null;
+  nodeLeft(node, node.type === "wood" ? node.charges - 1 : 0);
+  if (pairOn()) sendEvt("nd", { id: nodeId(node), c: node.type === "wood" ? Math.max(0, node.charges) : 0 });
 }
 function trackGains() {
   const v = G.view; if (!v) return;
@@ -3857,7 +4204,7 @@ function resetRunStats() {
   for (const k in DAYSTATS) DAYSTATS[k] = 0;
   _lastPos.set = false; lastDay = null; runSaved = false;
   clearTimeout(daySummaryTimer);
-  document.getElementById("daySummary").classList.remove("show");
+  document.getElementById("daySummary").classList.remove("show"); document.documentElement.classList.remove("daybanner");
 }
 function addGain(kind, n) { RUN[kind] += n; DAYSTATS[kind] += n; }
 function registerKill() { RUN.kills++; DAYSTATS.kills++; }
@@ -3871,17 +4218,12 @@ function trackDistance() {
   _lastPos.x = x; _lastPos.z = z; _lastPos.set = true;
 }
 const daySummaryEl = document.getElementById("daySummary");
-function showDaySummary(done) {
-  const rows = [
-    ["🪵", "Wood gathered", DAYSTATS.wood], ["🍎", "Food gathered", DAYSTATS.food], ["💧", "Water collected", DAYSTATS.water],
-    ["🗡", "Creatures defeated", DAYSTATS.kills], ["👣", "Distance travelled", Math.round(DAYSTATS.dist) + " m"],
-  ];
-  daySummaryEl.innerHTML = '<div class="ds-title">Day ' + done + ' complete</div>' +
-    rows.map((r) => '<div class="ds-row"><span>' + r[0] + " " + r[1] + "</span><b>" + r[2] + "</b></div>").join("") +
-    '<div class="ds-foot">Day ' + (done + 1) + ' begins — stay safe.</div>';
-  daySummaryEl.classList.add("show");
+function showDaySummary(done) { // a short banner when a day ends (the day's counters start again)
+  daySummaryEl.innerHTML = '<svg class="ds-icon" viewBox="0 0 24 24" fill="none" stroke="#ffb534" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.6" fill="#ffc94d"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.9 1.9M16.8 16.8l1.9 1.9M18.7 5.3l-1.9 1.9M7.2 16.8l-1.9 1.9"/></svg>' +
+    '<div><div class="ds-title">Day ' + done + ' complete</div><div class="ds-foot">A new day begins</div></div>';
+  daySummaryEl.classList.add("show"); document.documentElement.classList.add("daybanner");
   clearTimeout(daySummaryTimer);
-  daySummaryTimer = setTimeout(() => daySummaryEl.classList.remove("show"), 7000);
+  daySummaryTimer = setTimeout(() => { daySummaryEl.classList.remove("show"); document.documentElement.classList.remove("daybanner"); }, 4500);
   for (const k in DAYSTATS) DAYSTATS[k] = 0;
 }
 function trackDay() {
@@ -4178,6 +4520,7 @@ function fireGun() {
   const dir = new THREE.Vector3();
   camera.getWorldDirection(dir);
   flareShot(camera.position.x, camera.position.y, camera.position.z, dir.x, dir.y, dir.z); // a flare burns / lures the Hollow Warden (warden.js)
+  if (pairOn() && !simOwner()) sendEvt("wf", { ox: +camera.position.x.toFixed(2), oy: +camera.position.y.toFixed(2), oz: +camera.position.z.toFixed(2), dx: +dir.x.toFixed(3), dy: +dir.y.toFixed(3), dz: +dir.z.toFixed(3) }); // the computer that runs the Warden sees the flare too
   raycaster.set(camera.position, dir);
   raycaster.far = 26;
   const targets = creatures.concat(guards, zombieTargets());
@@ -4195,7 +4538,9 @@ function fireGun() {
     if (obj) {
       landed = true;
       if (obj.userData.isZombie) { flashCrosshair(); sfxHit(); damageZombie(obj, B.sealedCave.hit.gun, player.position.x, player.position.z); }
-      else {
+      else if (pairOn() && !simOwner() && (obj.userData.nid || obj.userData.gid !== undefined)) { // a creature the friend's computer runs: tell it
+        flashCrosshair(); sfxHit(); floatText("Hit!", "#ffd24a", obj.position); sendEvt("ch", obj.userData.nid ? { n: obj.userData.nid } : { g: obj.userData.gid });
+      } else {
       flashCrosshair(); sfxHit(); floatText("Hit!", "#ffd24a", obj.position);
       obj.userData.health = (obj.userData.health || 1) - 1;
       if (obj.userData.health <= 0) {
@@ -4250,7 +4595,12 @@ function meleeAttack() {
       if (toT.dot(forward) > 0.4) { hit = t; bestD = d; }
     }
   }
-  if (hit && hit.userData.isZombie) { // a zombie takes damage (spear / Bane) instead of dying outright
+  if (hit && !hit.userData.isZombie && pairOn() && !simOwner() && (hit.userData.nid || hit.userData.gid !== undefined)) { // a creature the friend's computer runs: tell it (the spear kills), and let it go here at once
+    sendEvt("ch", hit.userData.nid ? { n: hit.userData.nid, m: 1 } : { g: hit.userData.gid, m: 1 });
+    if (hit.userData.nid) deadNids.set(hit.userData.nid, now);
+    let ix = creatures.indexOf(hit); if (ix !== -1) creatures.splice(ix, 1); else { ix = guards.indexOf(hit); if (ix !== -1) guards.splice(ix, 1); }
+    scene.remove(hit); sfxHit(); floatText("-1 HP", "#ff8a4a", hit.position);
+  } else if (hit && hit.userData.isZombie) { // a zombie takes damage (spear / Bane) instead of dying outright
     damageZombie(hit, activeWeapon(G.view) === "bane" ? B.sealedCave.hit.bane : B.sealedCave.hit.melee, player.position.x, player.position.z);
     sfxFleshHit(); G.lungeUntil = now + 250; // (a dull thud: the tinny ping of sfxHit is for the creatures)
   } else if (hit) {
@@ -4886,8 +5236,8 @@ function drawCompass() {
   for (const p of EX.foundParts) icon("part", p.x, p.z, false);
   { const f = friendOnMap(); if (f) { const fx = compassX(bearingOf(f.x - px, f.z - pz), heading, true); if (fx !== null) { drawIcon(ctx, f.inCave ? "friendCave" : "friend", fx, 15, 10); ctx.font = "bold 15px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#bfeaff"; ctx.strokeText("Friend", fx + 13, 21); ctx.fillText("Friend", fx + 13, 21); ctx.textAlign = "center"; } } }
   if (gunPickup && !(v && v.hasGun)) icon("gun", gunPickup.pos.x, gunPickup.pos.z, false);
-  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) {
-    icon(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, false);
+  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && !(ab.inCave && !ab.markAt)) {
+    icon(ab.mapKind || "ammo", ab.markAt ? ab.markAt.x : ab.pos.x, ab.markAt ? ab.markAt.z : ab.pos.z, false); // (markAt: a pickup inside a cave is shown at the mouth of that cave)
     if (ab.mapKind === "torch") { const tx = compassX(bearingOf(ab.pos.x - px, ab.pos.z - pz), heading, false); if (tx !== null) { ctx.font = "bold 17px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#ffd9a0"; ctx.strokeText("Torch", tx + 14, 21); ctx.fillText("Torch", tx + 14, 21); ctx.textAlign = "center"; } }
   }
   if (boatSpot) { // big, glowing exit marker
@@ -4959,7 +5309,7 @@ function updateMinimap() {
     }
     for (const h of hutsInfo()) if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); // huts show up on the map only when you are close
     if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
-    for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden) plot(ab.mapKind || "ammo", ab.pos.x, ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind === "spray" ? 5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : ab.mapKind === "spray" ? "Spray" : undefined);
+    for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && !(ab.inCave && !ab.markAt)) plot(ab.mapKind || "ammo", ab.markAt ? ab.markAt.x : ab.pos.x, ab.markAt ? ab.markAt.z : ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind === "spray" ? 5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : ab.mapKind === "spray" ? "Spray" : undefined);
     if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true, B.zones.exitName);
   }
   { // danger radar: any creature inside B.radar.range is a pulsing red dot; nothing beyond it
@@ -5003,13 +5353,23 @@ function takeGun(gp) {
   if (gunPickup === gp) gunPickup = null;
   if (G.nearGun === gp) G.nearGun = null; // the pickup sound plays in trackGains once the server confirms the gun
 }
+let pickSig = "";
+function syncPickups() { // the server's lists of what is already taken (shared by both players) → this screen: a refresh, a late join, or a take this screen has not heard of
+  const v = G.view; if (!v || !ammoBoxes.length) return;
+  const gone = [...(v.ammoLooted || []), ...(v.hutsLooted || []), ...(v.caveLooted || [])];
+  const sig = gone.length + ":" + ammoBoxes.length; if (sig === pickSig) return; pickSig = sig;
+  for (const ab of ammoBoxes) if (!ab.taken && ab.id && !ab.carryKey && gone.includes(ab.id)) { ab.taken = true; softHide(ab.mesh); if (G.nearAmmo === ab) G.nearAmmo = null; }
+}
+const pickKey = (ab) => ab.id || ("p" + Math.round(ab.pos.x * 10) + "_" + Math.round(ab.pos.z * 10));
 function takeAmmoItem(ab) {
   if (ab.onTake && ab.onTake() === false) return;
   startPickupAnim(); // hidden pickups (Bane, spade, torch) have their own action; false = not taken yet (e.g. still digging)
-  if (!ab.onTake) send({ type: "action", action: { type: "pickup_ammo", amount: ab.amount || 5 } });
+  if (!ab.onTake) send({ type: "action", action: { type: "pickup_ammo", id: ab.id || (ab.isWardenCache ? "warden-cache" : undefined) } });
+  if (ab.isWardenCache && pairOn() && !simOwner()) sendEvt("wc", {}); // the cache is open: the computer that runs the Warden knows
   pickupFx(ab.pos.x, ab.pos.y, ab.pos.z, FX_COLORS.ammo);
   softHide(ab.mesh);
   ab.taken = true;
+  if (pairOn() && !ab.onTake && ab.id && !ab.carryKey) sendEvt("pk", { key: pickKey(ab) }); // a plain box of rounds: gone for the friend too. Everything with its own take (the Heavy Rock Breaker, torch, spade, Bane, cache) is each player's own copy and stays for the friend
   if (ab.carryKey) rememberCarried(ab.carryKey, ab.mesh, ab);
   if (G.nearAmmo === ab) G.nearAmmo = null;
   if (ab.onTake) sfxItemPickupSoon(); // torch / spade / Bane: taken for sure (ammo boxes play it in trackGains, once the pack really took the rounds)
@@ -5041,7 +5401,10 @@ function triggerInteract() {
     if (G.spectator) { showHint("Another session holds this game — see the red notice"); sfxDenied(); return; }
     if (G.pendingNode === node && performance.now() - G.pendingAt < 1500) return; // already waiting on the server
     startPickupAnim();
-    send({ type: "action", action: node.left > 0 ? { type: "gather", resource: node.type, want: node.left } : { type: "gather", resource: node.type } }); // node.left: what a node I could only partly empty still holds
+    const gact = node.left > 0 ? { type: "gather", resource: node.type, want: node.left } : { type: "gather", resource: node.type };
+    if (pairOn() && node.type !== "water") gact.node = nodeId(node); // (the server counts it for both players)
+    send({ type: "action", action: gact });
+    G.actK = 1; G.actUntil = performance.now() + 1400; // node.left: what a node I could only partly empty still holds
     pickupFx(node.pos.x, node.pos.y, node.pos.z, FX_COLORS[node.type]);
     if (node.type !== "water") { G.pendingNode = node; G.pendingAt = performance.now(); } // removed in trackGains once the gain arrives (which also plays the pickup sound)
   }
@@ -5051,6 +5414,7 @@ function triggerEat() {
   if (G.view.food < EAT_NEED) { showHint("Need " + EAT_NEED + " food in reserve (" + G.view.food + "/" + EAT_NEED + ")"); sfxDenied(); return; }
   send({ type: "action", action: { type: "consume", resource: "food", nearFire: isNearAnyShelter() } });
   sfxEat();
+  G.actK = 4; G.actUntil = performance.now() + 1500;
   T.ate = true;
 }
 function triggerDrink() {
@@ -5058,6 +5422,7 @@ function triggerDrink() {
   if (G.view.water < DRINK_NEED) { showHint("Need " + DRINK_NEED + " water in reserve (" + G.view.water + "/" + DRINK_NEED + ")"); sfxDenied(); return; }
   send({ type: "action", action: { type: "consume", resource: "water", nearFire: isNearAnyShelter() } });
   sfxDrink();
+  G.actK = 4; G.actUntil = performance.now() + 1500;
   T.drank = true;
 }
 function triggerBuild() {
@@ -5769,7 +6134,7 @@ if (isTouch) {
     for (const t of e.changedTouches) {
       if (t.identifier === lookId) {
         G.yaw -= (t.clientX - lastLookX) * 0.0045 * G.sensitivity;
-        G.pitch = THREE.MathUtils.clamp(G.pitch - (t.clientY - lastLookY) * 0.0045 * G.sensitivity, -0.5, 0.9);
+        G.pitch = THREE.MathUtils.clamp(G.pitch + (t.clientY - lastLookY) * 0.0045 * G.sensitivity, -0.5, 0.9);
         lastLookX = t.clientX; lastLookY = t.clientY;
       }
     }
@@ -5797,17 +6162,26 @@ if (isTouch) {
   document.getElementById("btnSwitch").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) switchWeapon(); });
   document.getElementById("btnHolster").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) toggleHolster(); });
 }
-document.addEventListener("pointerlockchange", () => { G.pointerLocked = document.pointerLockElement === renderer.domElement; });
+// Browsers sometimes report one huge mouse jump right after the pointer is locked, the window gets focus back or a frame stalls (a friend joining, a model loading): it would throw the view up into the sky.
+// A real hand never moves 200+ px in a single event, so such an event is dropped, and so are the ones in the first moments after the lock / focus changes.
+let lookQuietUntil = 0;
+const quietLook = (ms) => { lookQuietUntil = Math.max(lookQuietUntil, performance.now() + ms); };
+const MAX_LOOK_STEP = 200; // px in one event
+const lookStep = (v) => (Math.abs(v) > MAX_LOOK_STEP ? 0 : v);
+document.addEventListener("pointerlockchange", () => { G.pointerLocked = document.pointerLockElement === renderer.domElement; quietLook(250); });
+window.addEventListener("focus", () => quietLook(250));
+document.addEventListener("visibilitychange", () => quietLook(400));
 document.addEventListener("mousemove", (e) => {
+  if (performance.now() < lookQuietUntil) return;
   if (!G.pointerLocked) {
     if (G.mouseDrag && app.classList.contains("playing") && !G.paused) { // fallback look: hold a mouse button and drag when pointer lock is refused
-      G.yaw -= e.movementX * B.camera.dragSensitivity * G.sensitivity;
-      G.pitch = THREE.MathUtils.clamp(G.pitch - e.movementY * B.camera.dragSensitivity * G.sensitivity, -0.5, 0.9);
+      G.yaw -= lookStep(e.movementX) * B.camera.dragSensitivity * G.sensitivity;
+      G.pitch = THREE.MathUtils.clamp(G.pitch + lookStep(e.movementY) * B.camera.dragSensitivity * G.sensitivity, -0.5, 0.9);
     }
     return;
   }
-  G.yaw -= e.movementX * 0.0022 * G.sensitivity;
-  G.pitch = THREE.MathUtils.clamp(G.pitch - e.movementY * 0.0022 * G.sensitivity, -0.5, 0.9);
+  G.yaw -= lookStep(e.movementX) * 0.0022 * G.sensitivity;
+  G.pitch = THREE.MathUtils.clamp(G.pitch + lookStep(e.movementY) * 0.0022 * G.sensitivity, -0.5, 0.9);
 });
 renderer.domElement.addEventListener("mousedown", (e) => { if (e.button === 2 || e.button === 0) G.mouseDrag = true; });
 window.addEventListener("mouseup", () => { G.mouseDrag = false; });
@@ -5836,7 +6210,7 @@ function continueRun() {
     if (!isTouch && !G.pointerLocked) setTimeout(() => { if (!G.pointerLocked) showHint("Click the game once to look around with the mouse"); }, 2500);
   });
 }
-function takeSeat() { send({ type: "join", playerId: playerId() }); } // the newest join takes the single player seat, so this tab becomes the player
+function takeSeat() { send(joinMsg()); } // the newest join takes the single player seat, so this tab becomes the player
 const continueBtn = document.getElementById("menuContinue");
 continueBtn.addEventListener("click", () => {
   if (G.spectator) { takeSeat(); setTimeout(continueRun, 500); } else continueRun();
@@ -5901,7 +6275,7 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
     if (!me || !G.seats) { msgEl.textContent = "Connecting..."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
     if (idx === -1) { msgEl.textContent = "This game already has two players."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
     if (runActive) { msgEl.textContent = "Joining the game..."; start.style.display = "none"; L("lobbyHost").style.display = "none"; if (!loadingBusy) continueRun(); return; } // a game is running (the host started it, or you came back): go straight in
-    if (idx === 1 && !flipped && chars[seats[0]] && chars[seats[0]] === chars[me]) { flipped = true; pickChar(chars[me] === "castaway" ? "castaway2" : "castaway"); send({ type: "join", playerId: playerId(), ch: G.character }); return; } // both chose the same castaway: the second player gets the other one
+    if (idx === 1 && !flipped && chars[seats[0]] && chars[seats[0]] === chars[me]) { flipped = true; pickChar(chars[me] === "castaway" ? "castaway2" : "castaway"); send(joinMsg()); return; } // both chose the same castaway: the second player gets the other one
     const host = idx === 0, second = !!(p2 && p2.on);
     start.style.display = host ? "" : "none"; L("lobbyHost").style.display = host ? "" : "none";
     if (host) {
@@ -5995,8 +6369,18 @@ function syncBreathToggle() { document.getElementById("breathOn").classList.togg
 document.getElementById("breathOn").addEventListener("click", () => { audioPrefs.breath = true; saveAudioPrefs(); syncBreathToggle(); });
 document.getElementById("breathOff").addEventListener("click", () => { audioPrefs.breath = false; saveAudioPrefs(); syncBreathToggle(); });
 syncBreathToggle();
-document.getElementById("sensSlider").addEventListener("input", (e) => { G.sensitivity = e.target.value / 100; });
-const polish = installPolish({ THREE, camera, renderer, composer, bloomPass, scene, sun, scatter, ShaderPass, applyScatterDetail });
+// Look sensitivity: each player sets their own (it is kept on this device): Low / Medium / High, or anything in between with the slider (main menu settings and the pause menu).
+function setSensitivity(v, save = true) {
+  v = Math.min(2.5, Math.max(0.3, +v || 1)); G.sensitivity = v;
+  for (const el of document.querySelectorAll(".sensRange")) el.value = String(Math.round(v * 100));
+  for (const b of document.querySelectorAll(".sensPresets [data-sens]")) b.classList.toggle("selected", Math.abs(+b.dataset.sens - v) < 0.03);
+  if (save) try { localStorage.setItem("castaway.sens", String(v)); } catch { /* storage unavailable */ }
+}
+for (const el of document.querySelectorAll(".sensRange")) el.addEventListener("input", (e) => setSensitivity(e.target.value / 100));
+for (const b of document.querySelectorAll(".sensPresets [data-sens]")) b.addEventListener("click", () => setSensitivity(+b.dataset.sens));
+{ let saved = null; try { saved = localStorage.getItem("castaway.sens"); } catch { /* ignore */ } setSensitivity(saved ? +saved : 1, false); }
+G.phoneScale = PHONE && ((navigator.deviceMemory || 4) <= 4 || (navigator.hardwareConcurrency || 8) <= 4) ? 0.8 : 1; // a weak phone (little memory / few cores) starts with a lighter picture; the frame-time watcher below goes lower if it still stutters
+const polish = installPolish({ THREE, camera, renderer, composer, bloomPass, scene, sun, scatter, ShaderPass, applyScatterDetail, scale: () => G.phoneScale || 1 });
 try { // is the browser drawing with the CPU? (hardware acceleration switched off, or no usable GPU driver)
   const gl = renderer.getContext(), ext = gl.getExtension("WEBGL_debug_renderer_info");
   G.gpuName = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
@@ -6066,6 +6450,7 @@ function runWithLoader(work) {
       await Promise.race([Promise.all(modelsLoading), new Promise((r) => setTimeout(r, 15000))]); // wait for the tree / creature models (but never hang on a slow connection)
       await work();
       await warmUp();
+      try { const other = (G.seats || []).find((id) => id !== G.you), ch = other && (G.chars || {})[other]; if (ch) remote.prebuild(ch); } catch { /* it is built when they first appear */ } // (the friend's castaway is built now, not in the middle of a frame)
     } catch (err) {
       console.error("starting the game failed:", err);
       try { // never leave the player on a blank dimmed picture: say so, then back to the new-game screen
@@ -6115,6 +6500,11 @@ const room = new URLSearchParams(location.search).get("room") || (() => {
     return r;
   } catch { return "main"; }
 })();
+// The server issues a secret token the first time this browser joins a room ({type:"welcome"}); joining that room again needs it, so nobody can take this seat by sending our playerId.
+function roomToken(set) {
+  try { const all = JSON.parse(localStorage.getItem("hf:game:tokens") || "{}"); if (set !== undefined) { if (set) all[room] = set; else delete all[room]; localStorage.setItem("hf:game:tokens", JSON.stringify(all)); } return all[room] || ""; } catch { return ""; }
+}
+const joinMsg = () => ({ type: "join", playerId: playerId(), token: roomToken(), ch: G.character || "castaway" });
 function playerId() {
   const key = "hf:game:playerId";
   let id = localStorage.getItem(key);
@@ -6138,7 +6528,7 @@ function updatePartnerBanner() { // two seats, and the other one is not connecte
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(proto + "//" + location.host + "/ws/" + encodeURIComponent(room));
-  socket.addEventListener("open", () => { retry = 0; wasOpen = true; setNetBanner(""); send({ type: "join", playerId: playerId(), ch: G.character || "castaway" }); });
+  socket.addEventListener("open", () => { retry = 0; wasOpen = true; setNetBanner(""); send(joinMsg()); });
   socket.addEventListener("message", (ev) => {
     if (ev.data === PONG) return;
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
@@ -6149,9 +6539,17 @@ function connect() {
       if (started && G.prevOnline && G.seats.length > 1) { if (G.online > G.prevOnline) showHint("Your friend joined the game"); else if (G.online < G.prevOnline) showHint("Your friend left the game"); }
       G.prevOnline = G.online; G.partner = msg.partner || null; updatePartnerBanner();
     }
+    else if (msg.type === "welcome") { if (msg.playerId === playerId() && typeof msg.token === "string") roomToken(msg.token); }
+    else if (msg.type === "snap") { // the server did not believe a position (too fast): back to the last one it accepted
+      if (player && typeof msg.x === "number" && typeof msg.z === "number" && (msg.c || "") === (G.inCave || "")) { player.position.set(msg.x, msg.y, msg.z); if (G.vel) { G.vel.x = 0; G.vel.z = 0; } }
+    }
+    else if (msg.type === "evt") onEvt(msg);
     else if (msg.type === "peer") remote.onPeer(msg);
     else if (msg.type === "peer_left") remote.onLeft(msg.id);
-    else if (msg.type === "error") { G.lastError = { error: msg.error, at: performance.now() }; console.warn("game error:", msg.error); }
+    else if (msg.type === "error" && msg.error === "bad token") { // this id belongs to somebody else here (the saved token is gone or wrong): start over as a new player
+      try { localStorage.removeItem("hf:game:playerId"); } catch { /* none */ } roomToken(null); send(joinMsg());
+    }
+    else if (msg.type === "error") { G.lastError = { error: msg.error, at: performance.now() }; if (pairOn() && (msg.error === "already taken" || msg.error === "already looted")) { showHint("Your friend already took this"); syncNodes(); } console.warn("game error:", msg.error); }
   });
   socket.addEventListener("close", () => {
     retry = Math.min(retry + 1, 6);
@@ -6169,7 +6567,16 @@ function sendPos(now) {
   const sp = posSent.t ? Math.hypot(p.x - posSent.x, p.z - posSent.z) / dtS : 0;
   posSent.t = now; posSent.x = p.x; posSent.z = p.z;
   const a = tpl ? (tpl.sprintFx || tpl.state === "run" ? 2 : tpl.state === "walk" ? 1 : 0) : 0;
-  send({ type: "pos", x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +player.rotation.y.toFixed(3), sp: +Math.min(sp, 20).toFixed(2), a, ch: attachedCharacterKey || G.character || "castaway", c: G.inCave || "" });
+  const jumped = posSent.t && Math.hypot(p.x - posSent.px, p.z - posSent.pz) > 30 * dtS + 4; // a deliberate teleport (the drive out, a cave stair): the server believes it, once in a while
+  posSent.px = p.x; posSent.pz = p.z;
+  const v = G.view, now2 = performance.now();
+  if (G.hasBreaker && !G.hadBreaker) { G.actK = 2; G.actUntil = now2 + 1800; G.hammerShowUntil = now2 + 3200; } // I have just taken a hammer: the friend sees me bend down and then hold it a moment
+  G.hadBreaker = !!G.hasBreaker;
+  const hammer = !!G.hasBreaker && (now2 < gear.breakUntil || now2 < (G.hammerShowUntil || 0));
+  const gb = v ? (v.hasGun ? 1 : 0) | (v.hasSpear ? 2 : 0) | (G.hasBane ? 4 : 0) | (G.hasTorch ? 8 : 0) | (G.hasFlashlight ? 16 : 0) : 0, hb = hammer ? 4 : gear.shown === "gun" ? 1 : gear.shown === "spear" ? 2 : gear.shown === "bane" ? 3 : 0;
+  if (pairOn()) { syncNodes(); syncPickups(); }
+  const act = now2 < (G.actUntil || 0) ? G.actK | 0 : 0;
+  send({ type: "pos", act, g: gb, h: hb, t: G.hasTorch ? (G.torchStowed ? 1 : 2) : 0, f: G.flashOn ? 1 : 0, tp: jumped ? 1 : 0, x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +player.rotation.y.toFixed(3), sp: +Math.min(sp, 20).toFixed(2), a, ch: attachedCharacterKey || G.character || "castaway", c: G.inCave || "" });
 }
 setInterval(() => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(PING); }, 30000);
 
@@ -6453,11 +6860,13 @@ const PERF = { slow: 0, ignoreUntil: 0 };
 document.addEventListener("visibilitychange", () => { PERF.ignoreUntil = performance.now() + 2000; PERF.slow = 0; }); // the first frames after a hidden tab are always long
 function watchFrameTime(rawMs, now) {
   if (document.hidden || window.__noWatch || loadingBusy || G.paused || now < PERF.ignoreUntil || !polish) return; // window.__noWatch: set by test tooling only
+  if (!PHONE && G.seats && G.seats.length > 1) { PERF.slow = 0; return; } // a desktop in a shared game keeps its graphics: a second window on the same computer, or a friend joining, must not make it drop to Medium / Low (phones are on Low already)
   if (rawMs > 70) PERF.slow += Math.min(rawMs, 1500); else PERF.slow = Math.max(0, PERF.slow - 40);
   if (PERF.slow < 5000) return;
   PERF.slow = 0; PERF.ignoreUntil = now + 3000; // let the new level settle before judging again
   const order = ["high", "medium", "low"], at = order.indexOf(polish.level);
   if (at >= 0 && at < order.length - 1) { polish.setQuality(order[at + 1], true); showHint("Graphics lowered to keep the game smooth (Settings > Graphics)."); }
+  else if (PHONE && (G.phoneScale || 1) > 0.55) { G.phoneScale = Math.max(0.55, (G.phoneScale || 1) - 0.15); polish.setQuality("low", true); showHint("Picture made lighter to keep the game smooth."); } // already on Low and still slow: fewer pixels (phones only)
 }
 function animate() {
   requestAnimationFrame(animate);
@@ -6489,7 +6898,7 @@ function animate() {
   const flags = updateMovement(dt);
   updateInteraction();
   nearestThreatDist = Infinity; zombieNearDist = Infinity;
-  if (!G.inCave) updateCreatures(dt); // nothing hunts you underground (yet)
+  if (!G.inCave || pairOn()) updateCreatures(dt); // nothing hunts you underground (yet); with a friend outside the creatures still hunt them
   updateWardenStory(dt); updateWarden(dt); // the Warden's signs / escape scene, then the Warden itself (it only waits outside a cave you are in)
   updateTorch(dt);
   { const th = torchHeldObject(); if (th && G.hasBreaker && performance.now() < gear.breakUntil) th.visible = false; } // both hands are on the hammer: the torch is not in the left hand
@@ -6499,7 +6908,7 @@ function animate() {
   if (!G.inCave) { updateHuts(); updateZones(); }
   updateKnockbacks(dt);
   updateCrosshair();
-  if (!G.inCave) updateGuards(dt);
+  if (!G.inCave || pairOn()) updateGuards(dt);
   updateZombies(dt);
   updateCaveCries();
   updateFear(dt);
@@ -6542,7 +6951,7 @@ function animate() {
     G.accumDt = 0;
   }
   if (G.seats && G.seats.length > 1 && !G.spectator && player && now - posSent.t > 100) sendPos(now); // (only with a second player in the room)
-  remote.update(dt, G.inCave || "");
+  remote.update(dt, G.inCave || "", player && player.position);
   if (!G.codeOpen || G.codeSkip % 4 === 0) composer.render(); // (keypad open: a quarter of the frames, so the panel and the keys never wait for the GPU)
 }
 
@@ -6578,7 +6987,7 @@ if (DEBUG) {
     drv: () => ({ s: DRV.s, v: DRV.v, done: DRV.done, wallBroken: !!(boatSpot && boatSpot.bridge && boatSpot.bridge.wall.broken), escaping: !!G.escaping, gameOver: !!(G.view && G.view.gameOver), win: !!(G.view && G.view.win), len: boatSpot && boatSpot.bridge && boatSpot.bridge.length, wallS: boatSpot && boatSpot.bridge && boatSpot.bridge.wallS, bx: boatSpot && boatSpot.pos.x, bz: boatSpot && boatSpot.pos.z }),
     zones: () => JSON.stringify({ spots: ZN.spots, entrances: ZN.entrances, anchors: Object.fromEntries(Object.entries(ZN.anchors).map(([k, v]) => [k, v.toArray()])), vehicle: ZN.vehicle }),
     parts: () => artifacts.map((a) => ({ id: a.id, name: partName(a.id), pos: a.pos.toArray(), d: Math.round(Math.hypot(a.pos.x, a.pos.z)) })),
-    height: islandHeight, exit: () => boatSpot && boatSpot.pos.toArray(), nodes: () => nodes.map((n) => ({ t: n.type, x: n.pos.x, z: n.pos.z })), camps: () => campSpots.map((c) => c.pos.toArray()), pos: () => player.position.toArray(), huts: hutsInfo, pickups: () => ammoBoxes.map((a) => ({ label: typeof a.label === "function" ? a.label() : a.label, pos: a.pos.toArray(), taken: a.taken })), warden: () => radarExtra[0], wardenState: wardenDebug, send, creatures: () => creatures, camera: () => camera, setCam(fn) { G.dbgCam = fn; }, key(k) { window.dispatchEvent(new KeyboardEvent("keydown", { key: k })); window.dispatchEvent(new KeyboardEvent("keyup", { key: k })); },
+    height: islandHeight, exit: () => boatSpot && boatSpot.pos.toArray(), nodes: () => nodes.map((n) => ({ t: n.type, x: n.pos.x, z: n.pos.z })), camps: () => campSpots.map((c) => c.pos.toArray()), pos: () => player.position.toArray(), huts: hutsInfo, pickups: () => ammoBoxes.map((a) => ({ label: typeof a.label === "function" ? a.label() : a.label, pos: a.pos.toArray(), taken: a.taken })), warden: () => radarExtra[0], wardenState: wardenDebug, send, creatures: () => creatures, guards: () => guards, camera: () => camera, setCam(fn) { G.dbgCam = fn; }, key(k) { window.dispatchEvent(new KeyboardEvent("keydown", { key: k })); window.dispatchEvent(new KeyboardEvent("keyup", { key: k })); },
     skipToDay(n, night = false) {
       G.dbgSkipUntil = performance.now() + 4000; // show day n (optionally at night). With the server started as CASTAWAY_DEBUG=1 this changes the real server state (the Warden stage follows the rules); otherwise it only changes what this client shows
       if (G.view && G.view.debugEnabled) { lastDay = n; send({ type: "action", action: { type: "debug", day: n, time: night ? 0.95 : 0.3 } }); return n; }
@@ -6613,6 +7022,9 @@ if (DEBUG) {
     swingPose(u) { gear.dbgU = u == null ? null : u; gear.breakUntil = u == null ? 0 : performance.now() + 3e6; return JSON.stringify({ body: gear.body, wB: gear.wB, wR: gear.wR }); }, // hold the Heavy Rock Breaker in the hand, frozen u seconds into a swing (null: back to normal)
     wardenAtk: (kind) => debugForceAttack(kind), // every attack of the Warden is this kind from now on ("slam", "swipe", "grab"; nothing: by chance)
     seized: () => !!G.seized, // the Warden is holding / has thrown the player
+    friend: () => remote.partner(),
+    gfx: () => ({ pr: renderer.getPixelRatio(), shadow: renderer.shadowMap.enabled, level: polish.level, scale: G.phoneScale, bloom: bloomPass.enabled }),
+    boxes: () => ammoBoxes.map((b) => ({ id: b.id || null, x: +b.pos.x.toFixed(1), z: +b.pos.z.toFixed(1), taken: !!b.taken, carry: !!b.carryKey, label: typeof b.label === "string" ? b.label : "" })),
     zombies: () => zombies, // the sealed cave's zombies
     spawnZombie(kind = "walker", id = "dbg" + zombies.length, dist = 9, state = "wander") { // one zombie `dist` metres in front of the player, outside the sealed-cave event
       const a = G.yaw, x = player.position.x + Math.sin(a) * dist, zz = player.position.z + Math.cos(a) * dist, z = createZombie(kind, id), ud = z.userData;
