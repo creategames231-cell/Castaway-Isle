@@ -7,13 +7,13 @@
 // The cache is pushed into the game's ammoBoxes list, so pickup, prompt, minimap icon and the +ammo reward all use the existing
 // "pickup_ammo" action. All timing uses performance.now() timestamps checked in update (no setTimeout / setInterval to leak).
 import * as THREE_NS from "three";
-import { BALANCE, wardenStageFor } from "/balance.js";
-import { ZN, solidAtPoint, solidBetween } from "/terrain.js";
-import { CAVE, doorInfo, shakeDoor, setDoorGlow, breakDoor, caveDust, cavePoint } from "/caves.js";
+import { BALANCE, wardenStageFor } from "/js/core/balance.js";
+import { ZN, solidAtPoint, solidBetween } from "/js/world/terrain.js";
+import { CAVE, doorInfo, shakeDoor, setDoorGlow, breakDoor, caveDust, cavePoint } from "/js/world/caves.js";
 import { GLTFLoader } from "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js";
-import { createHealthBar } from "/healthbar.js";
-import { PHONE, shrinkTextures } from "/zombie-models.js";
+import { createHealthBar } from "/js/entities/healthbar.js";
+import { PHONE, shrinkTextures } from "/js/entities/zombie-models.js";
 
 const W = BALANCE.warden;
 // The Warden's body is the zombie boss model (public/models/zombies/boss.glb, a Mixamo-rigged mesh with one walking clip). It walks with that clip (the clip time follows the

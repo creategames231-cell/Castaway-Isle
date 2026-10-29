@@ -1,4 +1,4 @@
-// Tunables for the new survival / onboarding rules. Imported by the browser (public/client.js) AND the server rules (src/logic.js),
+// Tunables for the new survival / onboarding rules. Imported by the browser (public/js/client.js) AND the server rules (src/logic.js),
 // so a number changed here changes both. Pre-existing constants that were not touched live where they always did.
 export const BALANCE = {
   map: {
@@ -57,7 +57,7 @@ export const BALANCE = {
     chargesPerTree: 3,       // gathers per tree before it disappears (each gather still gives GATHER_AMOUNT.wood from logic.js)
     shrinkPerGather: 0.86,   // tree mesh shrinks a little after every gather so you can see it depleting
   },
-  // Backpack carrying limits: the ONE place to tune them. Read by src/logic.js (server, authoritative) and by the HUD (public/backpack.js).
+  // Backpack carrying limits: the ONE place to tune them. Read by src/logic.js (server, authoritative) and by the HUD (public/js/core/backpack.js).
   // `medicine` is the medkit count. `stone` has no source in the game yet; its limit is ready for when it gets one.
   // Level 1 is what everyone starts with. Level 2 is the Unlimited Backpack, bought with UC (BALANCE.uc): no limit on food / water / wood / stone /
   // medicine and none on weapons (Infinity). `weapons` = how many of the flare gun, spear and Warden's Bane you can carry. `lights` = how many of the
@@ -106,7 +106,7 @@ export const BALANCE = {
     compassIconSize: 17,
     minimapIconSize: 9,
   },
-  warden: {                  // Day 7 guardian (public/warden.js). Every Warden number lives here; nothing in it runs on days 1-6.
+  warden: {                  // Day 7 guardian (public/js/entities/warden.js). Every Warden number lives here; nothing in it runs on days 1-6.
     day: 7,
     testParam: "warden",     // ?warden=1 : client-side only, shows Day 7 + night and lets the Warden spawn (server day / timers / win are untouched)
     testTime: 0.95,          // time of day shown while testing
@@ -174,7 +174,7 @@ export const BALANCE = {
         doorBroken: "The door lies in pieces.",
       },
     },
-    atmosphere: {            // clues before the escape (public/warden.js). Everything is seeded: the same world shows the same clues
+    atmosphere: {            // clues before the escape (public/js/entities/warden.js). Everything is seeded: the same world shows the same clues
       cave: {                // days 1-3 (and still on days 4-6): signs behind the stone door
         doorShakeEverySecs: [14, 30], doorShakeSecs: 1.1, doorShakeMag: 0.035, dustEverySecs: [9, 20], dustCount: 26,
         scratchEverySecs: [10, 24], growlEverySecs: [26, 55], redGlow: { base: 0.22, pulse: 0.1, strengthPerDay: 0.12 },
@@ -189,7 +189,7 @@ export const BALANCE = {
         eyes: { everySecs: [50, 120], showSecs: [0.7, 1.4], range: [18, 32], fromDay: 4 }, // a pair of eyes in the dark, gone almost at once
       },
     },
-    senses: {                // how the free Warden finds you (public/warden.js)
+    senses: {                // how the free Warden finds you (public/js/entities/warden.js)
       sight: { range: 26, nightMult: 0.7, torchMult: 1.5, flashlightMult: 1.3, stormMult: 0.75, fovDot: 0.15, nearRadius: 8 },
       hearing: { walk: 7, sprint: 30, jump: 14, gun: 42, flare: 40 }, // metres: it hears you inside this radius even without seeing you
       sightLostSecs: 2.0,    // keeps chasing your real position this long after losing sight, then goes to the last known spot
@@ -222,7 +222,7 @@ export const BALANCE = {
       beatBpm: 66, beatGain: 0.3, creakGain: 0.16, rustleGain: 0.12, growl: 0.9, whooshGain: 0.35, stompGain: 0.35, stompRange: 30,
     },
   },
-  torch: {                   // night survival: a buried torch + a hidden digging tool (public/terrain.js)
+  torch: {                   // night survival: a buried torch + a hidden digging tool (public/js/world/terrain.js)
     light: { color: 0xffa94d, range: 28, intensity: 60, flicker: 0.25, dayLevel: 0.6, nightLevel: 0.2, height: 1.9, ahead: 3.4 }, // dayLevel / nightLevel: atmosphere light at which the torch is off / full
     place: { tries: 600, minLandHeight: 0.8, shovelFromSpawn: 25, moundFromSpawn: 35, moundFromShovel: 25, clear: 8 },
     digSecs: 2.5, digCancelDist: 3.2, tickMs: 420,
@@ -240,7 +240,7 @@ export const BALANCE = {
       torch: "Torch found! It lights the night \u2014 but the Warden can see the light too.",
     },
   },
-  zones: {                   // fixed areas on both islands (public/terrain.js). a = angle in degrees (x = cos a, z = sin a), r = distance from the island centre in unscaled metres (multiplied by map.scale). The player always starts at (10, 18).
+  zones: {                   // fixed areas on both islands (public/js/world/terrain.js). a = angle in degrees (x = cos a, z = sin a), r = distance from the island centre in unscaled metres (multiplied by map.scale). The player always starts at (10, 18).
     pad: { radius: 12, blend: 8 }, // ground is levelled to the area centre height within radius, then blends back over blend metres
     cliff: { radius: 11, height: 7.5, edge: 4, ramp: 26, rampWidth: 0.6, steepBlock: 1.9 }, // a plateau with a steep face everywhere except one long gentle ramp; slopes steeper than steepBlock stop the player
     maps: {
@@ -329,7 +329,7 @@ export const BALANCE = {
     exitName: "Vehicle",    // label on the exit marker (the broken vehicle next to the beach wreck)
     discoverRadius: 15,      // metres: the first time you get this close, the area is announced
   },
-  caves: {                   // three caves under the island (public/caves.js). Each is a separate dark level far away from the island; the player is moved there and back.
+  caves: {                   // three caves under the island (public/js/world/caves.js). Each is a separate dark level far away from the island; the player is moved there and back.
     cell: 1.8,               // metres per grid cell
     scale: 2,                // every cell of a plan becomes scale x scale cells: tunnels are at least 2 cells (3.6 m) wide and the chambers are big
     origin: { x: 4000, z: 4000, gap: 300 }, // where the caves live in the world (far outside the island); cave i starts at x + i * gap
@@ -378,7 +378,7 @@ export const BALANCE = {
       runner: { health: 2, speed: 3.5, bite: [6, 10], scale: 0.94, tint: 0x7d6f5c },
       heavy: { health: 7, speed: 1.35, bite: [14, 22], scale: 1.2, tint: 0x5b6358 },
     },
-    // The zombie bodies (public/zombie-models.js, files in public/models/zombies/). rig "bones": a rigged body, legs = leg swing (rad), lean = forward hunch (rad), armDown = how far a T-pose arm comes
+    // The zombie bodies (public/js/entities/zombie-models.js, files in public/models/zombies/). rig "bones": a rigged body, legs = leg swing (rad), lean = forward hunch (rad), armDown = how far a T-pose arm comes
     // down, elbows = bend the forearms, bright = brightens a dark texture (all rigs). rig "shader": no skeleton, hip / knee / shoulder = heights on a unit-tall body, armX = where the arms start (half the body width), legs = leg swing (0: a long dress, the legs stay hidden).
     bodies: {
       z1: { rig: "bones", bright: 1.1, height: 1.8, legs: 0.5, lean: 0.2, elbows: true },
@@ -425,7 +425,7 @@ export const BALANCE = {
       name: "Blinding spray", desc: "Blinds the zombies in front of you for a while.",
     },
   },
-  vehicle: {                 // the escape car and the causeway it drives out on (public/client.js)
+  vehicle: {                 // the escape car and the causeway it drives out on (public/js/client.js)
     bridgeLength: 300,       // metres of causeway leading off the island from the car
     bridgeWidth: 7,
     maxSpeed: 24, accel: 9, brake: 14, steer: 5.5, // m/s, m/s^2, m/s^2, m/s of sideways movement at speed
@@ -456,7 +456,7 @@ export const BALANCE = {
     },
     text: { drive: "Hold W to drive, A / D to steer. Follow the causeway \u2014 and smash through the wall!", wall: "Too slow! Back up and drive faster to break through the wall.", crash: "CRASH! The wall breaks \u2014 keep going!", escaped: "You escaped the island!", escapedSub: "Safe at last.", back: "The storm wrecks the car on the causeway and drags you back to shore…", needFuel: "The car needs fuel \u2014 find a can of fuel first.", needParts: "Need all parts before you can build the car" },
   },
-  huts: {                    // 3 small huts: storm shelter, supply hut (food + water), cache hut (ammo + a note that marks the spade). public/terrain.js
+  huts: {                    // 3 small huts: storm shelter, supply hut (food + water), cache hut (ammo + a note that marks the spade). public/js/world/terrain.js
     count: 5, tries: 1400, ringMin: 16, ringMax: 62, spawn: { x: 10, z: 18 },
     minLandHeight: 0.8, maxSlope: 0.7,          // flat, dry ground under the whole footprint
     fromSpawn: 12, fromZone: 22, fromPickups: 8, fromTrees: 6, fromRocks: 4, fromWater: 8, apart: 26, // metres
@@ -493,7 +493,7 @@ export const BALANCE = {
   },
 };
 
-// The Hollow Warden's story stage for a given day: shared by the server rules (src/logic.js) and the client (public/warden.js).
+// The Hollow Warden's story stage for a given day: shared by the server rules (src/logic.js) and the client (public/js/entities/warden.js).
 // The part's name as the player sees it on this map (the Lost Civilization builds a rowing boat, so its parts are oars, planks and so on).
 export function partNameFor(map, i) {
   const p = BALANCE.parts[i]; if (!p) return "Part";

@@ -69,17 +69,26 @@ The only practical differences:
 
 ```
 castaway-isle-local/
-├── server.js          # local backend: static files + game protocol over WebSocket
-├── fetch-models.js     # one-time script to download the 3D model binaries
+├── server.js                 # backend: static files + game protocol over WebSocket (rooms, 2 players)
 ├── package.json
 ├── src/
-│   └── logic.js         # the game's rules — six pure functions, same as hosted
-└── public/
-    ├── index.html        # page shell, HUD, all menu screens
-    ├── client.js          # the entire game client (Three.js scene, input, audio, UI)
-    └── models/            # 3D assets (populated by fetch-models.js)
+│   └── logic.js              # the game's rules (pure functions, shared by the server)
+├── public/
+│   ├── index.html            # page shell, HUD, all menu screens
+│   ├── manifest.webmanifest, icon.svg
+│   ├── js/
+│   │   ├── client.js         # game client: Three.js scene, input, audio, UI, co-op sync
+│   │   ├── core/             # balance.js (all numbers), backpack.js (pack and shop rules)
+│   │   ├── world/            # terrain.js (island, landmarks, sealed cave), caves.js (the caves)
+│   │   └── entities/         # warden.js, zombie-models.js, zombie-voice.js, healthbar.js, remote-players.js
+│   ├── models/               # 3D models and textures (populated by scripts/fetch-models.js)
+│   └── assets/               # images and audio
+├── scripts/
+│   └── fetch-models.js       # one-time script to download the 3D model binaries
+├── tests/                    # backpack.test.mjs
+└── docs/                     # overview.md, CHANGELOG.md, AUDIT.md
 ```
 
 If you want to change how the game plays, `src/logic.js` is almost always the
 right place — it's deliberately small and self-contained. Visual/behavioral
-changes (movement, camera, creature AI, UI) live in `public/client.js`.
+changes (movement, camera, creature AI, UI) live in `public/js/client.js`.

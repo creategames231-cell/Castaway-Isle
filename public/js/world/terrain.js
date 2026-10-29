@@ -3,7 +3,7 @@
 //   forestHeight / ruinsHeightAt   the natural ground height of each island (no levelled pads yet)
 //   shuffleZoneSlots / zoneLayoutFor   which of the island's slots every named area stands on in a given game
 // The SERVER decides the layout of a game (select_level) and sends it in the view; the client only builds what it is told.
-import { BALANCE } from "./balance.js";
+import { BALANCE } from "../core/balance.js";
 
 const Z = BALANCE.zones;
 const D2R = Math.PI / 180;

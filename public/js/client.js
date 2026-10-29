@@ -5,20 +5,20 @@ import { EffectComposer } from "https://unpkg.com/three@0.160.0/examples/jsm/pos
 import { RenderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/OutputPass.js";
-import { BALANCE as B } from "/balance.js";
+import { BALANCE as B } from "/js/core/balance.js";
 let MAP_S = B.map.scale; // island size multiplier: set per map in buildWorld (balance.js map.scales)
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
-import { initCaves, buildCaves, cavePoint, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/caves.js";
-import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/terrain.js";
-import { setOutdoorsVisible, updateNearPlants, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/terrain.js";
-import { forestHeight, solidBetween, sealedRemoteStrike } from "/terrain.js";
-import { debugForceAttack, wardenWarmGroup, initWarden, updateWarden, resetWarden, hitWarden, flareShot, applyWardenSnapshot, friendHitWarden, friendTookCache, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/warden.js";
-import { wardenStageFor } from "/balance.js";
-import { zombieVoice, setZombieEcho, prepareZombieVoice } from "/zombie-voice.js";
-import { createHealthBar } from "/healthbar.js";
-import { PHONE, preloadZombieModels, zombieWarmGroup, buildZombieBody, animateZombieBody, disposeZombieBody, setZombieBlind } from "/zombie-models.js";
-import { createRemotePlayers } from "/remote-players.js";
-import { capacityOf, roomFor, lootContents, planLoot, nextLevelOf, stateKeyOf, shopPrice, shopBlock, weaponCapOf, lightCapOf } from "/backpack.js";
+import { initCaves, buildCaves, cavePoint, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/js/world/caves.js";
+import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/js/world/terrain.js";
+import { setOutdoorsVisible, updateNearPlants, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/js/world/terrain.js";
+import { forestHeight, solidBetween, sealedRemoteStrike } from "/js/world/terrain.js";
+import { debugForceAttack, wardenWarmGroup, initWarden, updateWarden, resetWarden, hitWarden, flareShot, applyWardenSnapshot, friendHitWarden, friendTookCache, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/js/entities/warden.js";
+import { wardenStageFor } from "/js/core/balance.js";
+import { zombieVoice, setZombieEcho, prepareZombieVoice } from "/js/entities/zombie-voice.js";
+import { createHealthBar } from "/js/entities/healthbar.js";
+import { PHONE, preloadZombieModels, zombieWarmGroup, buildZombieBody, animateZombieBody, disposeZombieBody, setZombieBlind } from "/js/entities/zombie-models.js";
+import { createRemotePlayers } from "/js/entities/remote-players.js";
+import { capacityOf, roomFor, lootContents, planLoot, nextLevelOf, stateKeyOf, shopPrice, shopBlock, weaponCapOf, lightCapOf } from "/js/core/backpack.js";
 
 const LEVEL_SPEED = { 1: 0.9, 2: 1.0, 3: 1.4 };
 const LEVEL_COUNT = { 1: 2, 2: 3, 3: 6 };
@@ -522,7 +522,7 @@ function loadCharacterTemplate(name, path) {
 }
 loadCharacterTemplate("castaway", "/models/castaway.glb");
 loadCharacterTemplate("castaway2", "/models/castaway2.glb");
-const remote = createRemotePlayers({ scene, SkeletonUtils, getTemplate: (k) => characterTemplates[k], phone: PHONE, gearKit: buildAvatarGear }); // the other player of a two-player game (public/remote-players.js)
+const remote = createRemotePlayers({ scene, SkeletonUtils, getTemplate: (k) => characterTemplates[k], phone: PHONE, gearKit: buildAvatarGear }); // the other player of a two-player game (public/js/entities/remote-players.js)
 // The male run cycle lives in castaway-running.glb. It shares the castaway skeleton, so the clip is bound straight onto the
 // castaway model: no model swap while sprinting (no flicker, the held weapon stays attached).
 let maleRunClip = null, maleRunScene = null;
@@ -1708,7 +1708,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   G.worldSeed = worldSeed > 0 ? Math.floor(worldSeed) : 0;
   G.map = mapId; seed = G.worldSeed || 1337;
   zombieModelsReady = false; if (mapId === "forest") preloadZombieModels().then(() => { zombieModelsReady = true; }, () => { zombieModelsReady = true; }); else zombieModelsReady = true;
-  if (false) preloadZombieModels(); // the sealed cave's zombies (public/zombie-models.js): their bodies download in the background while the world is built (warmUp() waits for them)
+  if (false) preloadZombieModels(); // the sealed cave's zombies (public/js/entities/zombie-models.js): their bodies download in the background while the world is built (warmUp() waits for them)
   MAP_S = B.map.scale = B.map.scales[mapId] || B.map.scales.forest; syncMapScale(); // the desert island is bigger than the forest one
   for (const n of nodes) scene.remove(n.mesh); nodes.length = 0;
   for (const a of artifacts) scene.remove(a.mesh); artifacts.length = 0;
@@ -2075,7 +2075,7 @@ function updateGuards(dt) {
   }
 }
 
-// Day 7 Hollow Warden (public/warden.js). radarExtra holds the Warden only while it is awake; the minimap and threat arrow read it like guards[].
+// Day 7 Hollow Warden (public/js/entities/warden.js). radarExtra holds the Warden only while it is awake; the minimap and threat arrow read it like guards[].
 // Getters because player / boatSpot / gunPickup are re-assigned on every world rebuild.
 const radarExtra = [];
 initTorch({ // buried torch + hidden spade (terrain.js)
@@ -2887,7 +2887,7 @@ function updateZombieBar(z, dist) { // over its head while it lives: the health 
   const hits = dmg ? Math.ceil(ud.health / dmg) : 0; b.set(ud.health, ud.maxHealth, hits ? hits + (hits === 1 ? " HIT" : " HITS") : "");
 }
 function createZombieBody(kindName, id) {
-  const zb = buildZombieBody(kindName, id); // one of the zombie bodies (public/zombie-models.js), once they have arrived
+  const zb = buildZombieBody(kindName, id); // one of the zombie bodies (public/js/entities/zombie-models.js), once they have arrived
   if (zb) {
     const K = B.sealedCave.kinds[kindName] || B.sealedCave.kinds.walker, root = new THREE.Group(); root.add(zb.group); root.scale.setScalar(K.scale);
     root.userData = { isZombie: true, id, kind: kindName, health: K.health, maxHealth: K.health, speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, body: zb.rig, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
@@ -3368,7 +3368,7 @@ function ownedWeapons(v) {
   const o = [];
   if (v && v.hasGun) o.push("gun");
   if (v && v.hasSpear) o.push("spear");
-  if (G.hasBane) o.push("bane"); // the Warden's Bane (public/warden.js)
+  if (G.hasBane) o.push("bane"); // the Warden's Bane (public/js/entities/warden.js)
   return o;
 }
 function activeWeapon(v) {
@@ -3655,7 +3655,7 @@ function ensureGear(tpl) {
   host.add(bag); gear.bag = bag; gear.tpl = tpl;
   return true;
 }
-// The OTHER player's gear (public/remote-players.js calls this for their avatar): the same rucksack, the same weapons on the back or in the hand, the torch and the flashlight as on
+// The OTHER player's gear (public/js/entities/remote-players.js calls this for their avatar): the same rucksack, the same weapons on the back or in the hand, the torch and the flashlight as on
 // us (ensureGear), mounted on the avatar's own skeleton. apply({ g, h, t, f }) shows what they carry: g = bits of what they own (1 gun, 2 spear, 4 Bane, 8 torch, 16 flashlight),
 // h = what is in the hand (0 nothing, 1 gun, 2 spear, 3 Bane, 4 the hammer), t = the torch (0 none, 1 on the pack, 2 in the hand), f = the flashlight is on.
 function buildAvatarGear(root, holder, key) {
@@ -4299,7 +4299,7 @@ function updateThreat(dt, now) {
 function updateFear(dt) {
   const near = Math.max(0, Math.min(1, 1 - nearestThreatDist / 14));
   let target = near * (isNearAnyShelter() ? 0.25 : G.view && G.view.isNight ? 1 : 0.7);
-  if (G.wardenFear > target) target = G.wardenFear; // the Hollow Warden within vignetteRange (public/warden.js)
+  if (G.wardenFear > target) target = G.wardenFear; // the Hollow Warden within vignetteRange (public/js/entities/warden.js)
   G.fear += (target - G.fear) * Math.min(1, dt * 3);
   const o = G.fear < 0.02 ? "0" : G.fear.toFixed(2);
   if (fearEl.dataset.o !== o) { fearEl.dataset.o = o; fearEl.style.opacity = o; }

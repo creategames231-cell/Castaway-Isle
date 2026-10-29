@@ -1,6 +1,6 @@
-import { BALANCE as B, wardenStageFor, partNameFor } from "../public/balance.js";
-import { zoneLayoutFor, partLayoutFor, mapScale } from "../public/terrain.js";
-import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock, GEAR, weaponsHeld, lightsHeld, weaponCapOf, lightCapOf } from "../public/backpack.js";
+import { BALANCE as B, wardenStageFor, partNameFor } from "../public/js/core/balance.js";
+import { zoneLayoutFor, partLayoutFor, mapScale } from "../public/js/world/terrain.js";
+import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock, GEAR, weaponsHeld, lightsHeld, weaponCapOf, lightCapOf } from "../public/js/core/backpack.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 2 }; // two-player co-op: both players share one run (server.js: the clock follows one player's ticks)
 

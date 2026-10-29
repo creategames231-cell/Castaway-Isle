@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js";
-import { BALANCE } from "/balance.js";
+import { BALANCE } from "/js/core/balance.js";
 
 const SC = BALANCE.sealedCave, TPL = {}; // id -> { scene, cfg }
 let started = false;

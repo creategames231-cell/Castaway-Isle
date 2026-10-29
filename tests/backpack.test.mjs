@@ -1,9 +1,9 @@
 // Backpack carrying limits: server rules (src/logic.js). Run: node tests/backpack.test.mjs
 import assert from "node:assert/strict";
 import { setup, validateAction, applyAction, viewFor, creditUc, rerollParts } from "../src/logic.js";
-import { BALANCE as B } from "../public/balance.js";
-import { weaponCapOf, lightCapOf } from "../public/backpack.js";
-import { partLayoutFor, zoneLayoutFor } from "../public/terrain.js";
+import { BALANCE as B } from "../public/js/core/balance.js";
+import { weaponCapOf, lightCapOf } from "../public/js/core/backpack.js";
+import { partLayoutFor, zoneLayoutFor } from "../public/js/world/terrain.js";
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log("ok  " + name); };

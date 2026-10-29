@@ -10,8 +10,8 @@ A single-player 3D survival game. Three.js client, a small Node `ws` server that
 |---|---|---|
 | `server.js` | ~190 | HTTP static server for `public/` and a WebSocket server (`/ws/<room>`). One seat per room; the newest tab takes the seat, older tabs become spectators. Runs `src/logic.js`. |
 | `src/logic.js` | ~290 | **Authoritative rules**: `setup`, `validateAction`, `applyAction`, `viewFor`. Day clock, hunger/thirst/stamina drain, storms, shelter / spear / boat costs, damage. The client never imports it. |
-| `public/balance.js` | new | Tunables for the Phase 1 rules. Imported by **both** the browser and `src/logic.js`. |
-| `public/client.js` | ~3500 | Everything on the client (see map below). |
+| `public/js/core/balance.js` | new | Tunables for the Phase 1 rules. Imported by **both** the browser and `src/logic.js`. |
+| `public/js/client.js` | ~3500 | Everything on the client (see map below). |
 | `public/index.html` | ~470 | HUD markup, all CSS (incl. mobile media blocks), menu / How to Play screens. |
 | `public/models/*.glb` | | `castaway`, `castaway2`, `castaway-running`, `creature`, menu models. |
 

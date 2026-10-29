@@ -6,8 +6,8 @@
 // Each cave is a small grid plan (carved with tunnels and blobs, or rectangles for the ancient halls). From the plan we build merged floor / wall /
 // ceiling meshes (rock is jittered, stone is straight), and the walkable cells double as collision (caveClamp) and as the minimap (drawCaveMap).
 // Light: the world goes black inside (client.js updateSky), the flashlight (one SpotLight, key L) and the torch light the way.
-import { BALANCE } from "/balance.js";
-import { makeKit } from "/terrain.js";
+import { BALANCE } from "/js/core/balance.js";
+import { makeKit } from "/js/world/terrain.js";
 
 const CV = BALANCE.caves;
 const BOAT = () => !!(TL && TL.G && BALANCE.vehicle.boatMaps.includes(TL.G.map)); // the Lost Civilization builds a boat: the can is a can of pitch there
@@ -379,7 +379,7 @@ function invisible(K, x, y, z) { const m = new K.THREE.Mesh(K.geo("inv", () => n
 
 // ── the Warden's stone door (cave 3) ────────────────────────────────────────────────────────────────────────
 // Behind the door is the Warden's cell (carved in buildCaves, def.prison). The door has cracks that glow red, can shake, and can break apart. The story
-// (public/warden.js) drives all of it through the exports at the bottom of this file; src/logic.js decides when the Warden is free.
+// (public/js/entities/warden.js) drives all of it through the exports at the bottom of this file; src/logic.js decides when the Warden is free.
 let glowTex = null;
 function glowTexture(THREE) {
   if (glowTex) return glowTex;
@@ -480,7 +480,7 @@ function updateDoor(dt) {
     if (p.m.position.y < p.h) { p.m.position.y = p.h; if (Math.abs(p.vy) > 1.2) { p.vy = -p.vy * 0.3; p.vx *= 0.6; p.vz *= 0.6; p.sx *= 0.5; p.sy *= 0.5; } else { p.rest = true; } }
   }
 }
-// ── Warden story API (used by public/warden.js) ──
+// ── Warden story API (used by public/js/entities/warden.js) ──
 export function doorInfo() { const d = CAVE.door; return d ? { broken: d.broken, x: d.x, z: d.z, cave: d.def.key, inside: CAVE.current === d.def } : null; }
 export function shakeDoor(secs, mag) { const d = CAVE.door; if (d && !d.broken) { d.shakeUntil = performance.now() + secs * 1000; d.shakeMag = mag; } }
 export function setDoorGlow(k) { if (CAVE.door && !CAVE.door.broken) CAVE.door.glowT = k; }

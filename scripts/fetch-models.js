@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE = "https://castaway-isle.higgsfield.app/models/";
 const FILES = ["castaway.glb", "castaway2.glb", "creature.glb", "tree.glb", "pillar.glb"];
-const OUT_DIR = path.join(__dirname, "public", "models");
+const OUT_DIR = path.join(__dirname, "..", "public", "models");
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
