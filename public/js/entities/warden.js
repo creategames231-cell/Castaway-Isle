@@ -597,7 +597,7 @@ function trySpawn() {
   if (!BOSS.tpl && !BOSS.failed) return false; // the boss model is still downloading: it appears as soon as it has arrived
   const THREE = C.THREE, R = makeResources(THREE), H = C.islandHeight;
   const { root, rig } = buildCreature(THREE, R);
-  S.res = R; S.rig = rig; S.root = root; S.cx = T.cx; S.cz = T.cz;
+  root.userData.noCull = true; S.res = R; S.rig = rig; S.root = root; S.cx = T.cx; S.cz = T.cz;
   S.bar = createHealthBar({ label: "HOLLOW WARDEN", width: 2.7 }); S.bar.sprite.position.set(0, (BOSS.height + 0.6) / W.body.scaleX, 0); root.add(S.bar.sprite); // over its head: its health, and how many hits of the Bane that is
   root.position.set(T.cx, H(T.cx, T.cz) + 0.02, T.cz);
   if (rig.boss) root.scale.setScalar(W.body.scaleX); else root.scale.set(W.body.scaleX, W.body.scaleY, W.body.scaleX); // taller and much bulkier (the boss model keeps its own proportions: uniform)

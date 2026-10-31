@@ -16,7 +16,7 @@ import { debugForceAttack, wardenWarmGroup, initWarden, updateWarden, resetWarde
 import { wardenStageFor } from "/js/core/balance.js";
 import { zombieVoice, setZombieEcho, prepareZombieVoice } from "/js/entities/zombie-voice.js";
 import { createHealthBar } from "/js/entities/healthbar.js";
-import { PHONE, preloadZombieModels, zombieWarmGroup, buildZombieBody, animateZombieBody, disposeZombieBody, setZombieBlind } from "/js/entities/zombie-models.js";
+import { PHONE, shrinkTextures, preloadZombieModels, zombieWarmGroup, buildZombieBody, animateZombieBody, disposeZombieBody, setZombieBlind } from "/js/entities/zombie-models.js";
 import { createRemotePlayers } from "/js/entities/remote-players.js";
 import { capacityOf, roomFor, lootContents, planLoot, nextLevelOf, stateKeyOf, shopPrice, shopBlock, weaponCapOf, lightCapOf } from "/js/core/backpack.js";
 
@@ -56,6 +56,7 @@ const app = document.getElementById("app");
 const renderer = new THREE.WebGLRenderer({ antialias: !isTouch }); // the post-processing composer does not use the screen MSAA anyway, so on phones it would only cost memory
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+THREE.Texture.DEFAULT_ANISOTROPY = Math.min(renderer.capabilities.getMaxAnisotropy(), 4); // every texture made from now on is sharp at a slant (the ground, far away): 4x anisotropic filtering
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -82,6 +83,9 @@ function resizeRenderer() {
   if (composer) composer.setSize(w, h);
 }
 window.addEventListener("resize", resizeRenderer);
+for (const ev of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(ev, (e) => e.preventDefault()); // (iOS Safari: no pinch zoom of the page)
+{ let lastTouchEnd = 0; document.addEventListener("touchend", (e) => { const t = performance.now(); if (t - lastTouchEnd < 350 && e.target && e.target.tagName !== "INPUT") e.preventDefault(); lastTouchEnd = t; }, { passive: false }); } // (no double-tap zoom)
+window.addEventListener("orientationchange", () => { setTimeout(resizeRenderer, 120); setTimeout(resizeRenderer, 500); }); // (the size is final a moment after the phone has turned)
 if (window.visualViewport) window.visualViewport.addEventListener("resize", resizeRenderer);
 composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
@@ -498,7 +502,8 @@ const characterTemplates = {};
 function loadCharacterTemplate(name, path) {
   gltfLoader.load(
     path,
-    (gltf) => {
+    async (gltf) => {
+      if (PHONE) await shrinkTextures(gltf.scene, 1024); // (the character's skin is a 4096 photo: a quarter of the memory at 2048, a sixteenth at 1024: it is a small figure on a phone)
       const model = gltf.scene;
       const box = new THREE.Box3().setFromObject(model);
       const size = new THREE.Vector3(); box.getSize(size);
@@ -947,7 +952,8 @@ function loadPropTemplate(name, path, targetSize) {
   let done; modelsLoading.push(new Promise((r) => { done = r; }));
   gltfLoader.load(
     path,
-    (gltf) => {
+    async (gltf) => {
+      if (PHONE) await shrinkTextures(gltf.scene, 1024);
       const box = new THREE.Box3().setFromObject(gltf.scene);
       const size = new THREE.Vector3(); box.getSize(size);
       const dim = Math.max(size.x || 0, size.y || 0, size.z || 0, 0.001);
@@ -988,7 +994,8 @@ let creatureTemplate = null;
 let creatureDone; modelsLoading.push(new Promise((r) => { creatureDone = r; }));
 gltfLoader.load(
   "/models/creature.glb",
-  (gltf) => {
+  async (gltf) => {
+    if (PHONE) await shrinkTextures(gltf.scene, 1024);
     const box = new THREE.Box3().setFromObject(gltf.scene);
     const size = new THREE.Vector3(); box.getSize(size);
     const dim = Math.max(size.x || 0, size.y || 0, size.z || 0, 0.001);
@@ -1738,7 +1745,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   boatSpot = null;
 
   layoutZones(mapId, baseIslandHeight, G.worldSeed, zoneLayout, partAt); // fixed areas + levelled pads + the cliff plateau: before the terrain mesh is built (islandHeight includes them from here on)
-  const size = 150 * MAP_S, seg = Math.round(190 * MAP_S * 0.9 * (PHONE ? 0.72 : 1)); // ~1 m vertex spacing (was 0.83 m; finer mesh = smoother slopes; phones draw about half the triangles)
+  const size = 150 * MAP_S, seg = Math.round(190 * MAP_S * 0.9 * (PHONE ? 0.55 : 1)); // ~1 m vertex spacing (was 0.83 m; finer mesh = smoother slopes; phones draw about half the triangles)
   const geo = new THREE.PlaneGeometry(size, size, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const posAttr = geo.attributes.position;
@@ -4657,7 +4664,8 @@ function updateSky(dt) {
   if (stormy) skyUniforms.top.value.lerp(ZEN_STORM, 0.7);
   skyDome.position.copy(camera.position);
   const fogTarget = (stormy ? 0.02 : v && v.isNight ? 0.014 : time > 0.68 || time < 0.28 ? 0.0115 : 0.0085) * (G.map === "ruins" ? 1.1 : 1.0); // a little more haze over the desert
-  scene.fog.density += (fogTarget * (1 + B.warden.fxHunt.atmos.fog * wa) - scene.fog.density) * Math.min(1, dt * 0.8);
+  const clearDay = PHONE && !stormy && !(v && v.isNight) ? 0.6 : 1; // phones: a clearer day and dusk (the far land is not milky); night, storms and the Warden's air stay as thick as ever
+  scene.fog.density += (fogTarget * clearDay * (1 + B.warden.fxHunt.atmos.fog * wa) - scene.fog.density) * Math.min(1, dt * 0.8);
   const angle = time * Math.PI * 2 - Math.PI / 2;
   sun.position.set(Math.cos(angle) * 50, Math.sin(angle) * 50 * (G.map === "ruins" ? 0.55 : 1), 12); // lower sun on the ruins = long shadows
   sun.target.position.copy(player.position);
@@ -6390,8 +6398,28 @@ function setSensitivity(v, save = true) {
 for (const el of document.querySelectorAll(".sensRange")) el.addEventListener("input", (e) => setSensitivity(e.target.value / 100));
 for (const b of document.querySelectorAll(".sensPresets [data-sens]")) b.addEventListener("click", () => setSensitivity(+b.dataset.sens));
 { let saved = null; try { saved = localStorage.getItem("castaway.sens"); } catch { /* ignore */ } setSensitivity(saved ? +saved : 1, false); }
-G.phoneScale = PHONE && ((navigator.deviceMemory || 4) <= 4 || (navigator.hardwareConcurrency || 8) <= 4) ? 0.8 : 1; // a weak phone (little memory / few cores) starts with a lighter picture; the frame-time watcher below goes lower if it still stutters
-const polish = installPolish({ THREE, camera, renderer, composer, bloomPass, scene, sun, scatter, ShaderPass, applyScatterDetail, scale: () => G.phoneScale || 1 });
+// Which graphics tier a phone starts on (low / medium / high), from its GPU name, memory and cores. It steps down one tier if it runs under 40 fps for 3 seconds (below), and never goes back up by itself; Settings > Graphics changes it by hand.
+function detectPhoneTier() {
+  if (!PHONE) return "high";
+  let gpu = ""; try { const gl = renderer.getContext(), ext = gl.getExtension("WEBGL_debug_renderer_info"); gpu = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : ""; } catch { /* unknown */ }
+  const cores = navigator.hardwareConcurrency || 0, mem = navigator.deviceMemory || 0; let t = 1; // 0 low, 1 medium, 2 high
+  if (/swiftshader|software|llvmpipe|basic render/i.test(gpu)) t = 0;
+  else if (/apple/i.test(gpu)) t = cores >= 6 ? 2 : cores >= 4 ? 1 : 0; // iPhones: the A12 and newer have 6 cores, the old ones 2
+  else {
+    const ad = /adreno.*?(\d{3})/i.exec(gpu), ma = /mali-g(\d+)/i.exec(gpu);
+    if (ad) t = +ad[1] >= 730 ? 2 : +ad[1] >= 610 ? 1 : 0;
+    else if (/immortalis/i.test(gpu)) t = 2;
+    else if (ma) { const n = +ma[1]; t = n >= 710 || (n >= 78 && n < 100) ? 2 : n >= 72 && n < 100 ? 1 : n >= 52 && n < 100 ? 0 : 1; }
+    else if (/mali-t|powervr|videocore|vivante/i.test(gpu)) t = 0;
+    else t = cores >= 8 ? 1 : 0;
+  }
+  if (cores && cores <= 2) t = 0; else if (cores && cores <= 4) t = Math.min(t, 1);
+  if (mem && mem <= 2) t = 0; else if (mem && mem <= 3) t = Math.min(t, 1);
+  return ["low", "medium", "high"][t];
+}
+G.phoneAdj = 1; // 0.75 - 1: the share of the tier's pixels (only lowered when even the low tier is too slow)
+G.tier = detectPhoneTier();
+const polish = installPolish({ THREE, camera, renderer, composer, bloomPass, scene, sun, scatter, ShaderPass, applyScatterDetail, scale: () => G.phoneAdj || 1, tier: G.tier });
 try { // is the browser drawing with the CPU? (hardware acceleration switched off, or no usable GPU driver)
   const gl = renderer.getContext(), ext = gl.getExtension("WEBGL_debug_renderer_info");
   G.gpuName = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
@@ -6873,17 +6901,66 @@ function menuLoop() { // runs until the first game starts; animate() takes over 
 }
 // A machine that cannot keep up (frames of 100+ ms for several seconds, or hangs of seconds: Chrome then shows "Page unresponsive")
 // gets cheaper graphics automatically: High -> Medium -> Low (pixel ratio, shadows, bloom). The Settings screen can raise it again.
-const PERF = { slow: 0, ignoreUntil: 0 };
+const PERF = { slow: 0, ignoreUntil: 0, fsum: 0, fn: 0, fstart: 0, arm: 0, hs: 0, hn: 0 };
 document.addEventListener("visibilitychange", () => { PERF.ignoreUntil = performance.now() + 2000; PERF.slow = 0; }); // the first frames after a hidden tab are always long
 function watchFrameTime(rawMs, now) {
   if (document.hidden || window.__noWatch || loadingBusy || G.paused || now < PERF.ignoreUntil || !polish) return; // window.__noWatch: set by test tooling only
   if (!PHONE && G.seats && G.seats.length > 1) { PERF.slow = 0; return; } // a desktop in a shared game keeps its graphics: a second window on the same computer, or a friend joining, must not make it drop to Medium / Low (phones are on Low already)
+  if (PHONE) {
+    if (!PERF.arm) PERF.arm = now + 8000; // (the first seconds after the world appears are never judged)
+    if (now < PERF.arm || rawMs > 400) { PERF.fstart = 0; return; } // (a hitch of a texture upload, a screen change: not the speed of the game)
+    if (!PERF.fstart) { PERF.fstart = now; PERF.fsum = 0; PERF.fn = 0; }
+    PERF.fsum += rawMs; PERF.fn++;
+    if (now - PERF.fstart < 3000) return;
+    const fps = 1000 * PERF.fn / PERF.fsum; PERF.fstart = 0;
+    if (fps >= 40) return;
+    PERF.ignoreUntil = now + 4000; PERF.arm = now + 4000;
+    const order = ["high", "medium", "low"], at = order.indexOf(polish.level);
+    if (at >= 0 && at < order.length - 1) { polish.setQuality(order[at + 1], true); showHint("Graphics lowered to keep the game smooth (Settings > Graphics)."); }
+    else if ((G.phoneAdj || 1) > 0.75) { G.phoneAdj = Math.max(0.75, +((G.phoneAdj || 1) - 0.125).toFixed(3)); polish.setQuality("low", true); } // already on the low tier: slightly fewer pixels, never below 0.75 of them
+    return;
+  }
   if (rawMs > 70) PERF.slow += Math.min(rawMs, 1500); else PERF.slow = Math.max(0, PERF.slow - 40);
   if (PERF.slow < 5000) return;
   PERF.slow = 0; PERF.ignoreUntil = now + 3000; // let the new level settle before judging again
   const order = ["high", "medium", "low"], at = order.indexOf(polish.level);
   if (at >= 0 && at < order.length - 1) { polish.setQuality(order[at + 1], true); showHint("Graphics lowered to keep the game smooth (Settings > Graphics)."); }
-  else if (PHONE && (G.phoneScale || 1) > 0.55) { G.phoneScale = Math.max(0.55, (G.phoneScale || 1) - 0.15); polish.setQuality("low", true); showHint("Picture made lighter to keep the game smooth."); } // already on Low and still slow: fewer pixels (phones only)
+}
+// ── Far small objects (phones): a mesh past the tier's distance is not drawn. The scene has thousands of small separate meshes (rocks, logs, parts of landmarks, bushes); most of the draw calls in a frame were
+// things 160 m and more away, which the fog already almost covers. Only what this code hid is shown again, and never a pick-up, a creature, a zombie, a player or the Warden, nor anything in a cave.
+const FC = { list: [], builtAt: -1e9, tickAt: 0, flagged: new Set() };
+function farCullRebuild() {
+  const ex = new Set([player, ...zombies, ...creatures, ...guards, ...ammoBoxes.map((a) => a.mesh), ...artifacts.map((a) => a.mesh)]), list = [];
+  scene.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !o.geometry) return;
+    for (let q = o; q; q = q.parent) if (ex.has(q) || (q.userData && (q.userData.noCull || q.userData.softHidden))) return;
+    const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+    const e = o.matrixWorld.elements, r = g.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis();
+    if (r > 12 || Math.abs(e[12]) > 1200 || Math.abs(e[14]) > 1200) return; // (big things: towers, the island, the sky stay; the caves are far away from the island)
+    list.push(o);
+  });
+  FC.list = list; FC.builtAt = performance.now();
+}
+function updateFarCull(now) {
+  const far = PHONE && polish ? polish.cullDistance : 0;
+  if (!far || G.inCave || G.menuMode || !player) { if (FC.flagged.size) { for (const o of FC.flagged) if (o.userData.hiddenVisible === undefined) o.visible = true; FC.flagged.clear(); } return; }
+  if (now - FC.tickAt < 250) return; FC.tickAt = now;
+  if (now - FC.builtAt > 4000) farCullRebuild();
+  const cx = camera.position.x, cz = camera.position.z, R2 = far * far, S2 = (far - 20) * (far - 20);
+  for (const o of FC.list) {
+    if (!o.parent) continue;
+    const e = o.matrixWorld.elements, dx = e[12] - cx, dz = e[14] - cz, d2 = dx * dx + dz * dz;
+    if (d2 > R2) { if (o.visible) { o.visible = false; FC.flagged.add(o); } }
+    else if (d2 < S2 && FC.flagged.has(o)) { FC.flagged.delete(o); if (o.userData.hiddenVisible === undefined) o.visible = true; }
+  }
+}
+// ?perf=1 on the link: a small readout over the game (frames per second, the picture's sharpness, how much is drawn), to see why a phone is slow.
+const PERFHUD = new URLSearchParams(location.search).get("perf") === "1";
+if (PERFHUD) {
+  renderer.info.autoReset = false;
+  const el = document.createElement("div"); el.style.cssText = "position:fixed;left:50%;bottom:6px;transform:translateX(-50%);z-index:99999;font:700 12px ui-monospace,Consolas,monospace;color:#fff;background:rgba(0,0,0,.6);padding:3px 8px;border-radius:6px;pointer-events:none;white-space:nowrap";
+  document.body.appendChild(el);
+  setInterval(() => { const r = renderer.info.render, m = renderer.info.memory, ms = PERF.hn ? PERF.hs / PERF.hn : 0; PERF.hs = 0; PERF.hn = 0; el.textContent = (ms ? Math.round(1000 / ms) : 0) + " fps (" + ms.toFixed(0) + " ms) · pixels x" + renderer.getPixelRatio().toFixed(2) + " · " + polish.level + " · calls " + r.calls + " · tris " + Math.round(r.triangles / 1000) + "k · geo " + m.geometries + " · tex " + m.textures; }, 700);
 }
 function animate() {
   requestAnimationFrame(animate);
@@ -6891,6 +6968,7 @@ function animate() {
   const rawMs = now - G.lastFrame;
   const dt = Math.min(rawMs / 1000, 0.1);
   G.lastFrame = now;
+  if (PERFHUD) { renderer.info.reset(); if (rawMs < 1000) { PERF.hs += rawMs; PERF.hn++; } }
   if (!G.menuMode) watchFrameTime(rawMs, now);
   if (G.menuMode) { menuFrame(dt); return; } // menu screens show the beach scene instead of the game world
   if (pendingCharacterKey && player && characterTemplates[pendingCharacterKey]) {
@@ -6932,11 +7010,10 @@ function animate() {
   updateAudio(dt);
   updateSky(dt);
   updateCamera();
-  updateHud();
+  if (!PHONE || now - (G.hudAt || 0) >= 66) { G.hudAt = now; updateHud(); updateMinimap(); drawCompass(); } // (phones: the bars, the minimap and the compass about 15 times a second)
   updateExploration(dt);
-  updateMinimap();
   if (G.mapOpen) drawBigMap();
-  drawCompass();
+  updateFarCull(now);
   updateExploreHint();
   updateBoatWaypoint();
   updateTutorial(dt, now);
@@ -7040,6 +7117,7 @@ if (DEBUG) {
     wardenAtk: (kind) => debugForceAttack(kind), // every attack of the Warden is this kind from now on ("slam", "swipe", "grab"; nothing: by chance)
     seized: () => !!G.seized, // the Warden is holding / has thrown the player
     friend: () => remote.partner(),
+    setQuality: (n) => polish.setQuality(n, true),
     gfx: () => ({ pr: renderer.getPixelRatio(), shadow: renderer.shadowMap.enabled, level: polish.level, scale: G.phoneScale, bloom: bloomPass.enabled }),
     boxes: () => ammoBoxes.map((b) => ({ id: b.id || null, x: +b.pos.x.toFixed(1), z: +b.pos.z.toFixed(1), taken: !!b.taken, carry: !!b.carryKey, label: typeof b.label === "string" ? b.label : "" })),
     zombies: () => zombies, // the sealed cave's zombies

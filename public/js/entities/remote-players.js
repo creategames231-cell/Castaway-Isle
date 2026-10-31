@@ -33,7 +33,7 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
     clone.rotation.x = 0; // (the local player's sprint lean is on the shared model: the copy stands upright)
     clone.traverse((o) => { if (o.isBone) for (const c of o.children.slice()) if (!c.isBone) o.remove(c); }); // no weapon, torch or backpack of the local player
     clone.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; o.receiveShadow = false; } }); // (a cloned skinned mesh is culled by its bind-pose bounds and vanishes: the zombies do the same)
-    const group = new THREE.Group(); group.add(clone);
+    const group = new THREE.Group(); group.userData.noCull = true; group.add(clone);
     const mixer = new THREE.AnimationMixer(clone), acts = {};
     acts.walk = mixer.clipAction(tpl.acts.walk.getClip());
     acts.idle = mixer.clipAction(tpl.acts.idle.getClip());
