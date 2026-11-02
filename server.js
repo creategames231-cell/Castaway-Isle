@@ -241,7 +241,7 @@ function handlePos(room, ws, playerId, msg) {
     type: "peer", id: playerId, x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, sp: msg.sp,
     a: msg.a === 1 || msg.a === 2 ? msg.a : 0, // 0 idle, 1 walk, 2 run
     ch: msg.ch === "castaway2" ? "castaway2" : "castaway", c,
-    g: smallInt(msg.g, 31), h: smallInt(msg.h, 4), t: smallInt(msg.t, 2), f: smallInt(msg.f, 1), act: smallInt(msg.act, 5), // what they carry and hold (their avatar shows it): bits of owned gear, the item in the hand, the torch, the flashlight
+    g: smallInt(msg.g, 63), h: smallInt(msg.h, 5), t: smallInt(msg.t, 2), f: smallInt(msg.f, 1), act: smallInt(msg.act, 5), // what they carry and hold (their avatar shows it): bits of owned gear, the item in the hand, the torch, the flashlight
   });
 }
 
@@ -269,7 +269,7 @@ function authenticate(room, id, token) { // → { ok, issued } ; issued = a new 
 // ── what a client may claim ───────────────────────────────────────────────────────────────────────────────────────────────────
 // The rules in src/logic.js check costs, limits and "once only". These checks add what only the server's own clock can know: how often an action may happen, and how much time a tick
 // may report. (They are written to be generous: a normal player never meets them.)
-const ACTION_GAP_MS = { gather: 350, fire_gun: 400, warden_hit: 350, use_medkit: 500, consume: 250, craft_spear: 500, dodge: 300, use_spray: 400 }; // the shortest time between two of the same action, per player
+const ACTION_GAP_MS = { gather: 350, fire_gun: 400, fire_shotgun: 700, warden_hit: 350, use_medkit: 500, consume: 250, craft_spear: 500, dodge: 300, use_spray: 400 }; // the shortest time between two of the same action, per player
 const CODE_TRIES = 5, CODE_LOCK_MS = 30 * 1000; // a 3-digit keypad code must not be guessed by trying all 1000: after 5 wrong tries the player waits 30 s
 function guardAction(room, id, action, now) { // → { error } to refuse, or { action } (possibly rewritten) to go on
   const mem = (room.mem || (room.mem = {}))[id] || (room.mem[id] = {}), type = action.type;

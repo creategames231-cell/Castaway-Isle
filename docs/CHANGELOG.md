@@ -1,5 +1,14 @@
 # Changelog
 
+## Shop: torch, water, shotgun and shells; winning strategies in How to Play
+- The UC shop (`BALANCE.uc.shop`) now sells a **Torch** (40 UC), **Water (5)** (10 UC), a **Shotgun** (120 UC, comes with 8 shells) and **Shotgun shells (6)** (30 UC). UC still cannot be earned or bought until payments are connected; the debug server has a "+100 UC (test)" button.
+- The **shotgun** (`BALANCE.shotgun`) hits every target in a cone in front of you (12 m, 16 degrees each side), 3 damage to a zombie, 1 s between shots. It counts as one of your weapons (the Unlimited Backpack lifts the limit), is shown in the hand and on the back (also on the friend's avatar), and is kept on the server (`hasShotgun`, `shells`; server actions `fire_shotgun` / `drop_shotgun`).
+- Shop rules shared by server and client: `shopBlock` in `public/js/core/backpack.js` (Owned, Hands full, Carrying a light, Needs the shotgun).
+- Computers (desktop, laptop) keep their graphics: no extra anti-aliasing samples any more (they cost speed), the automatic step-down to Medium / Low is off, and a "low" saved by an old step-down is ignored (`castaway.quality.v5`). Phones and tablets are unchanged. Software rendering (no graphics card) still starts on Low, but that is no longer saved.
+- Walking no longer stutters on a computer: the plants, grass and litter around the player (`updateNearPlants` in public/js/world/terrain.js) were laid out again in ONE frame every 2-3 m (one such frame took up to 300 ms in a profile). They are now built over a few frames (a 2 ms budget a frame, shared) and put in place in one piece; the result is identical (checked instance by instance against the old code). Phones and tablets still do it in one go, as before.
+- **Health no longer comes back by itself** (one player and co-op): the slow regeneration (while fed, and while sitting) is gone from `tick` in src/logic.js. Only a medkit (G, +35) heals. To make up for it, medkits are also found on the land: the two supply-hut crates and the crates / dig spots of five landmarks hold one (`BALANCE.huts.medicineAt`), on top of the ones in the caves. If the pack is full of medkits, the crate keeps it for later.
+- How to Play has a new **Winning strategies** section (wood and shelter first, get a light, arm yourself, plan the parts, prepare for the caves, split the work in co-op).
+
 ## Warden 100/100 for old saves, better Warden movement, lighter phone version
 - Old games that still had the Warden at 8 or 14 health now show 100 / 100 (`migrateWardenHp` in src/logic.js); every hit then lowers it by 4. Restart the server to pick this up.
 - The Warden moves more naturally: smoothed speed, slower turning, a lean when running, a body twist into turns, a head scan when calm, breathing, and a flinch when hit. The grab takes the player by the neck, lifts and throws.

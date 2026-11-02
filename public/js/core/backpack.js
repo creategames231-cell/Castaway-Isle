@@ -18,7 +18,7 @@ export function roomFor(state, res) { return Math.max(0, capacityOf(state, res) 
 // Gear that is carried and kept on the server (so a refresh does not lose it): state.hasTorch / hasFlashlight / hasBane / hasShovel.
 // kind decides which limit applies: "weapon" (with the flare gun and the spear) or "light" (torch or flashlight); the shovel is not limited.
 export const GEAR = { torch: { key: "hasTorch", kind: "light" }, flashlight: { key: "hasFlashlight", kind: "light" }, bane: { key: "hasBane", kind: "weapon" }, shovel: { key: "hasShovel", kind: null }, breaker: { key: "hasBreaker", kind: null } };
-export const weaponsHeld = (state) => (state.hasGun ? 1 : 0) + (state.hasSpear ? 1 : 0) + (state.hasBane ? 1 : 0);
+export const weaponsHeld = (state) => (state.hasGun ? 1 : 0) + (state.hasSpear ? 1 : 0) + (state.hasBane ? 1 : 0) + (state.hasShotgun ? 1 : 0);
 export const lightsHeld = (state) => (state.hasTorch ? 1 : 0) + (state.hasFlashlight ? 1 : 0);
 export function weaponCapOf(state) { return B.backpack.levels[levelOf(state)].weapons; }
 export function lightCapOf(state) { return B.backpack.levels[levelOf(state)].lights; }
@@ -34,6 +34,9 @@ export function shopBlock(state, item) {
   const price = shopPrice(state, item);
   if (!(Number.isInteger(price) && price >= 0)) return "Not available";
   if (item.kind === "resource" && roomFor(state, item.resource) < item.qty) return "Backpack full";
+  if (item.kind === "weapon") { if (state.hasShotgun) return "Owned"; if (weaponsHeld(state) >= weaponCapOf(state)) return "Hands full"; } // (the shotgun is the only weapon on sale)
+  if (item.kind === "gear") { if (state[GEAR[item.gear].key]) return "Owned"; if (lightsHeld(state) >= lightCapOf(state)) return "Carrying a light"; }
+  if (item.kind === "shells" && !state.hasShotgun) return "Needs the shotgun";
   if ((state.uc || 0) < price) return "Not enough " + B.uc.name;
   return null;
 }
@@ -43,7 +46,7 @@ export function upgradeCostOf(state) { const n = nextLevelOf(state); return n ==
 // its remainder in state.lootLeft[id]. Unknown / uncapped kinds (ammo, notes) return null: they are not limited.
 export function lootContents(state, action) {
   const left = (state.lootLeft || {})[action.id];
-  if (action.type === "hut_supplies") return left || { food: B.huts.supplies.food, water: B.huts.supplies.water };
+  if (action.type === "hut_supplies") return left || { food: B.huts.supplies.food, water: B.huts.supplies.water, ...(B.huts.medicineAt.includes(action.id) ? { medicine: B.huts.medicine } : {}) };
   if (action.type === "cave_loot") {
     if (action.kind === "medkit") return { medicine: 1 };
     if (action.kind === "wood") return { wood: B.caves.loot.wood };

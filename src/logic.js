@@ -91,7 +91,7 @@ export function setup(players) {
     playerId: players[0],
     day: 1, time: B.time.startTime, isNight: false, nightIn: nightInSecs(1, B.time.startTime),
     health: 100, stamina: 100, hunger: 100, thirst: 100,
-    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, gunAmmoGiven: false, hasSpear: false, hasTorch: false, hasFlashlight: false, hasBane: false, hasShovel: false, hasBreaker: false, sealedOpen: false, zombieEvent: false, hiddenOpen: false, hiddenEvent: false, zombiesDead: [], boatBuilt: false, hasFuel: false, ammo: 0,
+    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, gunAmmoGiven: false, hasSpear: false, hasTorch: false, hasFlashlight: false, hasBane: false, hasShovel: false, hasBreaker: false, hasShotgun: false, shells: 0, sealedOpen: false, zombieEvent: false, hiddenOpen: false, hiddenEvent: false, zombiesDead: [], boatBuilt: false, hasFuel: false, ammo: 0,
     clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], nodesUsed: {}, medkits: 0, sprays: 0, sprayTaken: false,
     uc: B.uc.startBalance, ucReceipts: [], // UC wallet: credited only by creditUc() (server side), spent by upgrade_backpack
     backpackLevel: B.backpack.startLevel, lootLeft: {}, gatherSeq: 0, lastGather: null, // carrying limits: BALANCE.backpack
@@ -178,6 +178,13 @@ export function validateAction(state, playerId, action) {
       return { ok: true };
     case "drop_spear": // swapping weapons: the spear is left behind (a new one costs wood again)
       if (!state.hasSpear) return { ok: false, error: "no spear" };
+      return { ok: true };
+    case "drop_shotgun": // swapping weapons: the shotgun is left behind (a new one costs UC again); the shells stay with you
+      if (!state.hasShotgun) return { ok: false, error: "no shotgun" };
+      return { ok: true };
+    case "fire_shotgun":
+      if (!state.hasShotgun) return { ok: false, error: "no shotgun" };
+      if (!(state.shells > 0)) return { ok: false, error: "no shells" };
       return { ok: true };
     case "fire_gun":
       if (!state.hasGun) return { ok: false, error: "no gun" };
@@ -403,9 +410,7 @@ export function applyAction(state, playerId, action) {
     if (s.hunger <= 0) health -= dt * 4;
     if (s.thirst <= 0) health -= dt * 5;
     if (s.weather === "storm" && !action.inShelter) health -= dt * 3.2;
-    if (action.sitting) health += dt * 0.35;
-    if (s.hunger > 65 && s.thirst > 65 && s.weather !== "storm" && !action.sitting) health += dt * 0.15;
-    s.health = clamp(health, 0, 100);
+    s.health = clamp(health, 0, 100); // health never comes back by itself (not by resting, not by being fed): only a medkit heals (use_medkit)
 
     // Surviving is not a win any more: the days just keep coming. The only way out is to repair the vehicle and drive off (board_boat).
     if (s.health <= 0) {
@@ -482,6 +487,8 @@ export function applyAction(state, playerId, action) {
   }
   if (action.type === "drop_gun") { s.hasGun = false; s.message = "You put the flare gun down."; return s; }
   if (action.type === "drop_spear") { s.hasSpear = false; s.message = "You left the spear behind."; return s; }
+  if (action.type === "drop_shotgun") { s.hasShotgun = false; s.message = "You left the shotgun behind."; return s; }
+  if (action.type === "fire_shotgun") { s.shells = Math.max(0, s.shells - 1); return s; }
   if (action.type === "fire_gun") {
     s.ammo = Math.max(0, s.ammo - 1);
     return s;
@@ -506,7 +513,7 @@ export function applyAction(state, playerId, action) {
   if (action.type === "hut_supplies") { // a supply hut's crate: one-off food + water
     const p = takeLoot(s, action);
     if (!p.rest) s.hutsLooted = [...(s.hutsLooted || []), action.id];
-    s.message = p.rest ? "Your pack is full: you took what fits and left the rest." : "Found food and water in a hut.";
+    s.message = p.rest ? "Your pack is full: you took what fits and left the rest." : p.grant.medicine ? "Found food, water and a medkit (press G to heal)." : "Found food and water in a hut.";
     return s;
   }
   if (action.type === "find_fuel") {
@@ -564,6 +571,9 @@ export function applyAction(state, playerId, action) {
     const item = shopItem(action.itemId), price = shopPrice(s, item);
     s.uc = (s.uc || 0) - price;
     if (item.kind === "backpack") { s.backpackLevel = nextLevelOf(s); s.message = "You bought the Unlimited Backpack (" + price + " " + B.uc.name + ")."; }
+    else if (item.kind === "weapon") { s.hasShotgun = true; s.shells = (s.shells || 0) + B.shotgun.shells; s.message = "Bought the shotgun with " + B.shotgun.shells + " shells (" + price + " " + B.uc.name + ")."; }
+    else if (item.kind === "gear") { s[GEAR[item.gear].key] = true; s.message = "Bought a " + item.name.toLowerCase() + " (" + price + " " + B.uc.name + ")."; }
+    else if (item.kind === "shells") { s.shells = (s.shells || 0) + item.qty; s.message = "Bought " + item.qty + " shotgun shells (" + price + " " + B.uc.name + ")."; }
     else { const k = stateKeyOf(item.resource); s[k] = (s[k] || 0) + item.qty; s.message = "Bought " + item.name + " (" + price + " " + B.uc.name + ")."; }
     return s;
   }
@@ -622,7 +632,7 @@ export const nodeCap = (resource) => (resource === "wood" ? B.wood.chargesPerTre
 export const PERSONAL_KEYS = [
   "health", "stamina", "hunger", "thirst",                                                              // the body
   "wood", "food", "water", "ammo", "medkits", "sprays",                                                  // the pack
-  "hasGun", "gunAmmoGiven", "hasSpear", "hasTorch", "hasFlashlight", "hasBane", "hasShovel", "hasBreaker", // what is carried
+  "hasGun", "gunAmmoGiven", "hasSpear", "hasTorch", "hasFlashlight", "hasBane", "hasShovel", "hasBreaker", "hasShotgun", "shells", // what is carried
   "backpackLevel", "uc", "ucReceipts",                                                                   // pack size and wallet
   "lastHitAt", "gatherSeq", "lastGather", "message",                                                     // per-player bookkeeping
 ];

@@ -95,9 +95,15 @@ export const BALANCE = {
     shop: [
       { id: "backpack", kind: "backpack", name: "Unlimited Backpack", desc: "No limit on food, water, wood and medicine, and carry as many weapons as you find.", icon: "\u{1F392}" },
       { id: "medkit", kind: "resource", resource: "medicine", qty: 1, price: 25, name: "Medkit", hidden: true, icon: "\u{1FA79}" },
+      { id: "torch", kind: "gear", gear: "torch", price: 40, name: "Torch", desc: "A light for the night and the caves. You can carry a torch or a flashlight, not both.", icon: "\u{1F526}" },
+      { id: "water", kind: "resource", resource: "water", qty: 5, price: 10, name: "Water (5)", icon: "\u{1F4A7}" },
+      { id: "shotgun", kind: "weapon", weapon: "shotgun", price: 120, name: "Shotgun", desc: "Hits every zombie in front of you. Comes with its first shells. Counts as one of your weapons.", icon: "\u{1F52B}" },
+      { id: "shells", kind: "shells", qty: 6, price: 30, name: "Shotgun shells (6)", icon: "\u{1F4A5}" },
     ],
     packs: [],               // future UC packs for sale, e.g. { id: "uc_60", uc: 60, priceUsd: 0.99 }: filled in when payments are set up
   },
+  // The shotgun (bought with UC, see uc.shop): one shot hits every target in a cone in front of you, up to `range` metres. `shells` are given with the purchase.
+  shotgun: { shells: 8, cooldownSecs: 1, range: 12, halfAngle: 16, zombieDamage: 3 },
   exit: {
     pillarHeight: 170,     // tall pillar of light on the exit, visible from anywhere on the island
     pillarRadius: 0.9,
@@ -462,10 +468,13 @@ export const BALANCE = {
     fromSpawn: 12, fromZone: 22, fromPickups: 8, fromTrees: 6, fromRocks: 4, fromWater: 8, apart: 26, // metres
     size: { w: 4.4, d: 3.8, wallH: 2.3, wallT: 0.3, door: 1.4 },
     cacheAmmo: 6, supplies: { food: 2, water: 2 },
+    // Health does not come back by itself, so medkits are also found on the land: the crates (server action hut_supplies) with these ids hold `medicine` medkit(s) on top of their food and water.
+    // hut-1 / hut-3 are the two supply huts; loc-* are the crates and dig spots of the landmarks (each island has some of them).
+    medicineAt: ["hut-1", "hut-3", "loc-lumber", "loc-cabin", "loc-waterfall", "loc-quarry", "loc-caravan"], medicine: 1,
     text: {
       stormEnter: "A storm shelter — stay inside and storms can't hurt you.", supplyEnter: "A supply hut — someone left a crate here.", cacheEnter: "An abandoned cache hut.",
       stormSafe: "The walls hold — the storm can't reach you in here.",
-      supplyLabel: "[E] Open the supply crate (food + water)", supplyTaken: "You found food and water!",
+      supplyLabel: "[E] Open the supply crate (food, water + a medkit)", supplyTaken: "You found food and water!",
       ammoLabel: "[E] Take the ammo", ammoTaken: "Flare ammo found!",
       noteLabel: "[E] Read the scribbled note", noteRead: "\"The digging tool is out there — I marked it.\" A \"?\" now shows the spade on your map.",
     },

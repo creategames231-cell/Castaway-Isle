@@ -114,9 +114,11 @@ function baseIslandHeight(x, z) { return G.map === "ruins" ? ruinsHeight(x, z) :
 // Deterministic value noise (does NOT touch the seeded rnd() used for object placement,
 // so adding terrain variety never shifts where trees/water/parts spawn).
 function hash2(ix, iz) {
+
   let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+  
 }
 function vnoise(x, z) {
   const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
@@ -2257,7 +2259,7 @@ function updateCamera() {
   }
   // Aim view: with the flare gun equipped the camera slides over the right shoulder and rises a little, so the character is no
   // longer under the crosshair and the view past it stays clear for shooting. Eased in/out.
-  const aimTarget = activeWeapon(G.view) === "gun" ? 1 : 0;
+  const aimTarget = activeWeapon(G.view) === "gun" || activeWeapon(G.view) === "shotgun" ? 1 : 0;
   G.aimBlend = (G.aimBlend || 0) + (aimTarget - (G.aimBlend || 0)) * (1 - Math.exp(-6 * dtF));
   const ab = G.aimBlend, offX = -Math.cos(G.yaw) * AIM_SHOULDER * ab, offZ = Math.sin(G.yaw) * AIM_SHOULDER * ab;
   camera.position.set(camX + offX, camY + AIM_RISE * ab, camZ + offZ);
@@ -2887,7 +2889,7 @@ function createZombie(kindName, id) { // (the body, then its health bar over the
   return z;
 }
 const ZOMBIE_LABEL = { walker: "ZOMBIE", runner: "RUNNER", heavy: "BRUTE" };
-function weaponHitDamage() { const w = activeWeapon(G.view), H = B.sealedCave.hit; return w === "gun" ? H.gun : w === "bane" ? H.bane : w === "spear" ? H.melee : 0; } // what one hit of the weapon in your hand does to a zombie (0: nothing to hit with)
+function weaponHitDamage() { const w = activeWeapon(G.view), H = B.sealedCave.hit; return w === "gun" ? H.gun : w === "shotgun" ? B.shotgun.zombieDamage : w === "bane" ? H.bane : w === "spear" ? H.melee : 0; } // what one hit of the weapon in your hand does to a zombie (0: nothing to hit with)
 function updateZombieBar(z, dist) { // over its head while it lives: the health left, and how many hits that is with what is in your hand
   const ud = z.userData, b = ud.bar; if (!b) return;
   const show = ud.state !== "dead" && dist < (PHONE ? 32 : 50); b.sprite.visible = show; if (!show) return;
@@ -3377,6 +3379,7 @@ function ownedWeapons(v) {
   const o = [];
   if (v && v.hasGun) o.push("gun");
   if (v && v.hasSpear) o.push("spear");
+  if (v && v.hasShotgun) o.push("shotgun");
   if (G.hasBane) o.push("bane"); // the Warden's Bane (public/js/entities/warden.js)
   return o;
 }
@@ -3385,7 +3388,7 @@ function activeWeapon(v) {
   if (G.holstered) return null; // put away with [H]: hands free, nothing to attack with
   return !o.length ? null : o.includes(G.weapon) ? G.weapon : o[0];
 }
-const WEAPON_NAMES = { gun: "\u{1F52B} Flare Gun", spear: "\u{1F5E1} Spear", bane: "\u2694 Warden's Bane" };
+const WEAPON_NAMES = { gun: "\u{1F52B} Flare Gun", shotgun: "\u{1F4A5} Shotgun", spear: "\u{1F5E1} Spear", bane: "\u2694 Warden's Bane" };
 // [H] puts the weapon in the hand into the rucksack (or draws it again), [J] does the same for the torch.
 function toggleHolster() {
   const v = G.view, o = ownedWeapons(v);
@@ -3527,7 +3530,8 @@ const GRIP_Q = {
   castaway: { gun: [-0.6331, -0.2644, -0.3598, 0.6323], melee: [-0.436, -0.3617, -0.4528, 0.6885], torch: [-0.1289, -0.9344, -0.1926, 0.2707] },
   castaway2: { gun: [-0.8423, -0.0818, 0.2423, 0.4745], melee: [-0.778, -0.0627, 0.1428, 0.6086], torch: [-0.4467, 0.0727, -0.0763, 0.8885] },
 };
-const gripClass = (k) => (k === "gun" ? "gun" : "melee");
+const gripClass = (k) => (k === "gun" || k === "shotgun" ? "gun" : "melee");
+const isGunLike = (k) => k === "gun" || k === "shotgun"; // held at the shoulder and aimed with the camera
 // Arm offsets (x, y, z radians) layered on the animation. +x on the upper arm raises it forward.
 const HOLD = {
   gun: { r: [-1.15, 0, -0.45], rf: [-0.1, 0, 0] },
@@ -3566,6 +3570,25 @@ function createGunHeld() { // a chunky flare pistol: wooden handle, dark body, b
   const hammer = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.03, 0.02), metal); hammer.position.set(0, 0.11, -0.03);
   g.add(handle, body, barrel, muzzle, guard, hammer);
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+function createShotgunHeld() { // a pump shotgun: long dark barrel along +Z, wooden stock behind the fist, a pump grip under the barrel
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6b4426, roughness: 0.8, flatShading: true });
+  const metal = new THREE.MeshStandardMaterial({ color: 0x33373b, roughness: 0.4, metalness: 0.8, flatShading: true });
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.1, 0.045), wood); grip.position.set(0, -0.02, -0.01); grip.rotation.x = 0.15;
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.085, 0.24), wood); stock.position.set(0, 0.0, -0.17); stock.rotation.x = -0.08;
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.065, 0.17), metal); receiver.position.set(0, 0.05, 0.02);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.5, 8), metal); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.065, 0.36);
+  const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.36, 8), metal); tube.rotation.x = Math.PI / 2; tube.position.set(0, 0.03, 0.29);
+  const pump = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.04, 0.12), wood); pump.position.set(0, 0.025, 0.3);
+  g.add(grip, stock, receiver, barrel, tube, pump);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+function createShotgunStow() { // slung across the rucksack, barrel up
+  const inner = createShotgunHeld(); inner.rotation.x = -Math.PI / 2;
+  const g = new THREE.Group(); g.add(inner); g.scale.setScalar(0.62); g.position.set(0.02, 0.0, -0.05).multiplyScalar(RUCKSACK_SCALE); g.rotation.set(0.05, 0, 0.5);
   return g;
 }
 function createBreakerHeld() { // a long wooden handle with a heavy iron head; the handle runs along +Y from the fist, the head's two faces point along +Z / -Z
@@ -3643,7 +3666,7 @@ function ensureGear(tpl) {
     w.quaternion.fromArray(qq); hand.add(w); return w;
   };
   gear.rGrip = mkGrip(hR, q.melee); gear.lGrip = mkGrip(hL, q.torch);
-  const make = { gun: createGunHeld, spear: createSpearHeld, bane: createBaneGrip };
+  const make = { gun: createGunHeld, shotgun: createShotgunHeld, spear: createSpearHeld, bane: createBaneGrip };
   for (const k in make) { gear.items[k] = make[k](); gear.items[k].visible = false; gear.rGrip.add(gear.items[k]); }
   gear.breaker = createBreakerHeld(); gear.breaker.visible = false; gear.rGrip.add(gear.breaker); // (not a weapon of the backpack: it is in the hand only while the stones are being broken)
   // rucksack: parented to the upper-back bone (so it follows the run cycle's body motion), placed once behind the shoulder blades
@@ -3659,7 +3682,7 @@ function ensureGear(tpl) {
   const bn0 = createBaneGrip(); bn0.scale.setScalar(0.8); bn0.position.set(-0.08, 0.02, -0.02).multiplyScalar(RUCKSACK_SCALE); bn0.rotation.set(0.05, 0, 0.26);
   const gun0 = createGunHeld(); gun0.rotation.x = Math.PI / 2 - 0.3; const gn0 = new THREE.Group(); gn0.add(gun0); gn0.rotation.y = Math.PI; gn0.position.set(-0.09, 0.0, -0.1).multiplyScalar(RUCKSACK_SCALE); // holstered barrel-down in the back pocket, handle out
   const tr0 = createTorchStow(THREE); tr0.scale.setScalar(0.85); tr0.position.set(0.19, -0.02, -0.03).multiplyScalar(RUCKSACK_SCALE); tr0.rotation.set(0, 0, -0.12);
-  gear.stow = { spear: sp0, bane: bn0, gun: gn0, torch: tr0 };
+  gear.stow = { spear: sp0, bane: bn0, gun: gn0, shotgun: createShotgunStow(), torch: tr0 };
   for (const k in gear.stow) { bag.add(gear.stow[k]); gear.stow[k].visible = false; }
   host.add(bag); gear.bag = bag; gear.tpl = tpl;
   return true;
@@ -3679,7 +3702,7 @@ function buildAvatarGear(root, holder, key) {
     if (finger) w.position.copy(finger.position).multiplyScalar(0.55);
     w.quaternion.fromArray(qq); hand.add(w); return w;
   };
-  const rGrip = mkGrip(hR, q.melee), lGrip = mkGrip(hL, q.torch), items = {}, make = { gun: createGunHeld, spear: createSpearHeld, bane: createBaneGrip };
+  const rGrip = mkGrip(hR, q.melee), lGrip = mkGrip(hL, q.torch), items = {}, make = { gun: createGunHeld, shotgun: createShotgunHeld, spear: createSpearHeld, bane: createBaneGrip };
   for (const k in make) { items[k] = make[k](); items[k].visible = false; rGrip.add(items[k]); }
   const breaker = createBreakerHeld(); breaker.visible = false; rGrip.add(breaker);
   const bag = new THREE.Group(), host = sp || root, qp = holder.getWorldQuaternion(new THREE.Quaternion()), qh = host.getWorldQuaternion(new THREE.Quaternion());
@@ -3692,7 +3715,7 @@ function buildAvatarGear(root, holder, key) {
   const bn0 = createBaneGrip(); bn0.scale.setScalar(0.8); bn0.position.set(-0.08, 0.02, -0.02).multiplyScalar(RUCKSACK_SCALE); bn0.rotation.set(0.05, 0, 0.26);
   const gun0 = createGunHeld(); gun0.rotation.x = Math.PI / 2 - 0.3; const gn0 = new THREE.Group(); gn0.add(gun0); gn0.rotation.y = Math.PI; gn0.position.set(-0.09, 0.0, -0.1).multiplyScalar(RUCKSACK_SCALE);
   const tr0 = createTorchStow(THREE); tr0.scale.setScalar(0.85); tr0.position.set(0.19, -0.02, -0.03).multiplyScalar(RUCKSACK_SCALE); tr0.rotation.set(0, 0, -0.12);
-  const stow = { spear: sp0, bane: bn0, gun: gn0, torch: tr0 };
+  const stow = { spear: sp0, bane: bn0, gun: gn0, shotgun: createShotgunStow(), torch: tr0 };
   for (const k in stow) { bag.add(stow[k]); stow[k].visible = false; }
   host.add(bag);
   // a torch in the hand: the unlit torch with a small flame on top (no light of its own: the avatar must not cost a point light); a flashlight: a small tube with a bright lens
@@ -3705,7 +3728,7 @@ function buildAvatarGear(root, holder, key) {
   return {
     apply(b) {
       const k = b.g + "|" + b.h + "|" + b.t + "|" + b.f; if (k === lastKey) return; lastKey = k;
-      const owned = { gun: !!(b.g & 1), spear: !!(b.g & 2), bane: !!(b.g & 4) }, hold = b.h === 1 ? "gun" : b.h === 2 ? "spear" : b.h === 3 ? "bane" : null, hammer = b.h === 4;
+      const owned = { gun: !!(b.g & 1), spear: !!(b.g & 2), bane: !!(b.g & 4), shotgun: !!(b.g & 32) }, hold = b.h === 1 ? "gun" : b.h === 2 ? "spear" : b.h === 3 ? "bane" : b.h === 5 ? "shotgun" : null, hammer = b.h === 4;
       if (hold || hammer) rGrip.quaternion.fromArray(q[hammer ? "melee" : gripClass(hold)]);
       for (const n in items) { items[n].visible = !hammer && hold === n; stow[n].visible = owned[n] && (hammer || hold !== n); }
       breaker.visible = hammer;
@@ -3747,7 +3770,7 @@ function holdPoseStep(dt) {
   gear.wR += (((gear.shown || breaking) ? 1 : 0) - gear.wR) * k;
   gear.wB += ((breaking ? 1 : 0) - gear.wB) * (1 - Math.exp(-12 * dt)); // how far both hands are on the handle (the left hand follows the shaft: twoHandGrip)
   gear.wL += ((G.hasTorch && !G.torchStowed ? 1 : 0) - gear.wL) * k;
-  const base = breaking ? HOLD.breaker : gear.shown === "gun" ? HOLD.gun : HOLD.melee;
+  const base = breaking ? HOLD.breaker : isGunLike(gear.shown) ? HOLD.gun : HOLD.melee;
   const swapS = gear.swap && !breaking ? Math.sin(Math.PI * Math.min(1, (now - gear.swap.t0) / (SWAP_SECS * 1000))) : 0; // 0 -> 1 -> 0: reach for the bag and come back
   for (let i = 0; i < 3; i++) {
     P.r[i] = base.r[i] * gear.wR * (1 - swapS) + HOLD.reach.r[i] * swapS;
@@ -3756,7 +3779,7 @@ function holdPoseStep(dt) {
     P.l[i] = HOLD.torch.l[i] * fl * gear.wL; P.lf[i] = HOLD.torch.lf[i] * fl * gear.wL;
   }
   const w = gear.wR * (1 - swapS);
-  if (gear.shown === "gun") P.r[0] += w * Math.max(-0.8, Math.min(0.8, G.pitch || 0)) * 0.9;            // the gun follows where the camera looks
+  if (isGunLike(gear.shown)) P.r[0] += w * Math.max(-0.8, Math.min(0.8, G.pitch || 0)) * 0.9;            // the gun follows where the camera looks
   const ku = (now - gear.kickAt) / 170; if (ku >= 0 && ku < 1) { P.r[0] += 0.4 * (1 - ku) * w; P.rf[0] -= 0.25 * (1 - ku) * w; } // recoil
   const su = (now - gear.swingAt) / 300;
   if (breaking) { // a heavy swing: the hammer rises over the shoulder, hangs for a breath, then comes down hard exactly when the stone is struck (impactSecs), and rebounds
@@ -3769,7 +3792,7 @@ function holdPoseStep(dt) {
     const upK = Math.max(0, a) / 0.8, downK = Math.max(0, -a) / 0.85; // the whole body puts its weight into the blow: it leans back and turns the shoulders for the wind-up, then drops into the knees and throws its weight forward on the hit
     bd.lean = (-0.3 * upK + 0.55 * downK) * w; bd.twist = (0.4 * upK - 0.3 * downK) * w; bd.crouch = (0.1 * upK + 0.45 * downK) * w; bd.head = -0.4 * bd.lean;
   }
-  if (su >= 0 && su < 1 && gear.shown && gear.shown !== "gun" && !breaking) {                                          // melee: wind up, strike, recover
+  if (su >= 0 && su < 1 && gear.shown && !isGunLike(gear.shown) && !breaking) {                                         // melee: wind up, strike, recover
     const a = su < 0.3 ? su / 0.3 : su < 0.55 ? 1 - ((su - 0.3) / 0.25) * 2.4 : -1.4 + ((su - 0.55) / 0.45) * 1.4;
     P.r[0] += a * 0.9 * w; P.rf[0] += a * 0.5 * w;
   }
@@ -4007,7 +4030,7 @@ shopEl.id = "shop";
 document.getElementById("app").appendChild(shopEl);
 let shopSig = "";
 function renderShop(v, force) {
-  const sig = [v.uc, v.backpackLevel, v.food, v.water, v.wood, v.medkits, v.debugEnabled].join("|");
+  const sig = [v.uc, v.backpackLevel, v.food, v.water, v.wood, v.medkits, v.hasShotgun, v.shells, v.hasTorch, v.hasFlashlight, v.hasGun, v.hasSpear, v.hasBane, v.debugEnabled].join("|");
   if (!force && sig === shopSig) return;
   shopSig = sig;
   const nx = nextLevelOf(v);
@@ -4015,9 +4038,11 @@ function renderShop(v, force) {
     const price = shopPrice(v, item), why = shopBlock(v, item);
     let desc;
     if (item.kind === "backpack") desc = nx === null ? "You own it: nothing is limited any more" : item.desc;
+    else if (item.kind === "weapon" || item.kind === "gear") desc = item.desc;
+    else if (item.kind === "shells") desc = "You have " + (v.shells || 0) + " shells";
     else { const cap = capacityOf(v, item.resource); desc = "You have " + (v[stateKeyOf(item.resource)] || 0) + (cap === Infinity ? "" : " (limit " + cap + ")"); }
-    const label = why === "Max level" ? "Owned" : (price === null || price === undefined ? "—" : price + " " + B.uc.name);
-    return '<div class="shop-item"><div class="shop-icon">' + item.icon + '</div><div class="shop-info"><b>' + item.name + "</b><small>" + desc + (why && why !== "Max level" ? " · " + why : "") + '</small></div>' +
+    const label = why === "Max level" || why === "Owned" ? "Owned" : (price === null || price === undefined ? "—" : price + " " + B.uc.name);
+    return '<div class="shop-item"><div class="shop-icon">' + item.icon + '</div><div class="shop-info"><b>' + item.name + "</b><small>" + desc + (why && why !== "Max level" && why !== "Owned" ? " · " + why : "") + '</small></div>' +
       '<button data-buy="' + item.id + '"' + (why ? " disabled" : "") + ">" + label + "</button></div>";
   }).join("");
   const note = v.debugEnabled ? "Test server: you can add test UC below." : (B.uc.enabled ? "" : "UC cannot be bought yet — payments are not connected.");
@@ -4051,6 +4076,7 @@ const PACK_ITEMS = [ // supplies: count from the game state, limit from the back
   { id: "wood", res: "wood", key: "wood", icon: "\u{1FAB5}", name: "Wood", desc: "Needed for shelters and for crafting a spear.", use: { label: "Craft spear", hint: "[V]", fn: () => triggerCraftSpear() } },
   { id: "stone", res: "stone", key: "stone", icon: "\u{1FAA8}", name: "Stone", desc: "Rough stone gathered on the island." },
   { id: "ammo", res: null, key: "ammo", icon: "\u{1F525}", name: "Flares", desc: "Rounds for the flare gun." },
+  { id: "shells", res: null, key: "shells", icon: "\u{1F4A5}", name: "Shells", desc: "Shells for the shotgun. The shop sells more." },
 ];
 const PACK_ACTIONS = [ // phones only: they replace the build / sit / craft / parts buttons on the game screen
   { id: "build", icon: "🏕", name: "Build shelter", fn: () => triggerBuild() },
@@ -4062,6 +4088,7 @@ function packGear(v) { // single items you carry (not counted): weapons first, t
   const out = [], wpn = activeWeapon(v), eq = (k) => wpn === k && !G.holstered;
   const weapon = (id, icon, name, desc) => out.push({ id, icon, name, desc, tag: eq(id) ? "Equipped" : "", use: eq(id) ? { label: "Put away", hint: "[H]", fn: () => toggleHolster() } : { label: "Equip", hint: "", fn: () => { G.weapon = id; G.holstered = false; } } });
   if (v.hasGun) weapon("gun", "\u{1F52B}", "Flare gun", "Fires a flare. Flares in the pack: " + (v.ammo || 0) + ".");
+  if (v.hasShotgun) weapon("shotgun", "\u{1F4A5}", "Shotgun", "Hits every zombie in front of you. Shells in the pack: " + (v.shells || 0) + ".");
   if (v.hasSpear) weapon("spear", "\u{1F531}", "Spear", "A crafted melee weapon.");
   if (v.hasBane) weapon("bane", "⚔️", "Warden's Bane", "A weapon made to fight the Warden.");
   if (v.hasTorch) out.push({ id: "torch", icon: "\u{1F526}", name: "Torch", desc: "A light. You can carry a torch or a flashlight, not both.", tag: G.torchStowed ? "" : "In hand", use: { label: G.torchStowed ? "Take out" : "Put away", hint: "[J]", fn: () => toggleTorchStow() } });
@@ -4077,7 +4104,7 @@ function packTotals(v) { // what the header shows: everything counted against th
   return { used, cap, inf };
 }
 function renderPack(v, force) {
-  const sig = [v.backpackLevel, v.food, v.water, v.wood, v.stone, v.medkits, v.ammo, v.hasGun, v.hasSpear, v.hasBane, v.hasTorch, v.hasFlashlight, v.hasShovel, v.hasBreaker, G.weapon, G.holstered, G.flashOn, G.torchStowed, packSel].join("|");
+  const sig = [v.backpackLevel, v.food, v.water, v.wood, v.stone, v.medkits, v.ammo, v.shells, v.hasGun, v.hasShotgun, v.hasSpear, v.hasBane, v.hasTorch, v.hasFlashlight, v.hasShovel, v.hasBreaker, G.weapon, G.holstered, G.flashOn, G.torchStowed, packSel].join("|");
   if (!force && sig === packSig) return;
   packSig = sig; packActs = {};
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -4120,6 +4147,7 @@ const CARRY_DEFS = {
   gun: { kind: "weapon", name: "Flare gun", has: (v) => !!v.hasGun },
   spear: { kind: "weapon", name: "Spear", note: "you can craft it again with wood", has: (v) => !!v.hasSpear },
   bane: { kind: "weapon", name: "Warden's Bane", has: (v) => !!v.hasBane },
+  shotgun: { kind: "weapon", name: "Shotgun", note: "bought with UC: it is gone once you put it down", has: (v) => !!v.hasShotgun },
   torch: { kind: "light", name: "Torch", has: (v) => !!v.hasTorch },
   flashlight: { kind: "light", name: "Flashlight", has: (v) => !!v.hasFlashlight },
 };
@@ -4144,7 +4172,7 @@ function dropCarried(key) {
   const def = CARRY_DEFS[key]; if (!def || !player) return;
   const c = (G.carried || {})[key], x = player.position.x + 0.8, z = player.position.z, ground = player.position.y - (G.jumpY || 0);
   (G.dropping || (G.dropping = {}))[key] = performance.now();
-  if (key === "gun" || key === "spear") send({ type: "action", action: { type: key === "gun" ? "drop_gun" : "drop_spear" } });
+  if (key === "gun" || key === "spear" || key === "shotgun") send({ type: "action", action: { type: key === "gun" ? "drop_gun" : key === "shotgun" ? "drop_shotgun" : "drop_spear" } });
   else send({ type: "action", action: { type: "drop_gear", item: key } }); // bane / torch / flashlight
   if (c && key === "gun") { c.mesh.position.set(x, ground, z); scene.add(c.mesh); gunPickup = { mesh: c.mesh, pos: new THREE.Vector3(x, ground, z) }; }
   else if (c && c.item) { c.mesh.position.set(x, ground + c.dy, z); c.item.pos.set(x, ground + c.dy, z); softShow(c.mesh); c.item.taken = false; }
@@ -4500,7 +4528,8 @@ function checkWrongSideShelter(now) {
 const crosshairEl = document.getElementById("crosshair");
 let crosshairHitUntil = 0;
 function updateCrosshair() {
-  crosshairEl.classList.toggle("gun", activeWeapon(G.view) === "gun"); // + while the flare gun is equipped, otherwise the dot
+  const aw = activeWeapon(G.view);
+  crosshairEl.classList.toggle("gun", aw === "gun" || aw === "shotgun"); // + while the flare gun or the shotgun is equipped, otherwise the dot
   crosshairEl.classList.toggle("hit", performance.now() < crosshairHitUntil);
 }
 function flashCrosshair() { crosshairHitUntil = performance.now() + 180; }
@@ -4542,34 +4571,57 @@ function fireGun() {
     if (targets.indexOf(obj) !== -1) target = obj;
   }
   if (!target) target = aimAssistTarget(dir, targets); // creatures are low and small: the thin mesh ray often passes over them
-  {
-    const obj = target;
-    if (obj) {
-      landed = true;
-      if (obj.userData.isZombie) { flashCrosshair(); sfxHit(); damageZombie(obj, B.sealedCave.hit.gun, player.position.x, player.position.z); }
-      else if (pairOn() && !simOwner() && (obj.userData.nid || obj.userData.gid !== undefined)) { // a creature the friend's computer runs: tell it
-        flashCrosshair(); sfxHit(); floatText("Hit!", "#ffd24a", obj.position); sendEvt("ch", obj.userData.nid ? { n: obj.userData.nid } : { g: obj.userData.gid });
-      } else {
-      flashCrosshair(); sfxHit(); floatText("Hit!", "#ffd24a", obj.position);
-      obj.userData.health = (obj.userData.health || 1) - 1;
-      if (obj.userData.health <= 0) {
-        let idx = creatures.indexOf(obj);
-        if (idx !== -1) { scene.remove(obj); creatures.splice(idx, 1); registerKill(); }
-        else {
-          idx = guards.indexOf(obj);
-          if (idx !== -1) { scene.remove(obj); guards.splice(idx, 1); registerKill(); }
-        }
-      }
-      }
-    }
-  }
+  if (target) landed = shotHit(target, B.sealedCave.hit.gun);
   if (!landed) { sfxMiss(); showHint("Missed!"); }
+  muzzleFlash();
+}
+function muzzleFlash() {
   const flash = document.getElementById("gunFlash");
   if (flash) {
     flash.style.transition = "none";
     flash.style.opacity = "0.9";
     requestAnimationFrame(() => { flash.style.transition = "opacity 0.15s ease"; flash.style.opacity = "0"; });
   }
+}
+function shotHit(obj, zombieDamage) { // one shot (or one pellet blast) landed on obj: a zombie takes zombieDamage, a creature or guard dies, a creature the friend's computer runs is told
+  if (obj.userData.isZombie) { flashCrosshair(); sfxHit(); damageZombie(obj, zombieDamage, player.position.x, player.position.z); }
+  else if (pairOn() && !simOwner() && (obj.userData.nid || obj.userData.gid !== undefined)) { // a creature the friend's computer runs: tell it
+    flashCrosshair(); sfxHit(); floatText("Hit!", "#ffd24a", obj.position); sendEvt("ch", obj.userData.nid ? { n: obj.userData.nid } : { g: obj.userData.gid });
+  } else {
+    flashCrosshair(); sfxHit(); floatText("Hit!", "#ffd24a", obj.position);
+    obj.userData.health = (obj.userData.health || 1) - 1;
+    if (obj.userData.health <= 0) {
+      let idx = creatures.indexOf(obj);
+      if (idx !== -1) { scene.remove(obj); creatures.splice(idx, 1); registerKill(); }
+      else {
+        idx = guards.indexOf(obj);
+        if (idx !== -1) { scene.remove(obj); guards.splice(idx, 1); registerKill(); }
+      }
+    }
+  }
+  return true;
+}
+// The shotgun (bought with UC): one shot hits everything in a cone in front of you, up to B.shotgun.range metres. The server keeps the shells (fire_shotgun).
+let lastShotgunAt = 0;
+function fireShotgun() {
+  const now = performance.now(), S = B.shotgun;
+  if (now - lastShotgunAt < S.cooldownSecs * 1000) return;
+  if (!G.view || !(G.view.shells > 0)) { sfxEmptyGun(); showHint("Out of shells — buy more in the shop [U]"); return; }
+  lastShotgunAt = now;
+  sfxGunFire(); sfxGunFire(); kickWeapon(); // (two layers of the gun sound: it is louder than the flare gun)
+  send({ type: "action", action: { type: "fire_shotgun" } });
+  const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+  const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), cosMin = Math.cos(S.halfAngle * Math.PI / 180);
+  let landed = 0;
+  for (const t of creatures.concat(guards, zombieTargets())) {
+    const dx = t.position.x - player.position.x, dz = t.position.z - player.position.z, d = Math.hypot(dx, dz);
+    if (d > S.range || d < 0.001 || (dx * fx + dz * fz) / d < cosMin) continue;
+    if (t.userData.isZombie && t.userData.state === "dead") continue;
+    shotHit(t, S.zombieDamage); landed++;
+  }
+  burst(camera.position.x + dir.x * 1.2, camera.position.y + dir.y * 1.2 - 0.2, camera.position.z + dir.z * 1.2, 0xffc060, 14);
+  if (!landed) { sfxMiss(); showHint("Missed!"); }
+  muzzleFlash();
 }
 // Aim assist: the creature counts as hit when the crosshair ray passes within a generous sphere around its body
 // (radius grows slightly with distance), so a shot that visibly lines up with a monster actually lands.
@@ -4953,12 +5005,12 @@ const wpnCache = { text: "", empty: false, none: false, hint: false };
 function updateWeaponPanel(v) {
   let text, empty = false, none = false;
   const aw = activeWeapon(v), owned = ownedWeapons(v);
-  const lab = (k) => k === "gun" ? WEAPON_NAMES.gun + " " + v.ammo + "/∞" : WEAPON_NAMES[k];
+  const lab = (k) => k === "gun" ? WEAPON_NAMES.gun + " " + v.ammo + "/∞" : k === "shotgun" ? WEAPON_NAMES.shotgun + " " + (v.shells || 0) + " shells" : WEAPON_NAMES[k];
   if (aw) {
     text = aw === "spear" && owned.length === 1 ? "🗡 Spear (unlimited)" : lab(aw);
     for (const k of owned) if (k !== aw) text += "  ·  " + lab(k);
     if (owned.length > 1 && !isTouch) text += "  ·  [X] switch";
-    empty = aw === "gun" && v.ammo <= 0;
+    empty = (aw === "gun" && v.ammo <= 0) || (aw === "shotgun" && !(v.shells > 0));
   } else if (owned.length) {
     text = "Weapon put away \u2014 [H] draw"; // holstered: not the "no weapon" warning
   } else {
@@ -5009,7 +5061,7 @@ function updateHud() {
   updatePartsPanel();
   if (isTouch) {
     const show = (id, on) => document.getElementById(id).classList.toggle("hidden", !on), nw = ownedWeapons(v).length;
-    const armed = !!(v.hasGun || v.hasSpear || G.hasBane);
+    const armed = !!(v.hasGun || v.hasSpear || v.hasShotgun || G.hasBane);
     show("btnFire", armed); show("btnCraft", !armed); // the tool button: attack when armed, otherwise craft a spear
     show("btnFlash", !!G.hasFlashlight); show("btnTorch", !!G.hasTorch); show("btnMed", (v.medkits || 0) > 0); show("btnSpray", (v.sprays || 0) > 0);
     show("btnSwitch", nw > 1); show("btnHolster", nw > 0);
@@ -6074,7 +6126,8 @@ function triggerAttack() {
   const v = G.view;
   if (!v || G.seized) return;
   const w = activeWeapon(v);
-  if (w === "gun" && (v.ammo > 0 || !v.hasSpear)) fireGun(); // empty gun + spear: fall through to the spear
+  if (w === "shotgun" && (v.shells > 0 || !v.hasSpear)) fireShotgun(); // out of shells + spear: fall through to the spear
+  else if (w === "gun" && (v.ammo > 0 || !v.hasSpear)) fireGun(); // empty gun + spear: fall through to the spear
   else if (w === "bane" || v.hasSpear) meleeAttack();
 }
 window.addEventListener("keydown", (e) => {
@@ -6425,7 +6478,7 @@ try { // is the browser drawing with the CPU? (hardware acceleration switched of
   G.gpuName = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
   if (/swiftshader|software|llvmpipe|basic render|microsoft basic/i.test(G.gpuName)) {
     G.softwareGL = true;
-    if (polish.level !== "low") polish.setQuality("low");
+    if (polish.level !== "low") polish.setQuality("low", true); // (not saved: once the browser uses the graphics card again, the game is on High again)
     console.warn("[castaway] software rendering detected (" + G.gpuName + "): graphics set to Low. Turn on hardware acceleration in the browser for a smooth game.");
   }
 } catch { /* no renderer info: the frame-time watcher still lowers the graphics when needed */ }
@@ -6618,7 +6671,7 @@ function sendPos(now) {
   if (G.hasBreaker && !G.hadBreaker) { G.actK = 2; G.actUntil = now2 + 1800; G.hammerShowUntil = now2 + 3200; } // I have just taken a hammer: the friend sees me bend down and then hold it a moment
   G.hadBreaker = !!G.hasBreaker;
   const hammer = !!G.hasBreaker && (now2 < gear.breakUntil || now2 < (G.hammerShowUntil || 0));
-  const gb = v ? (v.hasGun ? 1 : 0) | (v.hasSpear ? 2 : 0) | (G.hasBane ? 4 : 0) | (G.hasTorch ? 8 : 0) | (G.hasFlashlight ? 16 : 0) : 0, hb = hammer ? 4 : gear.shown === "gun" ? 1 : gear.shown === "spear" ? 2 : gear.shown === "bane" ? 3 : 0;
+  const gb = v ? (v.hasGun ? 1 : 0) | (v.hasSpear ? 2 : 0) | (G.hasBane ? 4 : 0) | (G.hasTorch ? 8 : 0) | (G.hasFlashlight ? 16 : 0) | (v.hasShotgun ? 32 : 0) : 0, hb = hammer ? 4 : gear.shown === "gun" ? 1 : gear.shown === "spear" ? 2 : gear.shown === "bane" ? 3 : gear.shown === "shotgun" ? 5 : 0;
   if (pairOn()) { syncNodes(); syncPickups(); if (now2 - (G.nmAt || 0) > 4000) { G.nmAt = now2; sendEvt("nm", { n: G.myName || "" }); } } // (and our own name, now and then: the friend may have joined a moment ago)
   const act = G.hasBreaker && now2 < gear.breakUntil ? 5 : now2 < (G.actUntil || 0) ? G.actK | 0 : 0; // 5: really swinging the hammer at the stones (holding it is not a swing)
   send({ type: "pos", act, g: gb, h: hb, t: G.hasTorch ? (G.torchStowed ? 1 : 2) : 0, f: G.flashOn ? 1 : 0, tp: jumped ? 1 : 0, x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +player.rotation.y.toFixed(3), sp: +Math.min(sp, 20).toFixed(2), a, ch: attachedCharacterKey || G.character || "castaway", c: G.inCave || "" });
@@ -6920,11 +6973,7 @@ function watchFrameTime(rawMs, now) {
     else if ((G.phoneAdj || 1) > 0.75) { G.phoneAdj = Math.max(0.75, +((G.phoneAdj || 1) - 0.125).toFixed(3)); polish.setQuality("low", true); } // already on the low tier: slightly fewer pixels, never below 0.75 of them
     return;
   }
-  if (rawMs > 70) PERF.slow += Math.min(rawMs, 1500); else PERF.slow = Math.max(0, PERF.slow - 40);
-  if (PERF.slow < 5000) return;
-  PERF.slow = 0; PERF.ignoreUntil = now + 3000; // let the new level settle before judging again
-  const order = ["high", "medium", "low"], at = order.indexOf(polish.level);
-  if (at >= 0 && at < order.length - 1) { polish.setQuality(order[at + 1], true); showHint("Graphics lowered to keep the game smooth (Settings > Graphics)."); }
+  PERF.slow = 0; // computers (desktop, laptop) keep the graphics they have: a hitch or a busy moment never switches them to Medium / Low; Settings > Graphics is the only way to change them
 }
 // ── Far small objects (phones): a mesh past the tier's distance is not drawn. The scene has thousands of small separate meshes (rocks, logs, parts of landmarks, bushes); most of the draw calls in a frame were
 // things 160 m and more away, which the fog already almost covers. Only what this code hid is shown again, and never a pick-up, a creature, a zombie, a player or the Warden, nor anything in a cave.

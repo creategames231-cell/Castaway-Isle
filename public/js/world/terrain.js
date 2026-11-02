@@ -901,12 +901,12 @@ function buildForest(ctx, H) {
 // Only the ground around you (about 25 m) gets real, textured plants; everything farther away keeps the cheap procedural grass. The plants are
 // laid out on a hashed grid, so the same cell always gives the same plant (nothing flickers as you walk), they never stand on paths, steep
 // slopes, the beach or inside the landmarks, they are purely visual (no collision, no gameplay), and the whole layer is off on Low quality.
-const NP = { group: null, kinds: [], ready: false, cx: 1e9, cz: 1e9, token: 0, ctx: null };
+const NP = { group: null, kinds: [], ready: false, cx: 1e9, cz: 1e9, token: 0, ctx: null, job: null };
 let pineBoughs = null; // the drawn needle boughs of the pines (off on Low quality)
 let treeCards = null; // the leaf-card crowns of the broadleaf trees (visible once the photo has loaded; off on Low quality)
 function disposeNearPlants(scene) {
   if (NP.group) { scene.remove(NP.group); for (const k of NP.kinds) { k.mesh.geometry.dispose(); k.mesh.material.dispose(); k.mesh.dispose(); } }
-  NP.group = null; NP.kinds = []; NP.ready = false; NP.cx = NP.cz = 1e9; NP.token++;
+  NP.group = null; NP.kinds = []; NP.ready = false; NP.cx = NP.cz = 1e9; NP.token++; NP.job = null;
 }
 function setupNearPlants(ctx) {
   const { THREE, scene, gltfLoader } = ctx; NP.ctx = ctx;
@@ -944,19 +944,25 @@ function setupNearPlants(ctx) {
     scene.add(group); NP.group = group; NP.ready = true; NP.cx = NP.cz = 1e9;
   }, undefined, () => { /* no file: the procedural grass stays on its own */ });
 }
-export function updateNearPlants(px, pz, outdoors) {
-  if (treeCards && treeCards.material.map) treeCards.visible = qLevelName !== "low";
-  if (pineBoughs) pineBoughs.visible = qLevelName !== "low";
-  const pl = plantLevel(); updateGrass(px, pz, outdoors, pl); updateDebris(px, pz, outdoors, pl); updateUndergrowth(px, pz, outdoors, pl);
-  if (!NP.ready || !NP.group || !NP.ctx) return;
-  const low = qLevelName === "low"; NP.group.visible = outdoors !== false && !low;
-  if (low || outdoors === false) return;
-  if (Math.hypot(px - NP.cx, pz - NP.cz) < 3) return; // lay the plants out again only after you moved a few metres
-  NP.cx = px; NP.cz = pz;
-  const { THREE, islandHeight, pathFactor, zoneBlocked } = NP.ctx, groups = { grass: { cell: 1.5, R: 24, p: 0.72 }, fern: { cell: 3.3, R: 30, p: 0.5 } };
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
+// The layouts of the plants, grass and litter around you are a lot of ground-height lookups. On a computer they are spread over a few frames (SLICE: one small time budget a frame,
+// shared by all of them), so walking never stutters when one starts again; a phone does each in one go, exactly as before. A new layout is built apart (staging arrays) and put in
+// place in one piece (putInstances), so the plants never show half old, half new.
+const SLICE = { until: Infinity }; // a performance.now() value: the layout jobs of this frame stop there (set once a frame in updateNearPlants)
+const sliceOver = () => performance.now() > SLICE.until;
+const SLICE_MS = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches ? Infinity : 2;
+function putInstances(mesh, mats, cols, count, tmpCol) { // the finished layout (matrices and colours, apart from the mesh) goes into the instanced mesh in one go
+  mesh.instanceMatrix.array.set(mats.subarray(0, count * 16));
+  if (!mesh.instanceColor) mesh.setColorAt(0, tmpCol.setRGB(1, 1, 1));
+  mesh.instanceColor.array.set(cols.subarray(0, count * 3));
+  mesh.count = count; mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
+}
+// The layout of the plants around you is a lot of ground-height lookups. On a computer it is spread over a few frames (a small slice of time each), so walking never stutters when it
+// starts again; a phone does it in one go, exactly as before. The new layout is built apart and put in place in one piece, so the plants never show half old, half new.
+const PLANT_GROUPS = { grass: { cell: 1.5, R: 24, p: 0.72 }, fern: { cell: 3.3, R: 30, p: 0.5 } };
+function startPlantJob(px, pz) { // the cheap part (a hashed grid): the candidate spots near the player, nearest first
+  const { THREE } = NP.ctx, kinds = [];
   for (const kind of ["grass", "fern"]) {
-    const G = groups[kind], list = NP.kinds.filter((k) => k.kind === kind); if (!list.length) continue;
+    const G = PLANT_GROUPS[kind], list = NP.kinds.filter((k) => k.kind === kind); if (!list.length) continue;
     const cand = [], i0 = Math.floor((px - G.R) / G.cell), i1 = Math.ceil((px + G.R) / G.cell), j0 = Math.floor((pz - G.R) / G.cell), j1 = Math.ceil((pz + G.R) / G.cell);
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
       const h1 = _hv(i * 1.31, j * 0.77, kind === "grass" ? 3.1 : 7.7);
@@ -966,26 +972,55 @@ export function updateNearPlants(px, pz, outdoors) {
       cand.push({ x, z, d, i, j });
     }
     cand.sort((a, b) => a.d - b.d);
-    for (const k of list) k.idx = 0;
-    let vi = 0;
-    for (const c of cand) {
+    kinds.push({ kind, G, list, cand, ci: 0, vi: 0, stage: list.map((k) => ({ m: new Float32Array(16 * k.cap), c: new Float32Array(3 * k.cap), n: 0 })) });
+  }
+  return { kinds, ki: 0, m4: new THREE.Matrix4(), q: new THREE.Quaternion(), e: new THREE.Euler(), pos: new THREE.Vector3(), scl: new THREE.Vector3(), col: new THREE.Color() };
+}
+function stepPlantJob(job) { // the expensive part: returns true when the whole layout is done and in place
+  const { islandHeight, pathFactor, zoneBlocked } = NP.ctx, { m4, q, e, pos, scl, col } = job;
+  while (job.ki < job.kinds.length) {
+    const K = job.kinds[job.ki], G = K.G, list = K.list; let n = 0;
+    while (K.ci < K.cand.length) {
+      if ((++n & 15) === 0 && sliceOver()) return false; // (the clock is looked at every 16 spots)
+      const c = K.cand[K.ci++];
       const h = islandHeight(c.x, c.z);
       if (h < 0.7) continue; // the beach and the waterline
       if (Math.hypot(islandHeight(c.x + 0.8, c.z) - h, islandHeight(c.x, c.z + 0.8) - h) > 0.5) continue; // steep
       if (pathFactor(c.x, c.z) > 0.18) continue; // the dirt tracks stay bare
       if (zoneBlocked && zoneBlocked(c.x, c.z)) continue; // inside the landmarks
-      let k = null; for (let t = 0; t < list.length; t++) { const cand2 = list[(vi + t) % list.length]; if (cand2.idx < cand2.cap) { k = cand2; vi = (vi + t + 1) % list.length; break; } }
-      if (!k) break; // every variant is full
+      let t0 = -1; for (let t = 0; t < list.length; t++) { const ti = (K.vi + t) % list.length; if (K.stage[ti].n < list[ti].cap) { t0 = ti; K.vi = (K.vi + t + 1) % list.length; break; } }
+      if (t0 < 0) { K.ci = K.cand.length; break; } // every variant is full
+      const k = list[t0], st = K.stage[t0];
       const r1 = _hv(c.i * 2.1, c.j * 1.7, 19.1), r2 = _hv(c.j * 0.9, c.i * 1.9, 23.3);
       const width = k.wr[0] + (k.wr[1] - k.wr[0]) * r1, fade = 1 - Math.min(1, Math.max(0, (c.d - G.R * 0.7) / (G.R * 0.3))), s = (width / k.w) * Math.max(0.05, fade);
       e.set((r2 - 0.5) * 0.18, r1 * Math.PI * 2, (r1 - 0.5) * 0.18); q.setFromEuler(e);
       pos.set(c.x, h - 0.02, c.z); scl.set(s, s * (0.85 + r2 * 0.35), s);
-      m4.compose(pos, q, scl); k.mesh.setMatrixAt(k.idx, m4);
-      const t = 0.85 + r2 * 0.3; col.setRGB(t * (0.62 + r1 * 0.14), t * 1.05, t * (0.5 + r1 * 0.12)); k.mesh.setColorAt(k.idx, col); // the photo is a dry, pale grass: tinted green for the forest
-      k.idx++;
+      m4.compose(pos, q, scl); m4.toArray(st.m, st.n * 16);
+      const t = 0.85 + r2 * 0.3; col.setRGB(t * (0.62 + r1 * 0.14), t * 1.05, t * (0.5 + r1 * 0.12)); col.toArray(st.c, st.n * 3); // the photo is a dry, pale grass: tinted green for the forest
+      st.n++;
     }
-    for (const k of list) { k.mesh.count = k.idx; k.mesh.instanceMatrix.needsUpdate = true; if (k.mesh.instanceColor) k.mesh.instanceColor.needsUpdate = true; }
+    list.forEach((k, ti) => { // this kind is done: put it in place in one piece
+      const st = K.stage[ti];
+      for (let i = 0; i < st.n; i++) { k.mesh.setMatrixAt(i, m4.fromArray(st.m, i * 16)); k.mesh.setColorAt(i, col.fromArray(st.c, i * 3)); }
+      k.idx = st.n; k.mesh.count = st.n; k.mesh.instanceMatrix.needsUpdate = true; if (k.mesh.instanceColor) k.mesh.instanceColor.needsUpdate = true;
+    });
+    job.ki++;
   }
+  return true;
+}
+export function updateNearPlants(px, pz, outdoors) {
+  if (treeCards && treeCards.material.map) treeCards.visible = qLevelName !== "low";
+  if (pineBoughs) pineBoughs.visible = qLevelName !== "low";
+  SLICE.until = SLICE_MS === Infinity ? Infinity : performance.now() + SLICE_MS;
+  const pl = plantLevel(); updateGrass(px, pz, outdoors, pl); updateDebris(px, pz, outdoors, pl); updateUndergrowth(px, pz, outdoors, pl);
+  if (!NP.ready || !NP.group || !NP.ctx) return;
+  const low = qLevelName === "low"; NP.group.visible = outdoors !== false && !low;
+  if (low || outdoors === false) { NP.job = null; return; }
+  if (!NP.job) {
+    if (Math.hypot(px - NP.cx, pz - NP.cz) < 3) return; // lay the plants out again only after you moved a few metres
+    NP.cx = px; NP.cz = pz; NP.job = startPlantJob(px, pz);
+  }
+  if (stepPlantJob(NP.job)) NP.job = null;
 }
 
 // ── Quality level (Low / Medium / High) ─────────────────────────────────────
@@ -1381,15 +1416,14 @@ export function installPolish(ctx) {
     medium: { cap: 2,   shadow: 512,  msaa: 4, k: 0.5,  grade: true,  clouds: false, far: 320, cull: 140 },
     high:   { cap: 2,   shadow: 1024, msaa: 4, k: 0.65, grade: true,  clouds: true,  far: 400, cull: 180 },
   };
-  const MSAA = { low: 2, medium: 4, high: 4 }; // desktop: the composer draws into its own targets, which have no anti-aliasing unless they are given samples
-  const QKEY = PHONE ? "castaway.quality.phone.v1" : "castaway.quality.v4"; // (phones used to save "low" under the old key: that is ignored now)
+  const QKEY = PHONE ? "castaway.quality.phone.v1" : "castaway.quality.v5"; // (phones used to save "low" under the old key: that is ignored now; computers: a "low" saved by an old automatic step-down is ignored, they start on High)
   let current = null, cullDist = 0;
   function setQuality(name, noSave) { // noSave: the automatic step-down for a slow frame rate must not become the saved choice
     if (!LEVELS[name]) name = PHONE ? (ctx.tier || "medium") : "medium";
     const L = LEVELS[name], P = PHONE ? PH[name] : null; current = name; qLevelName = name;
     const pr = Math.min(window.devicePixelRatio || 1, PHONE ? P.cap * (ctx.scale ? ctx.scale() : 1) : L.pr); // phones: up to 2 pixels per CSS pixel (1.5 on the low tier); ctx.scale (0.75 - 1): only when even the low tier is too slow
     renderer.setPixelRatio(pr); composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight);
-    const ms = renderer.capabilities.isWebGL2 ? (P ? P.msaa : MSAA[name]) : 0;
+    const ms = renderer.capabilities.isWebGL2 && P ? P.msaa : 0; // (computers: no extra anti-aliasing samples, as before: the picture and the speed are the same as they always were)
     for (const rt of [composer.renderTarget1, composer.renderTarget2]) if (rt.samples !== ms) { rt.samples = ms; rt.dispose(); } // (re-created at the next frame)
     if (P) { ctx.camera.far = P.far; ctx.camera.updateProjectionMatrix(); cullDist = P.cull; } else cullDist = 0;
     const wasShadow = renderer.shadowMap.enabled;
@@ -2487,6 +2521,7 @@ function hutSites() {
   return out;
 }
 
+const medNote = (id) => (BALANCE.huts.medicineAt.includes(id) ? " And a medkit (G)." : ""); // the crates that also hold a medkit (BALANCE.huts.medicineAt)
 export function placeHuts() {
   resetHuts();
   const THREE = TL.THREE, kinds = ["storm", "supply", "cache", "supply", "storm"], sites = hutSites(); // 5 huts on the bigger islands: two storm shelters, two supply huts, one cache
@@ -2501,7 +2536,7 @@ export function placeHuts() {
       const e = { mesh: pk.mesh, pos: wp, taken: false, hidden: true };
       if (kind === "supply") {
         e.label = HC.text.supplyLabel;
-        e.onTake = () => { if (TL.lootGate({ type: "hut_supplies", id: hut.id })) return false; TL.send({ type: "action", action: { type: "hut_supplies", id: hut.id } }); TL.pushToast(HC.text.supplyTaken, true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 }); };
+        e.onTake = () => { if (TL.lootGate({ type: "hut_supplies", id: hut.id })) return false; TL.send({ type: "action", action: { type: "hut_supplies", id: hut.id } }); TL.pushToast(HC.text.supplyTaken + medNote(hut.id), true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 }); };
       } else if (pk.what === "ammo") {
         e.label = HC.text.ammoLabel;
         e.onTake = () => { TL.send({ type: "action", action: { type: "pickup_ammo", id: hut.id + "-ammo" } }); TL.pushToast(HC.text.ammoTaken, true); };
@@ -2728,16 +2763,25 @@ function updateDebris(px, pz, outdoors, level) {
   if (!D_D) return;
   const off = outdoors === false;
   for (const m of D_D.meshes) m.visible = !off;
-  if (off) return;
-  if (Math.hypot(px - D_D.cx, pz - D_D.cz) < 2) return;
-  D_D.cx = px; D_D.cz = pz;
+  if (off) { D_D.job = null; return; }
+  if (!D_D.job) {
+    if (Math.hypot(px - D_D.cx, pz - D_D.cz) < 2) return;
+    D_D.cx = px; D_D.cz = pz; D_D.job = layoutDebris(px, pz, level);
+  }
+  if (D_D.job.next().done) D_D.job = null;
+}
+function* layoutDebris(px, pz, level) { // a generator: it hands control back (yield) when this frame's time is used up and goes on in the next one; the result is built apart and put in place at the end
   const { THREE, islandHeight, pathFactor, zoneBlocked, nodes, artifacts } = D_D.ctx;
   const keep = level === "low" ? 0.25 : level === "medium" ? 0.5 : 1;
   if (D_D.cache.size > 60000) D_D.cache.clear();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
   const blockers = []; for (const list of [nodes, artifacts]) if (list) for (const o of list) { const p = posOf(o); if (p) blockers.push(p); }
-  const i0 = Math.floor((px - R_D) / CELL_D), i1 = Math.ceil((px + R_D) / CELL_D), j0 = Math.floor((pz - R_D) / CELL_D), j1 = Math.ceil((pz + R_D) / CELL_D), cand = [];
+  const caps = [STICK_CAP, LEAF_CAP, STONE_CAP];
+  if (!D_D.sM) { D_D.sM = caps.map((c) => new Float32Array(c * 16)); D_D.sC = caps.map((c) => new Float32Array(c * 3)); }
+  const sM = D_D.sM, sC = D_D.sC;
+  const i0 = Math.floor((px - R_D) / CELL_D), i1 = Math.ceil((px + R_D) / CELL_D), j0 = Math.floor((pz - R_D) / CELL_D), j1 = Math.ceil((pz + R_D) / CELL_D), cand = []; let work = 0;
   for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+    if ((++work & 63) === 0 && sliceOver()) yield;
     const x = (i + 0.1 + hv(i, j, 3.3) * 0.8) * CELL_D, z = (j + 0.1 + hv(j, i, 8.1) * 0.8) * CELL_D, d = Math.hypot(x - px, z - pz);
     if (d > R_D) continue;
     const key = i * 100003 + j; let c = D_D.cache.get(key);
@@ -2755,6 +2799,7 @@ function updateDebris(px, pz, outdoors, level) {
   cand.sort((a, b) => a.d - b.d);
   const cap = [Math.floor(STICK_CAP * keep), Math.floor(LEAF_CAP * keep), Math.floor(STONE_CAP * keep)], n = [0, 0, 0];
   for (const { c, d } of cand) {
+    if ((++work & 63) === 0 && sliceOver()) yield;
     const fade = 1 - Math.min(1, Math.max(0, (d - R_D * 0.75) / (R_D * 0.25))); if (fade <= 0.05) continue;
     const onPath = c.pf > 0.2;
     if (n[1] < cap[1] && c.a < (0.42 + 0.5 * c.patch) * (onPath ? 1.1 : 1)) { // dead leaves: several per cell in a drift
@@ -2762,23 +2807,23 @@ function updateDebris(px, pz, outdoors, level) {
         const rr = hv(c.a * 91 + k, c.b * 53, 2.2), ang = rr * 6.28, off2 = 0.1 + hv(k, c.c * 71, 4.1) * 0.35;
         e.set(0.1 * (rr - 0.5), ang, 0.12 * (c.b - 0.5)); q.setFromEuler(e);
         pos.set(c.x + Math.cos(ang) * off2, c.h + 0.012, c.z + Math.sin(ang) * off2); const s = (0.45 + rr * 0.5) * fade; scl.set(s, s, s);
-        m4.compose(pos, q, scl); D_D.meshes[1].setMatrixAt(n[1], m4);
-        const lc = LEAF_COLORS[Math.floor(hv(c.b * 33 + k, rr * 17, 1.9) * LEAF_COLORS.length) % LEAF_COLORS.length], t = 0.8 + rr * 0.4; D_D.meshes[1].setColorAt(n[1], col.setRGB(lc[0] * t, lc[1] * t, lc[2] * t)); n[1]++;
+        m4.compose(pos, q, scl); m4.toArray(sM[1], n[1] * 16);
+        const lc = LEAF_COLORS[Math.floor(hv(c.b * 33 + k, rr * 17, 1.9) * LEAF_COLORS.length) % LEAF_COLORS.length], t = 0.8 + rr * 0.4; col.setRGB(lc[0] * t, lc[1] * t, lc[2] * t).toArray(sC[1], n[1] * 3); n[1]++;
       }
     }
     if (n[0] < cap[0] && c.b < (onPath ? 0.2 : 0.08) + 0.06 * c.patch) { // a fallen stick
       const len = (0.35 + c.c * 1.3) * fade, th = 0.8 + c.a * 1.2;
       e.set((c.a - 0.5) * 0.25, c.b * 62.8, Math.PI / 2 + (c.c - 0.5) * 0.2, "YXZ"); q.setFromEuler(e);
       pos.set(c.x, c.h + 0.012 + th * 0.012, c.z); scl.set(th, len, th);
-      m4.compose(pos, q, scl); D_D.meshes[0].setMatrixAt(n[0], m4); const t = 0.7 + c.a * 0.5; D_D.meshes[0].setColorAt(n[0], col.setRGB(t * (0.75 + c.c * 0.2), t * 0.78, t * 0.7)); n[0]++;
+      m4.compose(pos, q, scl); m4.toArray(sM[0], n[0] * 16); const t = 0.7 + c.a * 0.5; col.setRGB(t * (0.75 + c.c * 0.2), t * 0.78, t * 0.7).toArray(sC[0], n[0] * 3); n[0]++;
     }
     if (!onPath && n[2] < cap[2] && c.c < 0.12) { // a stone, sometimes in a small group
       const s = (0.05 + c.a * c.a * 0.2) * fade;
       e.set(c.b * 6, c.a * 6.28, c.c * 6); q.setFromEuler(e); pos.set(c.x, c.h + s * 0.15, c.z); scl.set(s * (1 + c.b * 0.6), s, s * (1 + c.a * 0.4));
-      m4.compose(pos, q, scl); D_D.meshes[2].setMatrixAt(n[2], m4); const t = 0.75 + c.b * 0.35; D_D.meshes[2].setColorAt(n[2], col.setRGB(t, t * 0.97, t * 0.93)); n[2]++;
+      m4.compose(pos, q, scl); m4.toArray(sM[2], n[2] * 16); const t = 0.75 + c.b * 0.35; col.setRGB(t, t * 0.97, t * 0.93).toArray(sC[2], n[2] * 3); n[2]++;
     }
   }
-  D_D.meshes.forEach((m, i) => { m.count = n[i]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
+  D_D.meshes.forEach((m, i) => putInstances(m, sM[i], sC[i], n[i], col));
 }
 
 // ── wind-blown grass and wildflowers ──────────────────────────────────────────────────────────────────────────────────────────
@@ -2876,15 +2921,23 @@ function updateGrass(px, pz, outdoors, level) {
   if (!G_G || !G_G.ready) return;
   const off = outdoors === false; // Low quality keeps a thin cover (a quarter), it is no longer switched off
   G_G.mesh.visible = G_G.flowers.visible = !off;
-  if (off) return;
-  if (Math.hypot(px - G_G.cx, pz - G_G.cz) < 2.5) return; // lay the clumps out again only after a few metres
-  G_G.cx = px; G_G.cz = pz;
+  if (off) { G_G.job = null; return; }
+  if (!G_G.job) {
+    if (Math.hypot(px - G_G.cx, pz - G_G.cz) < 2.5) return; // lay the clumps out again only after a few metres
+    G_G.cx = px; G_G.cz = pz; G_G.job = layoutGrass(px, pz, level);
+  }
+  if (G_G.job.next().done) G_G.job = null;
+}
+function* layoutGrass(px, pz, level) { // a generator (see layoutDebris)
   const { THREE, islandHeight, pathFactor, zoneBlocked } = G_G.ctx;
   const keep = level === "low" ? 0.25 : level === "medium" ? 0.5 : 1, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
   if (G_G.cache.size > 90000) G_G.cache.clear();
+  if (!G_G.sM) { G_G.sM = new Float32Array(CAP_G * 16); G_G.sC = new Float32Array(CAP_G * 3); G_G.fM = new Float32Array(FLOWER_CAP * 16); G_G.fC = new Float32Array(FLOWER_CAP * 3); }
+  const sM = G_G.sM, sC = G_G.sC, fM = G_G.fM, fC = G_G.fC;
   const i0 = Math.floor((px - R_G) / CELL_G), i1 = Math.ceil((px + R_G) / CELL_G), j0 = Math.floor((pz - R_G) / CELL_G), j1 = Math.ceil((pz + R_G) / CELL_G);
-  const cand = [];
+  const cand = []; let work = 0;
   for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+    if ((++work & 63) === 0 && sliceOver()) yield;
     const x = (i + 0.1 + hv(i, j, 1.7) * 0.8) * CELL_G, z = (j + 0.1 + hv(j, i, 4.3) * 0.8) * CELL_G, d = Math.hypot(x - px, z - pz);
     if (d > R_G) continue;
     const key = i * 100003 + j;
@@ -2906,12 +2959,13 @@ function updateGrass(px, pz, outdoors, level) {
   const cap = Math.floor(CAP_G * keep), fcap = Math.floor(FLOWER_CAP * keep);
   let n = 0, nf = 0;
   for (const { c, d } of cand) {
+    if ((++work & 63) === 0 && sliceOver()) yield;
     if (n >= cap && nf >= fcap) break;
     const fade = 1 - Math.min(1, Math.max(0, (d - R_G * 0.72) / (R_G * 0.28)));
     if (fade <= 0.02) continue;
     if (c.r3 < 0.06 && nf < fcap) { // a wildflower
       e.set((c.r1 - 0.5) * 0.3, c.r2 * 6.28, (c.r2 - 0.5) * 0.3); q.setFromEuler(e); pos.set(c.x, c.h - 0.02, c.z); const fs = (0.8 + c.r1 * 0.7) * fade; scl.set(fs, fs, fs);
-      m4.compose(pos, q, scl); G_G.flowers.setMatrixAt(nf, m4); const fc = FLOWER_COLORS[Math.floor(c.r2 * FLOWER_COLORS.length) % FLOWER_COLORS.length]; G_G.flowers.setColorAt(nf, col.setRGB(fc[0], fc[1], fc[2])); nf++;
+      m4.compose(pos, q, scl); m4.toArray(fM, nf * 16); const fc = FLOWER_COLORS[Math.floor(c.r2 * FLOWER_COLORS.length) % FLOWER_COLORS.length]; col.setRGB(fc[0], fc[1], fc[2]).toArray(fC, nf * 3); nf++;
       continue;
     }
     if (n >= cap || c.r3 > c.thin * (0.55 + 0.45 * c.patch) + 0.02) continue;
@@ -2919,10 +2973,9 @@ function updateGrass(px, pz, outdoors, level) {
     const pal = PALETTE_G[pi], t = 0.85 + c.r1 * 0.3;
     const hh = (0.6 + c.r1 * 0.55) * (0.75 + 0.3 * c.patch) * fade, ww = 0.85 + c.r2 * 0.6;
     e.set((c.r2 - 0.5) * 0.2, c.r1 * 6.28, (c.r1 - 0.5) * 0.2); q.setFromEuler(e); pos.set(c.x, c.h - 0.02, c.z); scl.set(ww, hh, ww);
-    m4.compose(pos, q, scl); G_G.mesh.setMatrixAt(n, m4); G_G.mesh.setColorAt(n, col.setRGB(pal[0] * t, pal[1] * t, pal[2] * t)); n++;
+    m4.compose(pos, q, scl); m4.toArray(sM, n * 16); col.setRGB(pal[0] * t, pal[1] * t, pal[2] * t).toArray(sC, n * 3); n++;
   }
-  G_G.mesh.count = n; G_G.flowers.count = nf;
-  for (const m of [G_G.mesh, G_G.flowers]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  putInstances(G_G.mesh, sM, sC, n, col); putInstances(G_G.flowers, fM, fC, nf, col);
 }
 
 // ── Areas on both islands (was zones.js) ────────────────────────────────────────────────────────────────────────────────
@@ -3255,7 +3308,7 @@ const noteEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.noteLabel, ()
 const crateEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.crate, () => { // food + water, once (server: hutsLooted)
   if (((TLZ.G.view && TLZ.G.view.hutsLooted) || []).includes(id)) { TLZ.pushToast(LT.crateEmpty, true); return false; }
   if (TLZ.lootGate({ type: "hut_supplies", id })) return false; // backpack full / only part fits: handled there, the crate stays
-  TLZ.send({ type: "action", action: { type: "hut_supplies", id } }); TLZ.pushToast(LT.crateTaken, true); TLZ.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 });
+  TLZ.send({ type: "action", action: { type: "hut_supplies", id } }); TLZ.pushToast(LT.crateTaken + medNote(id), true); TLZ.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 });
 });
 function solidAt(s, lx, lz, w, d, active) { // a wall the player cannot walk through: w x d metres in the location's local frame
   const p = worldAt(s, lx, lz); ZN.solids.push({ x: p.x, z: p.z, hw: w / 2, hd: d / 2, yaw: s.yaw, active: active || (() => true) });
