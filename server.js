@@ -95,7 +95,7 @@ function snapshotRooms() {
   const out = {};
   for (const [name, r] of rooms) {
     if (!r.state) continue;
-    out[name] = { status: r.status, seats: r.seats, state: r.state, extra: r.extra || {}, tokens: r.tokens || {}, result: r.result, lastActive: r.lastActive };
+    out[name] = { status: r.status, seats: r.seats, state: r.state, extra: r.extra || {}, corpses: r.corpses || {}, tokens: r.tokens || {}, result: r.result, lastActive: r.lastActive };
   }
   return JSON.stringify({ version: 1, savedAt: Date.now(), rooms: out });
 }
@@ -123,7 +123,7 @@ function loadRooms() {
     const now = Date.now();
     for (const [name, r] of Object.entries(data.rooms || {})) {
       if (!r || !r.state || typeof name !== "string" || now - (r.lastActive || 0) > ROOM_IDLE_MS) continue;
-      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...logic.rerollParts(r.state), debugEnabled: DEBUG_ACTIONS }, extra: r.extra && typeof r.extra === "object" ? r.extra : {}, tokens: r.tokens && typeof r.tokens === "object" ? r.tokens : {}, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
+      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...logic.rerollParts(r.state), debugEnabled: DEBUG_ACTIONS }, extra: r.extra && typeof r.extra === "object" ? r.extra : {}, corpses: r.corpses && typeof r.corpses === "object" ? r.corpses : {}, tokens: r.tokens && typeof r.tokens === "object" ? r.tokens : {}, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
       n++;
     }
   } catch (err) {
@@ -153,6 +153,7 @@ function broadcast(room) {
         onlineIds, // who is connected right now
         view: room.state ? logic.viewFor(stateFor(room, playerId), playerId) : null, // (this player's body and pack inside the shared world)
         partner: partnerOf(room, playerId), // the other player's health and needs
+        corpses: corpsesOut(room), carry: carryOut(room), // a fallen player lies where they fell (or is carried): the same on both screens
         result: room.result,
         meta: logic.meta,
       }));
@@ -167,7 +168,30 @@ function broadcast(room) {
 //  * where the other player is: clients send {type:"pos"} about 10 times a second; the server does not keep it, it only passes it on to the other players of the room.
 function clockOwner(room) {
   const online = new Set(room.conns.values());
-  return room.seats.find((id) => online.has(id)) || room.seats[0];
+  return room.seats.find((id) => online.has(id) && !isDead(room, id)) || room.seats.find((id) => online.has(id)) || room.seats[0]; // (a fallen player does not tick: the world's clock is the living one's)
+}
+// ── a fallen player (co-op) ───────────────────────────────────────────────────────────────────────────────────────────────────
+// In a two-player run a death does not end the game while the other player is alive and connected: the fallen one is marked `dead` (a personal flag, see PERSONAL_KEYS) and lies where
+// they fell (room.corpses). The living player can pick the body up (room.carry = { carrier, body }) and carries on; the game is over when the second player dies too.
+const isDead = (room, id) => { const s = room.state && stateFor(room, id); return !!(s && s.dead); };
+const CARRY_REACH = 4.5; // metres from the body to pick it up
+const nameOfSeat = (room, id) => (room.names && room.names[id]) || "Your friend";
+function corpsesOut(room) { const out = {}, now = Date.now(); for (const [id, c] of Object.entries(room.corpses || {})) out[id] = { x: c.x, y: c.y, z: c.z, yaw: c.yaw, c: c.c, ch: c.ch, ago: Math.max(0, now - (c.at || now)) }; return out; }
+function carryOut(room) { return room.carry ? { carrier: room.carry.carrier, body: room.carry.body, ago: Math.max(0, Date.now() - room.carry.at) } : null; }
+function handleCarry(room, playerId, action) { // pick the fallen teammate up / put them down; → an error text, or null when it worked
+  const mem = room.mem && room.mem[playerId], pos = mem && mem.pos, now = Date.now();
+  if (room.seats.length < 2 || isDead(room, playerId)) return "cannot carry";
+  if (!pos || now - pos.t > 15000) return "position unknown";
+  if (action.type === "drop_body") {
+    if (!room.carry || room.carry.carrier !== playerId) return "not carrying";
+    const c = room.corpses[room.carry.body]; if (c) { c.x = pos.x; c.y = pos.y; c.z = pos.z; c.yaw = pos.yaw || 0; c.c = pos.c || ""; c.at = now; }
+    room.carry = null; return null;
+  }
+  if (room.carry) return "already carrying";
+  const body = room.seats.find((id) => id !== playerId && isDead(room, id)), c = body && room.corpses && room.corpses[body];
+  if (!c) return "nobody to carry";
+  if ((c.c || "") !== (pos.c || "") || Math.hypot(c.x - pos.x, c.z - pos.z) > CARRY_REACH) return "too far";
+  room.carry = { carrier: playerId, body, at: now }; return null;
 }
 // ── two players: each one has their own body and pack ────────────────────────────────────────────────────────────────────────────
 // The world (day, weather, shelters, parts found, looted containers, the Warden...) is shared; health, hunger, thirst, stamina, the pack, the gear and the wallet are personal.
@@ -203,7 +227,7 @@ function shareMessage(room, fromId, text) { // a message about the world (a stor
 function partnerOf(room, id) { // what the other player's HUD line needs
   if (!room.state || room.seats.length < 2 || !room.seats.includes(id)) return null;
   const oid = room.seats.find((x) => x !== id), o = oid && stateFor(room, oid); if (!o) return null;
-  return { id: oid, health: Math.round(o.health), hunger: Math.round(o.hunger), thirst: Math.round(o.thirst), stamina: Math.round(o.stamina) };
+  return { id: oid, dead: !!o.dead, health: Math.round(o.health), hunger: Math.round(o.hunger), thirst: Math.round(o.thirst), stamina: Math.round(o.stamina) };
 }
 function relayToOthers(room, from, payload) {
   const text = JSON.stringify(payload);
@@ -226,6 +250,7 @@ const MAX_SPEED = 40, POS_SLACK = 20, TP_GAP_MS = 8000; // m/s (the fastest thin
 function handlePos(room, ws, playerId, msg) {
   if (!room.seats.includes(playerId)) return; // spectators are not in the game
   if (!allow(ws, "pos")) return; // at most ~15 a second per connection
+  if (room.seats.length > 1 && isDead(room, playerId)) return; // a fallen player's body is placed by the server (room.corpses), not by what their screen says
   for (const k of POS_FIELDS) if (typeof msg[k] !== "number" || !Number.isFinite(msg[k])) return;
   if (Math.abs(msg.x) > 5000 || Math.abs(msg.z) > 5000 || Math.abs(msg.y) > 500 || Math.abs(msg.sp) > 200) return;
   const now = Date.now(), mem = (room.mem || (room.mem = {}))[playerId] || (room.mem[playerId] = {}), c = typeof msg.c === "string" ? msg.c.slice(0, 12) : "", last = mem.pos;
@@ -236,12 +261,12 @@ function handlePos(room, ws, playerId, msg) {
       else { mem.posBad = (mem.posBad || 0) + 1; if (mem.posBad >= 5) { mem.posBad = 0; safeSend(ws, JSON.stringify({ type: "snap", x: last.x, y: last.y, z: last.z, c: last.c })); } return; }
     }
   }
-  mem.posBad = 0; mem.pos = { x: msg.x, y: msg.y, z: msg.z, c, t: now };
+  mem.posBad = 0; mem.pos = { x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, c, t: now };
   relayToOthers(room, ws, {
     type: "peer", id: playerId, x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, sp: msg.sp,
     a: msg.a === 1 || msg.a === 2 ? msg.a : 0, // 0 idle, 1 walk, 2 run
     ch: msg.ch === "castaway2" ? "castaway2" : "castaway", c,
-    g: smallInt(msg.g, 63), h: smallInt(msg.h, 5), t: smallInt(msg.t, 2), f: smallInt(msg.f, 1), act: smallInt(msg.act, 5), // what they carry and hold (their avatar shows it): bits of owned gear, the item in the hand, the torch, the flashlight
+    g: smallInt(msg.g, 63), h: smallInt(msg.h, 5), t: smallInt(msg.t, 2), f: smallInt(msg.f, 1), act: smallInt(msg.act, 6), // what they carry and hold (their avatar shows it): bits of owned gear, the item in the hand, the torch, the flashlight
   });
 }
 
@@ -269,7 +294,7 @@ function authenticate(room, id, token) { // → { ok, issued } ; issued = a new 
 // ── what a client may claim ───────────────────────────────────────────────────────────────────────────────────────────────────
 // The rules in src/logic.js check costs, limits and "once only". These checks add what only the server's own clock can know: how often an action may happen, and how much time a tick
 // may report. (They are written to be generous: a normal player never meets them.)
-const ACTION_GAP_MS = { gather: 350, fire_gun: 400, fire_shotgun: 700, warden_hit: 350, use_medkit: 500, consume: 250, craft_spear: 500, dodge: 300, use_spray: 400 }; // the shortest time between two of the same action, per player
+const ACTION_GAP_MS = { gather: 350, fire_gun: 400, fire_shotgun: 700, warden_hit: 350, use_medkit: 500, consume: 250, craft_spear: 500, dodge: 300, use_spray: 400, carry_body: 600, drop_body: 600 }; // the shortest time between two of the same action, per player
 const CODE_TRIES = 5, CODE_LOCK_MS = 30 * 1000; // a 3-digit keypad code must not be guessed by trying all 1000: after 5 wrong tries the player waits 30 s
 function guardAction(room, id, action, now) { // → { error } to refuse, or { action } (possibly rewritten) to go on
   const mem = (room.mem || (room.mem = {}))[id] || (room.mem[id] = {}), type = action.type;
@@ -368,6 +393,11 @@ function handleMessage(room, ws, raw) {
     if (guard.error) return sendError(ws, guard.error);
     if (guard.quiet) return;
     const action = guard.action, flat = stateFor(room, playerId);
+    if (action.type === "carry_body" || action.type === "drop_body") { // co-op: pick the fallen teammate up / put them down
+      const err = handleCarry(room, playerId, action);
+      return err ? sendError(ws, err) : broadcast(room);
+    }
+    if (room.seats.length > 1 && flat.dead) return; // a fallen player can do nothing (their screen is only watching); their ticks do not move anything either
     const away = checkPresence(room, playerId, action, flat, now);
     if (away) return sendError(ws, away);
     let verdict;
@@ -387,6 +417,15 @@ function handleMessage(room, ws, raw) {
       return sendError(ws, "server error");
     }
     const weatherBefore = flat.weather;
+    if (next.gameOver && !next.win && !flat.gameOver && room.seats.length > 1) { // a death in co-op: the run goes on while the other player is alive (and here)
+      const online = new Set(room.conns.values()), other = room.seats.find((id) => id !== playerId);
+      if (other && online.has(other) && !isDead(room, other)) {
+        const pos = room.mem && room.mem[playerId] && room.mem[playerId].pos;
+        (room.corpses || (room.corpses = {}))[playerId] = { x: pos ? pos.x : 0, y: pos ? pos.y : 0, z: pos ? pos.z : 0, yaw: pos && Number.isFinite(pos.yaw) ? pos.yaw : 0, c: pos ? pos.c : "", ch: (room.chars || {})[playerId] || "castaway", at: now };
+        next = { ...next, gameOver: false, win: false, dead: true, health: 0, message: "You fell. " + nameOfSeat(room, other) + " can carry you." };
+        shareMessage(room, playerId, nameOfSeat(room, playerId) + " fell. Go to them and press E to carry them.");
+      }
+    }
     commitFor(room, playerId, next, worldTick);
     if (worldTick && msg.action.type === "tick" && next.weather !== weatherBefore) shareMessage(room, playerId, next.message); // "dark clouds gather", "the storm hits": both players are told
     const end = logic.isGameOver(room.state);
@@ -405,7 +444,7 @@ function handleMessage(room, ws, raw) {
     room.state = enough ? newState(room.seats) : null;
     room.status = enough ? "playing" : "waiting";
     room.result = null;
-    room.extra = {}; ensureExtra(room); // a new run: every player starts again as a survivor who has just washed ashore
+    room.extra = {}; room.corpses = {}; room.carry = null; ensureExtra(room); // a new run: every player starts again as a survivor who has just washed ashore
     return broadcast(room);
   }
 

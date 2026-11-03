@@ -99,7 +99,7 @@ export function setup(players) {
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
     items: [], code: newCode(), wardenStage: "trapped", wardenEscapeReason: null, wardenEscapedAt: null, wardenHp: B.warden.health, wardenHpMax: B.warden.health, wardenDead: false, debugEnabled: false,
-    gameOver: false, win: false,
+    gameOver: false, win: false, dead: false, // dead: co-op only (server.js): this survivor has fallen but the other one is alive, so the run goes on
     message: "Washed ashore. Choose your expedition, then day 1 of 7 begins.",
   };
 }
@@ -634,7 +634,7 @@ export const PERSONAL_KEYS = [
   "wood", "food", "water", "ammo", "medkits", "sprays",                                                  // the pack
   "hasGun", "gunAmmoGiven", "hasSpear", "hasTorch", "hasFlashlight", "hasBane", "hasShovel", "hasBreaker", "hasShotgun", "shells", // what is carried
   "backpackLevel", "uc", "ucReceipts",                                                                   // pack size and wallet
-  "lastHitAt", "gatherSeq", "lastGather", "message",                                                     // per-player bookkeeping
+  "lastHitAt", "gatherSeq", "lastGather", "message", "dead",                                             // per-player bookkeeping (dead: fallen, waiting to be carried)
 ];
 const PERSONAL_SET = new Set(PERSONAL_KEYS);
 export const isPersonalKey = (k) => PERSONAL_SET.has(k);

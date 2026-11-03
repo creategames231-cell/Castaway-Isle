@@ -1,5 +1,12 @@
 # Changelog
 
+## Co-op: a fallen teammate can be carried; the game ends only when both are dead
+- In a two-player game a death no longer ends the run while the other player is alive and connected. The fallen player is marked `dead` (a personal flag in `PERSONAL_KEYS`), cannot act (the server ignores their actions and ticks), and the world's clock is driven by the living player (`clockOwner` skips the dead). When the second player dies too (or the friend is not connected), it is Game Over for both, as before. One player alone: nothing changed.
+- The body stays where the player fell (`room.corpses`, kept in `rooms.json`). A living player close to it gets "Press E to Carry Teammate"; the server checks distance and place (`carry_body`, `drop_body`, `room.carry`) and tells both screens, so there is one body and one carrier everywhere. `E` again (with nothing else in reach) puts the body down.
+- Drawn by `public/js/entities/remote-players.js` from that state only: a copy of the fallen player's model falls onto its back, lies with loose arms and legs, is lifted onto the carrier's shoulder (the carrier bends down and stands up with it) and rides there, positioned every frame from the carrier's own position / yaw / speed (so it follows walking, running, turning, jumping and falling without shaking). The fallen player's own screen shows their body and follows it with the camera.
+- New key bindings: none. A fallen player can still open the map and the pause menu. Mobile and desktop use the same code (one extra model per fallen player).
+- Fixed on the way: the 💡 strategies key was **H** (which is also holster): it is **K** now.
+
 ## Shop: torch, water, shotgun and shells; winning strategies in How to Play
 - The UC shop (`BALANCE.uc.shop`) now sells a **Torch** (40 UC), **Water (5)** (10 UC), a **Shotgun** (120 UC, comes with 8 shells) and **Shotgun shells (6)** (30 UC). UC still cannot be earned or bought until payments are connected; the debug server has a "+100 UC (test)" button.
 - The **shotgun** (`BALANCE.shotgun`) hits every target in a cone in front of you (12 m, 16 degrees each side), 3 damage to a zombie, 1 s between shots. It counts as one of your weapons (the Unlimited Backpack lifts the limit), is shown in the hand and on the back (also on the friend's avatar), and is kept on the server (`hasShotgun`, `shells`; server actions `fire_shotgun` / `drop_shotgun`).
@@ -8,6 +15,7 @@
 - Walking no longer stutters on a computer: the plants, grass and litter around the player (`updateNearPlants` in public/js/world/terrain.js) were laid out again in ONE frame every 2-3 m (one such frame took up to 300 ms in a profile). They are now built over a few frames (a 2 ms budget a frame, shared) and put in place in one piece; the result is identical (checked instance by instance against the old code). Phones and tablets still do it in one go, as before.
 - **Health no longer comes back by itself** (one player and co-op): the slow regeneration (while fed, and while sitting) is gone from `tick` in src/logic.js. Only a medkit (G, +35) heals. To make up for it, medkits are also found on the land: the two supply-hut crates and the crates / dig spots of five landmarks hold one (`BALANCE.huts.medicineAt`), on top of the ones in the caves. If the pack is full of medkits, the crate keeps it for later.
 - How to Play has a new **Winning strategies** section (wood and shelter first, get a light, arm yourself, plan the parts, prepare for the caves, split the work in co-op).
+- In the game, a small glowing **💡 bulb** next to the backpack and shop buttons (key **K**, also on phones) opens the same strategies in a panel while you play. The panel reads the How to Play list, so there is only one copy of the text. It closes with Esc / K / tap outside, and when the game is paused or over.
 
 ## Warden 100/100 for old saves, better Warden movement, lighter phone version
 - Old games that still had the Warden at 8 or 14 health now show 100 / 100 (`migrateWardenHp` in src/logic.js); every hit then lowers it by 4. Restart the server to pick this up.

@@ -826,6 +826,7 @@ function applyJumpPose(tpl, dt) {
     const u = 1 - G.landT / LAND_SECS, s = Math.sin(Math.PI * Math.pow(u, 0.7));
     crouch = s * 1.05; lean = s; armsUp = s * 0.45; brace = s;
   }
+  G.carryW = (G.carryW || 0) + (((G.carry && G.carry.carrier === G.you) ? 1 : 0) - (G.carryW || 0)) * Math.min(1, dt * 4); const cw = G.carryW; // carrying a fallen teammate: both hands come up to hold the body on the shoulder
   let pb = 0, pcarry = 0; // pb: how far down the body is (0..1), pcarry: the item is being drawn in to the chest
   if (G.pickT > 0) { // D. pick-up
     G.pickT = Math.max(0, G.pickT - dt);
@@ -839,6 +840,7 @@ function applyJumpPose(tpl, dt) {
   // rowing (G.rowPose): seated, leaning back and forward with the stroke, the arms reaching for the catch and pulling in
   const rp = G.rowPose && G.rowPose.amt > 0.01 ? G.rowPose : null;
   if (rp) { const cph = Math.cos(rp.phase); crouch += rp.amt * 1.0; lean += rp.amt * (0.18 + 0.2 * (0.5 - 0.5 * cph)); armsUp += rp.amt * (0.55 - 0.45 * cph); }
+  lean += 0.15 * cw;
   crouch = Math.min(crouch, 1.15); lean = Math.min(lean, 1); // a pick-up, a held weapon / hammer and a jump together must not add up to a deep hunch
   let thighL = 0.8 * crouch + 1.05 * tuck - 0.25 * reach;
   let thighR = 0.8 * crouch + 0.7 * tuck - 0.25 * reach;
@@ -866,8 +868,8 @@ function applyJumpPose(tpl, dt) {
     const q = boneAxisQ(_jqA, b, "x", -(armX + R_.arm * (2.1 * climbUp + (pickAdd || 0)))).multiply(boneAxisQ(_jqB, b, "z", sgn * side)).multiply(_jqC.setFromEuler(_jqE.set(hpa[0], hpa[1], hpa[2])));
     setBoneQ(b, q);
   };
-  arm("aL", 1, hp.l, reachL, 0.75 * pb); arm("aR", -1, hp.r, reachR, 1.3 * pb - 0.55 * pcarry); // the right hand does the reaching, the left swings a little for balance                // left arm opens towards +X (the character's left), right towards -X
-  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp + (k === "eR" ? 0.3 * pb + 0.9 * pcarry : 0.55 * pb))).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
+  arm("aL", 1, hp.l, reachL, 0.75 * pb + 0.25 * cw); arm("aR", -1, hp.r, reachR, 1.3 * pb - 0.55 * pcarry + 0.7 * cw); // the right hand does the reaching, the left swings a little for balance                // left arm opens towards +X (the character's left), right towards -X
+  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp + (k === "eR" ? 0.3 * pb + 0.9 * pcarry : 0.55 * pb) + (k === "eR" ? 0.9 : 0.8) * cw)).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
   elbow("eL", hp.lf, reachL); elbow("eR", hp.rf, reachR);
   tpl.scene.position.y = tpl.baseY - 0.28 * crouch;       // the hips sink with the crouch
   if (gear.wB > 0.02) twoHandGrip(jb);                    // the hammer: the left hand goes to the handle too
@@ -1735,7 +1737,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   resetTorch();
   resetHuts();
   resetZones();
-  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none"; G.shopOpen = false; if (shopEl) shopEl.style.display = "none"; G.packOpen = false; if (packEl) packEl.style.display = "none"; G.lookout = null; G.climb = null; G.climbPose = null; G.rowPose = null; G.carried = {}; G.dropping = {}; closeSwap();
+  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none"; G.shopOpen = false; if (shopEl) shopEl.style.display = "none"; G.tipsOpen = false; if (tipsEl) tipsEl.style.display = "none"; G.packOpen = false; if (packEl) packEl.style.display = "none"; G.lookout = null; G.climb = null; G.climbPose = null; G.rowPose = null; G.carried = {}; G.dropping = {}; closeSwap();
   scars.length = 0;
   if (island) scene.remove(island);
   if (player) scene.remove(player);
@@ -2326,8 +2328,10 @@ function stepSeized(dt) {
 function updateMovement(dt) {
   if (G.keys["q"]) G.yaw += B.camera.keyTurnRate * dt; // keyboard look fallback
   if (G.keys["r"]) G.yaw -= B.camera.keyTurnRate * dt;
+  if (G.view && G.view.dead) return stepFallen(dt); // co-op: I have fallen (my teammate may carry me): no controls
   if (G.climb) return stepClimb(dt); // climbing the watchtower ladder (up or down)
   if (G.seized) return stepSeized(dt); // in the Warden's hand, or thrown by it
+  if (performance.now() < (G.carryLockUntil || 0)) return stepCarryLift(dt); // lifting my fallen teammate onto my shoulder
   if (G.lookout) { // standing on top of the watchtower: frozen, looking around; E climbs down
     player.position.set(G.lookout.x, G.lookout.y, G.lookout.z); if (G.vel) G.vel.x = G.vel.z = 0; updateFacing(dt, { x: 0, z: 0 });
     return { sprinting: false, resting: true, sitting: false };
@@ -2348,7 +2352,7 @@ function updateMovement(dt) {
     return { sprinting: false, resting: false, sitting: true };
   }
   if (sitSeat) { scene.remove(sitSeat); sitSeat = null; }
-  player.rotation.x = THREE.MathUtils.lerp(player.rotation.x, 0, 0.18);
+  player.rotation.x = THREE.MathUtils.lerp(player.rotation.x, G.carry && G.carry.carrier === G.you ? 0.1 : 0, 0.18); // (a little forward under the weight of a carried teammate)
   player.scale.y = THREE.MathUtils.lerp(player.scale.y, 1, 0.25);
   const forward = new THREE.Vector3(Math.sin(G.yaw), 0, Math.cos(G.yaw));
   const right = new THREE.Vector3(-forward.z, 0, forward.x);
@@ -2507,8 +2511,14 @@ function updateInteraction() {
     else if (bd < 5.5) G.nearBoatSpot = boatSpot;
   }
 
+  G.nearCorpse = null; // co-op: the fallen teammate close enough to pick up (the server allows a little more than this)
+  if (pairOn() && !(G.view && G.view.dead) && !G.carry && G.corpses && player) {
+    for (const id in G.corpses) { const c = G.corpses[id]; if (id !== G.you && (c.c || "") === (G.inCave || "") && Math.hypot(c.x - player.position.x, c.z - player.position.z) < 3.2) { G.nearCorpse = id; break; } }
+  }
   const promptEl = document.getElementById("prompt");
   if (G.view && G.view.gameOver) { promptEl.style.display = "none"; return; }
+  if (G.view && G.view.dead) { promptEl.style.display = "none"; return; }
+  if (G.nearCorpse && !G.climb && !G.lookout) { promptEl.textContent = isTouch ? "Tap E to Carry Teammate" : "Press E to Carry Teammate"; promptEl.style.display = "block"; return; }
   if (G.climb) { promptEl.style.display = "none"; return; }
   if (G.lookout) { promptEl.textContent = isTouch ? "Tap E to climb down" : B.zones.text.lookoutDown; promptEl.style.display = "block"; return; } // on top of the watchtower: the pickup list is out of reach
   if (G.nearArtifact) {
@@ -2539,6 +2549,8 @@ function updateInteraction() {
     const veh = isBoatMap() ? "boat" : "car", fuelWord = isBoatMap() ? "pitch" : "fuel";
     promptEl.textContent = ready ? key + " Build the " + veh + " \u2014 everything is here!" : "The " + veh + " needs: parts " + found + "/" + total + ", " + fuelWord + " " + (G.view.hasFuel ? 1 : 0) + "/1";
     promptEl.style.display = "block";
+  } else if (G.carry && G.carry.carrier === G.you) {
+    promptEl.textContent = isTouch ? "Tap E to Put Teammate Down" : "Press E to Put Teammate Down"; promptEl.style.display = "block";
   } else {
     promptEl.style.display = "none";
   }
@@ -2546,6 +2558,7 @@ function updateInteraction() {
 
 let lastDamageSent = 0;
 function sendDamage(kind, from, fixedAmount) {
+  if (G.view && G.view.dead) return; // a fallen player is not hurt any more (and the server ignores it)
   const now = performance.now();
   if (G.climb) cancelClimb(); // hit while climbing: you drop off the ladder
   else if (G.lookout) startClimb(false); // hit while standing on the watchtower: you climb back down
@@ -2598,13 +2611,14 @@ function sfxMelee() {
 const pairOn = () => !!(G.seats && G.seats.length > 1 && !G.spectator);
 function simOwner() {
   if (!pairOn()) return true;
-  const online = new Set(G.onlineIds || []), who = G.seats.find((id) => online.has(id)) || G.seats[0];
+  const online = new Set(G.onlineIds || []), who = G.seats.find((id) => online.has(id) && !isFallen(id)) || G.seats.find((id) => online.has(id)) || G.seats[0]; // (a fallen player does not run the zombies and the Warden)
   return who === G.you;
 }
-function partnerPos() { // { x, z, c } the newest news of the friend (c = the cave they are in, "" outside); nobody once they have left the game
+const isFallen = (id) => id === G.you ? !!(G.view && G.view.dead) : !!(G.partner && G.partner.id === id && G.partner.dead); // co-op: lying dead, waiting to be carried (the run goes on)
+function partnerPos() { // { x, z, c } the newest news of the friend (c = the cave they are in, "" outside); nobody once they have left the game (or fallen: a body is not hunted)
   if (!pairOn()) return null;
   const p = remote.partner();
-  return p && (G.onlineIds || []).includes(p.id) ? p : null;
+  return p && (G.onlineIds || []).includes(p.id) && !isFallen(p.id) ? p : null;
 }
 function sendEvt(k, d) { if (pairOn()) send({ type: "evt", k, d }); }
 const sealedInfos = {}; // site key -> where its cave mouth is (terrain.js tells us when the site is built)
@@ -4063,6 +4077,23 @@ shopEl.addEventListener("click", (e) => {
   if (b.dataset.buy && !b.disabled) { send({ type: "action", action: { type: "buy_item", itemId: b.dataset.buy } }); G.shopBuyAt = performance.now(); sfxPickup(); }
 });
 { const sb = document.getElementById("shopBtn"); if (sb) sb.addEventListener("click", (e) => { e.stopPropagation(); toggleShop(); }); }
+// ── Winning strategies (key H / the bulb in the HUD). The text is the "Winning strategies" list of the How to Play page, so there is one copy. ──
+var tipsEl = document.createElement("div");
+tipsEl.id = "tips";
+document.getElementById("app").appendChild(tipsEl);
+function toggleTips(force) {
+  const open = force !== undefined ? force : !G.tipsOpen;
+  if (open && (!G.view || !player || G.paused || G.escaping || G.view.gameOver)) return;
+  G.tipsOpen = open; tipsEl.style.display = open ? "flex" : "none";
+  if (open) {
+    if (G.mapOpen) toggleBigMap(false);
+    if (document.exitPointerLock) document.exitPointerLock();
+    const src = document.querySelector("#strategiesSrc ul");
+    tipsEl.innerHTML = '<div class="tips-box"><h3>\u{1F4A1} Winning strategies</h3><ul>' + (src ? src.innerHTML : "") + '</ul><button data-close="1">Close</button></div>';
+  }
+}
+tipsEl.addEventListener("click", (e) => { if (e.target === tipsEl || e.target.closest("button")) toggleTips(false); });
+{ const tb = document.getElementById("tipsBtn"); if (tb) tb.addEventListener("click", (e) => { e.stopPropagation(); toggleTips(); }); }
 // ── Backpack inventory panel (key I / the pack button in the HUD). Read-only view of the real game state (G.view, capacities from /backpack.js);
 // Eat / Drink / Medkit reuse triggerEat / triggerDrink / useMedkit, so nothing here has its own counts or rules. ──
 var packEl = document.createElement("div"); // var: the world reset (defined earlier in this file) may run before this line
@@ -4208,6 +4239,7 @@ function syncGear() {
 }
 function updateBackpackHud(v) {
   if (G.swapOpen && (v.gameOver || G.paused || G.escaping)) closeSwap();
+  if (G.tipsOpen && (v.gameOver || G.paused || G.escaping)) toggleTips(false);
   if (G.shopOpen && (v.gameOver || G.paused || G.escaping)) toggleShop(false); // never leave the shop on top of the end screen / pause menu
   if (G.shopOpen) renderShop(v);
   if (G.packOpen && (v.gameOver || G.paused || G.escaping)) togglePack(false); // never leave the pack on top of the end screen / pause menu
@@ -5085,6 +5117,7 @@ function updateHud() {
   }
   else { banner.style.display = "none"; }
 
+  if (v.dead && !G.deadFx) { G.deadFx = true; sfxDeath(); } else if (!v.dead) G.deadFx = false; // co-op: I fell, the game goes on
   const overlay = document.getElementById("overlay");
   if (v.gameOver) {
     if (!deathSoundPlayed) { G.deathByWarden = !v.win && G.lastHitKind === "warden" && performance.now() - (G.lastHitAtMs || 0) < 6000; deathSoundPlayed = true; if (!v.win) sfxDeath(); } // (a win has no sound: the escape banner is the notification)
@@ -5439,6 +5472,8 @@ function takeAmmoItem(ab) {
 }
 function triggerInteract() {
   if (G.climb || G.seized) return; // busy climbing (or in the Warden's grip)
+  if (G.view && G.view.dead) return; // a fallen player cannot do anything
+  if (G.nearCorpse && !G.carry) { carryBody(); return; } // the fallen teammate lies at my feet: pick them up
   if (G.lookout) { toggleLookout(); return; } // on top of the watchtower: E climbs down
   if (G.nearArtifact) {
     startPickupAnim();
@@ -5470,7 +5505,40 @@ function triggerInteract() {
     G.actK = 1; G.actUntil = performance.now() + 1400; // node.left: what a node I could only partly empty still holds
     pickupFx(node.pos.x, node.pos.y, node.pos.z, FX_COLORS[node.type]);
     if (node.type !== "water") { G.pendingNode = node; G.pendingAt = performance.now(); } // removed in trackGains once the gain arrives (which also plays the pickup sound)
+  } else if (G.carry && G.carry.carrier === G.you) {
+    dropBody(); // nothing else is in reach: E puts the teammate down
   }
+}
+// ── carrying a fallen teammate (co-op) ── the server decides (carry_body / drop_body), both screens draw the body from its state (remote-players.js)
+function carryBody() { const now = performance.now(); if (now - (G.carrySentAt || 0) < 800) return; G.carrySentAt = now; send({ type: "action", action: { type: "carry_body" } }); }
+function dropBody() { const now = performance.now(); if (now - (G.carrySentAt || 0) < 800) return; G.carrySentAt = now; send({ type: "action", action: { type: "drop_body" } }); }
+function onCarryStart(ago) { // the server says I now carry my teammate: the lift (bend down, stand up with the body) happens now
+  if (ago < 1500) { startPickupAnim(); G.carryLockUntil = performance.now() + Math.max(200, 1150 - ago); sfxPickup(); }
+}
+const bodyCtx = () => ({ me: G.you, mePos: player && player.position, meYaw: player ? player.rotation.y : 0, meSpeed: G.vel ? Math.hypot(G.vel.x, G.vel.z) : 0, here: G.inCave || "", ground: (x, z, c, y) => (c ? y : islandHeight(x, z)) });
+function stepFallen(dt) { // I am the fallen one: no movement, no controls; the camera stays with my body (on the ground, or on my teammate's shoulder)
+  if (G.vel) G.vel.x = G.vel.z = 0; G.jumpWind = 0; G.jumpY = 0; G.jumpVy = 0; G.sitting = false; G.jumpReq = false; G.seized = null; G.climb = null; G.lookout = null;
+  const car = remote.carrierPose(G.you, bodyCtx()), rec = G.corpses && G.corpses[G.you];
+  if (car) player.position.set(car.x, car.y + 0.4, car.z); else if (rec) { player.position.set(rec.x, rec.y, rec.z); }
+  return { sprinting: false, resting: true, sitting: false };
+}
+function stepCarryLift(dt) { // I am bending down to lift my teammate: I stay put until I stand up with them
+  if (G.vel) G.vel.x = G.vel.z = 0; G.jumpWind = 0; G.jumpReq = false; updateFacing(dt, { x: 0, z: 0 });
+  const curTpl = characterTemplates[attachedCharacterKey];
+  if (playerMixer && curTpl && curTpl.acts) { setLocomotion(curTpl, "idle", 0); playerMixer.update(dt); updateLocomotionFx(curTpl, dt); applyJumpPose(curTpl, dt); }
+  return { sprinting: false, resting: true, sitting: false };
+}
+const deadBanner = document.createElement("div"); // "You fell..." for the fallen player, "Carrying ..." for the carrier
+deadBanner.style.cssText = "position:absolute;left:50%;bottom:12%;transform:translateX(-50%);z-index:20;pointer-events:none;display:none;padding:8px 18px;border-radius:12px;background:rgba(10,8,6,.72);border:1px solid rgba(255,255,255,.18);color:#f4efe2;font:700 15px system-ui,sans-serif;text-align:center;max-width:90vw";
+document.getElementById("app").appendChild(deadBanner);
+function updateDeadBanner() {
+  const v = G.view; let text = "";
+  if (v && !v.gameOver && !G.menuMode && pairOn()) {
+    if (v.dead) text = G.carry && G.carry.body === G.you ? "You fell. " + friendName() + " is carrying you." : "You fell. " + friendName() + " can come and carry you. The game goes on.";
+    else if (G.carry && G.carry.carrier === G.you) text = "Carrying " + friendName() + (isTouch ? " · tap E to put them down" : " · press E to put them down");
+  }
+  if (deadBanner.textContent !== text) deadBanner.textContent = text;
+  const want = text ? "block" : "none"; if (deadBanner.style.display !== want) deadBanner.style.display = want;
 }
 function triggerEat() {
   if (!G.view) return;
@@ -6124,7 +6192,7 @@ function triggerDodge() {
 }
 function triggerAttack() {
   const v = G.view;
-  if (!v || G.seized) return;
+  if (!v || G.seized || v.dead) return;
   const w = activeWeapon(v);
   if (w === "shotgun" && (v.shells > 0 || !v.hasSpear)) fireShotgun(); // out of shells + spear: fall through to the spear
   else if (w === "gun" && (v.ammo > 0 || !v.hasSpear)) fireGun(); // empty gun + spear: fall through to the spear
@@ -6135,6 +6203,12 @@ window.addEventListener("keydown", (e) => {
   if (G.swapOpen) { if (e.key === "Escape") { e.preventDefault(); closeSwap(); } return; } // the swap panel swallows the game keys too
   if (G.packOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "i") { e.preventDefault(); togglePack(false); } return; } // the backpack panel swallows the game keys too
   if (G.shopOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "u") { e.preventDefault(); toggleShop(false); } return; } // the shop swallows the game keys while it is open
+  if (G.tipsOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "k") { e.preventDefault(); toggleTips(false); } return; } // so does the strategies panel
+  if (e.key.toLowerCase() === "k" && !e.repeat && started && !G.paused) { toggleTips(true); return; }
+  if (G.view && G.view.dead && started) { // a fallen player: only the pause menu and the map
+    if (e.key === "Escape") { if (G.mapOpen) toggleBigMap(false); else if (!G.escaping) togglePauseMenu(); } else if (e.key.toLowerCase() === "m" && !e.repeat && !G.paused) toggleBigMap();
+    return;
+  }
   if (e.key.toLowerCase() === "u" && !e.repeat && started && !G.paused) { toggleShop(true); return; }
   if (e.key.toLowerCase() === "i" && !e.repeat && started && !G.paused) { togglePack(true); return; }
   G.keys[e.key.toLowerCase()] = true;
@@ -6342,6 +6416,8 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
     const v = G.view, seats = G.seats || [], me = G.you, idx = seats.indexOf(me), online = new Set(G.onlineIds || []), chars = G.chars || {}, msgEl = L("lobbyMsg"), start = L("lobbyStart");
     const who = (i) => { const id = seats[i], c = NAMES[chars[id]] || "Castaway"; return id ? { name: (nameOf(id) || "Guest").replace(/[<>&"]/g, "") + (i === 0 ? " (host)" : "") + (id === me ? " (you)" : ""), sub: c, on: online.has(id) } : null; };
     const p1 = who(0), p2 = who(1);
+    { const showInvite = idx === 0 ? "" : "none"; // the game code and the invite link are for the host to send; the friend who joined does not need them
+      if (L("lobbyCodeRow").style.display !== showInvite) { L("lobbyCodeRow").style.display = showInvite; L("lobbyInvite").style.display = showInvite; } }
     L("lobbyPlayers").innerHTML = (p1 ? row(p1.name, p1.sub, p1.on ? "ready" : "offline", p1.on) : row("Player 1 (host)", "&nbsp;", "connecting...", false)) + (p2 ? row(p2.name, p2.sub, p2.on ? "joined" : "offline", p2.on) : row("Player 2", "&nbsp;", "waiting for your friend...", false));
     const runActive = !!(v && v.levelLocked && !v.gameOver && G.status === "playing");
     if (!me || !G.seats) { msgEl.textContent = "Connecting..."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
@@ -6354,7 +6430,7 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
       start.disabled = !second;
       msgEl.style.color = second ? "#d9f26a" : "";
       msgEl.textContent = second ? "Player 2 joined the game! Press Start game." : (p2 ? "Player 2 is offline. Waiting for them to come back..." : "Waiting for Player 2 to join. Send them the invite link.");
-    } else { msgEl.style.color = ""; msgEl.textContent = "You joined Player 1's game. Waiting for the host to start..."; }
+    } else { msgEl.style.color = ""; msgEl.style.color = "#d9f26a"; msgEl.textContent = (nameOf(me) || "Guest") + ", you joined the game. Host will start the game soon."; }
     hadSecond = second;
   }, 500);
   void hadSecond;
@@ -6636,6 +6712,8 @@ function connect() {
       G.seats = Array.isArray(msg.seats) ? msg.seats : []; G.you = msg.you; G.online = msg.connected || 0; G.chars = msg.chars || {}; G.names = msg.names || {}; G.onlineIds = msg.onlineIds || [];
       if (started && G.prevOnline && G.seats.length > 1) { if (G.online > G.prevOnline) showHint(friendName() + " joined the game"); else if (G.online < G.prevOnline) showHint("Your friend left the game"); }
       G.prevOnline = G.online; G.partner = msg.partner || null; updatePartnerBanner();
+      { const had = G.carry; G.corpses = msg.corpses || {}; G.carry = msg.carry || null; remote.syncCorpses(G.corpses, G.carry); // a fallen player's body, and who carries it (the same on both screens)
+        if (G.carry && G.carry.carrier === G.you && !(had && had.carrier === G.you && had.body === G.carry.body)) onCarryStart(G.carry.ago); }
     }
     else if (msg.type === "welcome") { if (msg.playerId === playerId() && typeof msg.token === "string") roomToken(msg.token); }
     else if (msg.type === "snap") { // the server did not believe a position (too fast): back to the last one it accepted
@@ -6673,7 +6751,7 @@ function sendPos(now) {
   const hammer = !!G.hasBreaker && (now2 < gear.breakUntil || now2 < (G.hammerShowUntil || 0));
   const gb = v ? (v.hasGun ? 1 : 0) | (v.hasSpear ? 2 : 0) | (G.hasBane ? 4 : 0) | (G.hasTorch ? 8 : 0) | (G.hasFlashlight ? 16 : 0) | (v.hasShotgun ? 32 : 0) : 0, hb = hammer ? 4 : gear.shown === "gun" ? 1 : gear.shown === "spear" ? 2 : gear.shown === "bane" ? 3 : gear.shown === "shotgun" ? 5 : 0;
   if (pairOn()) { syncNodes(); syncPickups(); if (now2 - (G.nmAt || 0) > 4000) { G.nmAt = now2; sendEvt("nm", { n: G.myName || "" }); } } // (and our own name, now and then: the friend may have joined a moment ago)
-  const act = G.hasBreaker && now2 < gear.breakUntil ? 5 : now2 < (G.actUntil || 0) ? G.actK | 0 : 0; // 5: really swinging the hammer at the stones (holding it is not a swing)
+  const act = G.hasBreaker && now2 < gear.breakUntil ? 5 : now2 < (G.actUntil || 0) ? G.actK | 0 : G.carry && G.carry.carrier === G.you ? 6 : 0; // 6: carrying a fallen teammate // 5: really swinging the hammer at the stones (holding it is not a swing)
   send({ type: "pos", act, g: gb, h: hb, t: G.hasTorch ? (G.torchStowed ? 1 : 2) : 0, f: G.flashOn ? 1 : 0, tp: jumped ? 1 : 0, x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +player.rotation.y.toFixed(3), sp: +Math.min(sp, 20).toFixed(2), a, ch: attachedCharacterKey || G.character || "castaway", c: G.inCave || "" });
 }
 setInterval(() => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(PING); }, 30000);
@@ -7083,7 +7161,8 @@ function animate() {
   }
   if (G.inStormHut || G.inCave) inShelterNow = true; // the storm hut shelters from storms only (not from creatures)
   G.audioMuffle = inShelterNow && !G.inCave; // inside a shelter or hut the outside world sounds dull and quieter (caves have their own echo instead)
-  if (player) player.visible = !hideChar;
+  if (player) player.visible = !hideChar && !(G.view && G.view.dead); // (a fallen player is drawn as a body, by remote-players.js)
+  updateDeadBanner();
   const stormyNow = !!(G.view && G.view.weather === "storm");
   updateStormFeedback(stormyNow && !inShelterNow);
   if (G.codeOpen) { G.codeSkip = (G.codeSkip || 0) + 1; }
@@ -7094,7 +7173,7 @@ function animate() {
     G.accumDt = 0;
   }
   if (G.seats && G.seats.length > 1 && !G.spectator && player && now - posSent.t > 100) sendPos(now); // (only with a second player in the room)
-  remote.update(dt, G.inCave || "", player && player.position);
+  remote.update(dt, G.inCave || "", player && player.position, bodyCtx());
   if (!G.codeOpen || G.codeSkip % 4 === 0) composer.render(); // (keypad open: a quarter of the frames, so the panel and the keys never wait for the GPU)
 }
 
@@ -7166,6 +7245,7 @@ if (DEBUG) {
     wardenAtk: (kind) => debugForceAttack(kind), // every attack of the Warden is this kind from now on ("slam", "swipe", "grab"; nothing: by chance)
     seized: () => !!G.seized, // the Warden is holding / has thrown the player
     friend: () => remote.partner(),
+    bodies: () => remote.bodyDebug(),
     setQuality: (n) => polish.setQuality(n, true),
     gfx: () => ({ pr: renderer.getPixelRatio(), shadow: renderer.shadowMap.enabled, level: polish.level, scale: G.phoneScale, bloom: bloomPass.enabled }),
     boxes: () => ammoBoxes.map((b) => ({ id: b.id || null, x: +b.pos.x.toFixed(1), z: +b.pos.z.toFixed(1), taken: !!b.taken, carry: !!b.carryKey, label: typeof b.label === "string" ? b.label : "" })),

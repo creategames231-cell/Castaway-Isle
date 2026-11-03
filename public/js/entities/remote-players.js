@@ -26,7 +26,7 @@ const _gq = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _rq = new THRE
 export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, gearKit, getName }) {
   const peers = new Map(), pool = {}; // pool: avatars built ahead of time (prebuild), so the first sight of the other player does not stall a frame
 
-  function buildModel(ch) { // → { group, mixer, acts } or null while the character file has not arrived
+  function buildModel(ch, bare) { // → { group, mixer, acts } or null while the character file has not arrived (bare: no rucksack, no name: a fallen player's body)
     const tpl = getTemplate(ch);
     if (!tpl || !tpl.scene || !tpl.acts || !tpl.acts.walk || !tpl.acts.idle) return null;
     const clone = SkeletonUtils.clone(tpl.scene);
@@ -41,12 +41,13 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
     for (const k in acts) if (acts[k]) { acts[k].play(); acts[k].enabled = k === "idle"; }
     acts.idle.time = tpl.acts.idle.time; acts.idle.paused = true; // idle = the walk frozen at its legs-together frame (the same trick as the local player)
     mixer.update(0); // (posed at idle now: the rucksack below is placed against the shoulder blades of that pose, as it is on the local player)
+    if (bare) return { group, mixer, acts, clone };
     let gear = null; try { gear = gearKit ? gearKit(clone, group, ch) : null; } catch { gear = null; } // the rucksack, the weapons, the torch: what the other player carries
     group.updateMatrixWorld(true);
     const top = new THREE.Box3().setFromObject(clone).max.y; // (the name floats a little above the head, whatever size the model has)
     const tag = nameTag("Friend"); tag.position.set(0, (top > 0 ? top : 1) * 1.25, 0); group.add(tag);
     const bones = []; // the spine and the head, for the action poses (the whole model is never tilted: it only bends at the back, like a person)
-    for (const [re, w] of [[/Spine$/, 0.3], [/Spine(1|01)$/, 0.35], [/Spine(2|02)$/, 0.35], [/Head$/, -0.3]]) { let f = null; clone.traverse((o) => { if (!f && o.isBone && re.test(o.name)) f = o; }); if (f) bones.push({ b: f, w, d: null, dInv: new THREE.Quaternion(), after: new THREE.Quaternion() }); }
+    for (const [re, w, isHold] of [[/Spine$/, 0.3], [/Spine(1|01)$/, 0.35], [/Spine(2|02)$/, 0.35], [/Head$/, -0.3], [/LeftArm$/, 0.25, 1], [/RightArm$/, 0.7, 1], [/LeftForeArm$/, 0.8, 1], [/RightForeArm$/, 0.9, 1]]) { let f = null; clone.traverse((o) => { if (!f && o.isBone && re.test(o.name)) f = o; }); if (f) bones.push({ b: f, w, c: isHold ? 1 : 0, d: null, dInv: new THREE.Quaternion(), after: new THREE.Quaternion() }); }
     return { group, mixer, acts, state: "idle", tag, gear, body: clone, bones };
   }
 
@@ -60,26 +61,136 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
     if (msg.ch !== p.ch) { dispose(p); p.ch = msg.ch; }
     const t = performance.now() / 1000, last = p.snaps[p.snaps.length - 1];
     if (last && Math.hypot(msg.x - last.x, msg.z - last.z) > SNAP) p.snaps.length = 0; // a teleport / a cave: no sliding across the island
+    if (p.lastAt) { const gap = t - p.lastAt; p.maxGap = Math.max(gap, (p.maxGap || 0.1) * 0.985); } // how late the news can be on this connection: the avatar is drawn that far in the past, so a slow or jumpy link (another network) still looks smooth
     p.snaps.push({ t, x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw });
     if (p.snaps.length > KEEP) p.snaps.shift();
     p.c = msg.c || ""; p.a = msg.a; p.sp = msg.sp; p.lastAt = t;
     p.carry = { g: msg.g | 0, h: msg.h | 0, t: msg.t | 0, f: msg.f | 0 }; p.act = msg.act | 0; // act: 0 none, 1 gather, 2 search / pick up, 3 dig, 4 eat / drink
   }
   function onLeft(id) { const p = peers.get(id); if (p) { dispose(p); peers.delete(id); } }
-  function clear() { for (const p of peers.values()) dispose(p); peers.clear(); for (const k in pool) { const m = pool[k]; if (m.gear) m.gear.dispose(); m.mixer.stopAllAction(); m.tag.material.map.dispose(); m.tag.material.dispose(); delete pool[k]; } }
+  function clear() { for (const c of corpses.values()) disposeCorpse(c); corpses.clear(); for (const p of peers.values()) dispose(p); peers.clear(); for (const k in pool) { const m = pool[k]; if (m.gear) m.gear.dispose(); m.mixer.stopAllAction(); m.tag.material.map.dispose(); m.tag.material.dispose(); delete pool[k]; } }
   function prebuild(ch) { // build the avatar of that castaway now (behind the loading screen); false while its model file has not arrived
     if (pool[ch]) return true; const m = buildModel(ch); if (!m) return false; m.group.visible = false; pool[ch] = m; return true;
   }
   const takeModel = (ch) => { const m = pool[ch]; if (m) { delete pool[ch]; return m; } return buildModel(ch); };
 
+  // ── a fallen player ───────────────────────────────────────────────────────────────────────────────────────────────────────
+  // The server keeps where a player fell (state.corpses) and who carries them (state.carry); every screen draws the same body from that. The body is a copy of the fallen player's model,
+  // frozen in a pose: it falls onto its back (FALL_SECS), lies there with the arms and legs loose, is lifted onto the carrier's shoulder (LIFT_SECS) and rides there (it is positioned from
+  // the carrier's own position, yaw and speed every frame, so it cannot shake or slide), and is laid down again when the carrier puts it down (PUT_SECS). Nothing here is simulated: a pose is
+  // a blend between bone rotations worked out once when the body is built.
+  const FALL_SECS = 1.1, LIFT_SECS = 1.15, PUT_SECS = 0.9;
+  const CARRY = { x: 0.12, y: 0.95, z: -0.22, yaw: 0.55, up: 0.28, roll: 0.12 }; // where the body lies on the carrier, in fractions of the body's height: sideways, up, forward; turned from the carrier's facing; head raised; rolled onto the carrier's side
+  const BONES = { sp: /Spine$/, s1: /Spine(1|01)$/, s2: /Spine(2|02)$/, hd: /Head$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, uL: /LeftUpLeg$/, uR: /RightUpLeg$/, kL: /LeftLeg$/, kR: /RightLeg$/, hp: /Hips$/ };
+  const POSES = { // [axis, angle (side: sign of which side of the body the bone is on, so + opens outward)] in model axes, standing frame
+    lie: { aL: [["z", 0.34, 1]], aR: [["z", 0.58, 1]], eL: [["x", -0.3]], eR: [["x", -0.12]], uL: [["z", 0.1, 1]], uR: [["z", 0.2, 1]], hd: [["z", 0.3], ["y", 0.38]], s1: [["y", 0.1]], sp: [["z", -0.05]] },
+    carry: { aL: [["x", -1.3]], aR: [["x", -1.4]], eL: [["x", -0.25]], eR: [["x", -0.2]], uL: [["x", -0.8]], uR: [["x", -0.95]], kL: [["x", 0.12]], kR: [["x", 0.2]], hd: [["x", 0.55], ["z", 0.15]], s1: [["x", 0.18]], s2: [["x", 0.18]] },
+  };
+  const corpses = new Map(); // playerId -> { id, ch, root, body, m, rec, fall, k, goal, ... }
+  const AX = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
+  const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _bp = new THREE.Vector3();
+  const ease = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+
+  function buildCorpse(c) { // false while the character file has not arrived
+    const m = buildModel(c.rec.ch, true); if (!m) return false;
+    const root = new THREE.Group(), body = new THREE.Group(); root.add(body); body.add(m.group); root.userData.noCull = true; root.visible = false;
+    const clone = m.clone, bones = {}; clone.traverse((o) => { if (o.isBone) for (const k in BONES) if (!bones[k] && BONES[k].test(o.name)) bones[k] = o; });
+    m.group.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(clone), H = Math.max(1, box.max.y - box.min.y) || 1.7; // (a skinned model's box is its bind pose: good enough for the size)
+    const hipY = bones.hp ? bones.hp.getWorldPosition(_bp).y : H * 0.52;
+    body.position.y = -hipY; // the body turns about its hips
+    const keys = Object.keys(bones).filter((k) => k !== "hp"), base = {}, pose = { lie: {}, carry: {} };
+    for (const k of keys) base[k] = bones[k].quaternion.clone();
+    const order = keys.slice().sort((a, b) => { let da = 0, db = 0; for (let o = bones[a]; o; o = o.parent) da++; for (let o = bones[b]; o; o = o.parent) db++; return da - db; }); // parents first
+    for (const name of ["lie", "carry"]) { // work out the bone rotations of each pose once
+      for (const k of keys) bones[k].quaternion.copy(base[k]);
+      m.group.updateMatrixWorld(true);
+      for (const k of order) {
+        const b = bones[k], list = POSES[name][k]; if (list && b.parent) {
+          for (const [axis, ang, side] of list) {
+            b.parent.updateWorldMatrix(true, false); b.parent.getWorldQuaternion(_q1); b.getWorldPosition(_v); const s = side ? (_v.x >= 0 ? 1 : -1) : 1; // (the model's left-right axis)
+            _q2.setFromAxisAngle(AX[axis], ang * s); b.quaternion.premultiply(_q3.copy(_q1).invert().multiply(_q2).multiply(_q1));
+          }
+        }
+        b.updateMatrixWorld(true);
+        pose[name][k] = b.quaternion.clone();
+      }
+    }
+    for (const k of keys) bones[k].quaternion.copy(base[k]); m.group.updateMatrixWorld(true);
+    const minZ = new THREE.Box3().setFromObject(clone).min.z;
+    return Object.assign(c, { root, body, m, bones, keys, base, pose, H, hipY, lift: Math.max(0.1, -minZ * 0.9) + 0.03 });
+  }
+  function disposeCorpse(c) { if (c.root) { if (c.root.parent) c.root.parent.remove(c.root); if (c.m) c.m.mixer.stopAllAction(); } }
+  function syncCorpses(map, carry) { // the server's news (every state message): who lies where, who carries whom
+    const seen = new Set();
+    for (const id in map || {}) {
+      const r = map[id]; seen.add(id);
+      let c = corpses.get(id);
+      if (!c) { c = { id, rec: r, fall: r.ago < 1500 ? Math.min(1, r.ago / 1000 / FALL_SECS) : 1, k: 0, goal: 0, built: false }; corpses.set(id, c); }
+      else if (c.rec.ch !== r.ch) { disposeCorpse(c); c.built = false; }
+      c.rec = r;
+    }
+    for (const id of [...corpses.keys()]) if (!seen.has(id)) { disposeCorpse(corpses.get(id)); corpses.delete(id); }
+    for (const c of corpses.values()) {
+      const mine = carry && carry.body === c.id, was = c.goal;
+      c.carrier = mine ? carry.carrier : null; c.goal = mine ? 1 : 0;
+      if (mine) c.lastCarrier = carry.carrier;
+      if (mine && !was) c.k = Math.max(c.k, Math.min(1, carry.ago / 1000 / LIFT_SECS)); // (a pick-up seen late is shown from where it would be)
+    }
+  }
+  const carrierOf = (c, ctx) => { // → { x, y, z, yaw, speed } of whoever carries (or has just put down) this body, drawn where that player is drawn; null when they are not in sight
+    const who = c.carrier || c.lastCarrier; if (!who) return null;
+    if (who === ctx.me) return ctx.mePos ? { x: ctx.mePos.x, y: ctx.mePos.y, z: ctx.mePos.z, yaw: ctx.meYaw, speed: ctx.meSpeed || 0 } : null;
+    const p = peers.get(who), M = p && p.model; if (!M || !M.group.visible) return null;
+    return { x: M.group.position.x, y: M.group.position.y, z: M.group.position.z, yaw: M.group.rotation.y, speed: p.sp || 0 };
+  };
+  const cp = { pos: new THREE.Vector3(), q: new THREE.Quaternion() };
+  function carriedPose(c, car, t, out) { // the body's world position and rotation while it rides on `car`
+    const H = c.H, T = (typeof window !== "undefined" && window.__carryTune) || CARRY, mv = Math.min(1, car.speed / 4);
+    const bob = Math.sin(t * 7.5) * 0.018 * H * mv, sway = Math.sin(t * 3.75) * 0.035 * mv; // a step-by-step rise and fall and a slow sway; none when standing still
+    _v.set(T.x * H, T.y * H + bob, T.z * H).applyAxisAngle(AX.y, car.yaw);
+    out.pos.set(car.x + _v.x, car.y + _v.y, car.z + _v.z);
+    _e.set(Math.PI / 2 - T.up, T.yaw, T.roll + sway, "YXZ"); // (turned about the up axis, then laid face down, head raised, rolled onto the shoulder)
+    _q1.setFromEuler(_e); _q2.setFromAxisAngle(AX.y, car.yaw); out.q.copy(_q2).multiply(_q1);
+  }
+  function updateCorpses(dt, ctx) {
+    const t = performance.now() / 1000;
+    for (const c of corpses.values()) {
+      if (!c.built) { c.built = !!buildCorpse(c); if (!c.built) continue; }
+      const car = carrierOf(c, ctx), r = c.rec, here = (r.c || "") === ctx.here;
+      if (c.goal === 1 && c.k < 1) c.k = Math.min(1, c.k + dt / LIFT_SECS); else if (c.goal === 0 && c.k > 0) c.k = Math.max(0, c.k - dt / PUT_SECS);
+      if (c.fall < 1) c.fall = Math.min(1, c.fall + dt / FALL_SECS);
+      const show = c.k > 0 ? !!car : here; // (in the air between the ground and the shoulder, or on it: only while the carrier is in sight)
+      if (!show) { c.root.visible = false; continue; }
+      if (!c.root.parent) scene.add(c.root);
+      c.root.visible = true;
+      // lying: where the body fell, on its back (the fall is a collapse onto the back: the hips drop, the body turns flat)
+      const ground = ctx.ground ? ctx.ground(r.x, r.z, r.c || "", r.y) : r.y, fe = ease(c.fall), yawL = (r.yaw || 0) + 0.5;
+      const lyingY = ground + c.hipY + (c.lift - c.hipY) * fe;
+      _e.set(-Math.PI / 2 * fe, yawL, 0, "YXZ"); const lyQ = _q3.setFromEuler(_e).clone();
+      const lyP = _w.set(r.x, lyingY, r.z).clone();
+      let k = ease(c.k);
+      if (car && c.k > 0) {
+        carriedPose(c, car, t, cp);
+        const arc = Math.sin(Math.PI * k) * 0.3 * (c.H / 1.7);
+        c.root.position.lerpVectors(lyP, cp.pos, k); c.root.position.y += arc * (k < 1 ? 1 : 0);
+        c.root.quaternion.copy(lyQ).slerp(cp.q, k);
+      } else { c.root.position.copy(lyP); c.root.quaternion.copy(lyQ); k = 0; }
+      // the bones: standing -> loose on the ground (while it falls) -> hanging over the shoulder (while it is lifted)
+      for (const key of c.keys) { const b = c.bones[key]; b.quaternion.copy(c.base[key]).slerp(c.pose.lie[key], fe).slerp(c.pose.carry[key], k); }
+    }
+  }
+  const carrierPose = (id, ctx) => { const c = corpses.get(id); return c && c.carrier ? carrierOf(c, ctx) : null; }; // where the body of `id` is being carried (that screen's camera follows it)
+
   const shortest = (a, b) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; else if (d < -Math.PI) d += Math.PI * 2; return d; };
   const tgt = { x: 0, y: 0, z: 0, yaw: 0 };
-  function update(dt, here, viewer) { // here: where the local player is ("" outside, or the cave they are in); viewer: their position (the avatar of a far friend is drawn more cheaply on a phone)
-    const now = performance.now() / 1000, tt = now - DELAY, sm = 1 - Math.exp(-SMOOTH * Math.min(dt, 0.1));
+  function update(dt, here, viewer, ctx) { // here: where the local player is ("" outside, or the cave they are in); viewer: their position (the avatar of a far friend is drawn more cheaply on a phone); ctx: the fallen players' bodies (me, mePos, meYaw, meSpeed, ground)
+    const now = performance.now() / 1000, sm = 1 - Math.exp(-SMOOTH * Math.min(dt, 0.1));
     for (const p of peers.values()) {
       const S = p.snaps; if (!S.length) continue;
+      const wantD = Math.min(0.6, Math.max(DELAY, (p.maxGap || 0.1) * 1.25)); p.delay = (p.delay || DELAY) + (wantD - (p.delay || DELAY)) * Math.min(1, dt * 1.2); const tt = now - p.delay;
       if (!p.model) { p.model = takeModel(p.ch); if (!p.model) continue; scene.add(p.model.group); p.model.group.visible = false; }
-      const M = p.model, show = p.c === here && now - p.lastAt < STALE;
+      const M = p.model, show = p.c === here && now - p.lastAt < STALE && !corpses.has(p.id); // (a fallen player is drawn as a body, not as a walking avatar)
       if (M.group.visible !== show) { M.group.visible = show; if (!show) p.disp = null; }
       if (!show) continue;
       // where the avatar should be: between the two news items around "now minus DELAY"; when the news is late it carries on at the last speed for a moment (a late packet must not freeze it)
@@ -120,7 +231,10 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
         else if (act === 3) lean = 0.55 + Math.sin(ph * 8) * 0.12;
         else if (act === 4) lean = -0.12;
         else if (act === 5) lean = -0.25 + (Math.sin(ph * 4.5) * 0.5 + 0.5) * 0.85;
+        else if (act === 6) lean = 0.2; // carrying a fallen teammate: a little forward under the weight
         M.lean = (M.lean || 0) + (lean - (M.lean || 0)) * Math.min(1, dt * 10);
+        let hold = 0; for (const c of corpses.values()) if ((c.carrier || c.lastCarrier) === p.id && c.k > 0) { hold = 1; break; } // carrying a fallen teammate: both hands up to hold the body
+        M.cw = (M.cw || 0) + (hold - (M.cw || 0)) * Math.min(1, dt * 4);
       }
       p.accDt = (p.accDt || 0) + dt;
       if (phone && far > 20 && ((p.fr = (p.fr || 0) + 1) & 1)) continue; // (phones: the skeleton of a far friend is posed every other frame)
@@ -128,17 +242,18 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
       // The bend is laid on the bones AFTER the clip has posed them. A still pose (the frozen idle) is NOT written again by the mixer, so the bend of the last frame is still on the
       // bone: it is taken off first (unless the mixer did write the bone since: then the bone is fresh), and the new one is put on. Without this it would add up frame after frame.
       for (const e of M.bones) { if (e.d && e.b.quaternion.equals(e.after)) e.b.quaternion.premultiply(e.dInv); e.d = null; }
-      if (Math.abs(M.lean || 0) > 0.01 && M.bones.length) {
+      if ((Math.abs(M.lean || 0) > 0.01 || (M.cw || 0) > 0.01) && M.bones.length) {
         M.group.updateMatrixWorld(true); M.group.getWorldQuaternion(_gq); _ax.set(1, 0, 0).applyQuaternion(_gq); // the model's left-right axis
         for (const e of M.bones) {
           const b = e.b; if (!b.parent) continue;
           b.parent.updateWorldMatrix(true, false); b.parent.getWorldQuaternion(_pq);
-          _rq.setFromAxisAngle(_ax, -M.lean * e.w); // local' = P^-1 * R * P * local
+          _rq.setFromAxisAngle(_ax, -(e.c ? (M.cw || 0) : (M.lean || 0)) * e.w); // local' = P^-1 * R * P * local
           e.d = _pq.clone().invert().multiply(_rq).multiply(_pq); e.dInv.copy(e.d).invert();
           b.quaternion.premultiply(e.d); e.after.copy(b.quaternion); b.updateMatrixWorld(true);
         }
       }
     }
+    if (ctx) updateCorpses(dt, ctx);
   }
   function partner() { // where the other player is right now (the newest news, not the smoothed avatar): the minimap, the compass and the big map point at it. c = the cave they are in ("" outside)
     const now = performance.now() / 1000;
@@ -146,5 +261,6 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
     return null;
   }
   const debug = () => [...peers.values()].map((p) => { const m = p.model, l = p.snaps[p.snaps.length - 1] || {}; return { id: p.id, act: p.act, lean: m && +(m.lean || 0).toFixed(2), nBones: m && m.bones.length, tag: m && m.tag.userData.text, q1: m && m.bones[1] && m.bones[1].b.quaternion.toArray().map((v) => +v.toFixed(3)), ch: p.ch, c: p.c, built: !!m, visible: !!(m && m.group.visible), state: m && m.state, size: m && (() => { const b = new THREE.Box3().setFromObject(m.group), v = new THREE.Vector3(); b.getSize(v); let meshes = 0, vis = 0; m.group.traverse((o) => { if (o.isMesh) { meshes++; if (o.visible) vis++; } }); return { h: +v.y.toFixed(3), w: +v.x.toFixed(3), meshes, vis, scale: +m.group.children[0].scale.x.toFixed(4) }; })(), gear: m && m.gear && m.gear.state(), shown: m && [+m.group.position.x.toFixed(2), +m.group.position.y.toFixed(2), +m.group.position.z.toFixed(2)], latest: [l.x, l.y, l.z], snaps: p.snaps.length }; });
-  return { onPeer, onLeft, update, clear, prebuild, partner, count: () => peers.size, debug };
+  const bodyDebug = () => [...corpses.values()].map((c) => ({ id: c.id, built: !!c.built, visible: !!(c.root && c.root.visible), k: +(c.k || 0).toFixed(2), fall: +(c.fall || 0).toFixed(2), carrier: c.carrier || null, H: c.H, pos: c.root && c.root.position.toArray().map((v) => +v.toFixed(2)), rec: c.rec }));
+  return { onPeer, onLeft, update, clear, prebuild, partner, syncCorpses, carrierPose, hasBody: (id) => corpses.has(id), count: () => peers.size, debug, bodyDebug };
 }

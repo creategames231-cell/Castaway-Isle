@@ -96,6 +96,18 @@
       /* Backpack inventory panel (key I / the pack button in the HUD): a grid of slots fed live from the game state */
       #inventory #packBtn { pointer-events:auto; cursor:pointer; }
       #inventory #shopBtn { font-size:22px; }
+      #inventory #tipsBtn { pointer-events:auto; cursor:pointer; }
+      #inventory #tipsBtn svg { display:block; filter:drop-shadow(0 1px 2px rgba(0,0,0,.7)); animation:tipsGlow 2.4s ease-in-out infinite; }
+      #inventory #tipsBtn:hover svg { transform:scale(1.12); }
+      @keyframes tipsGlow { 0%,100% { filter:drop-shadow(0 1px 2px rgba(0,0,0,.7)); } 50% { filter:drop-shadow(0 0 6px rgba(255,213,74,.85)); } }
+      #tips { position:absolute; inset:0; z-index:31; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); pointer-events:auto; }
+      #tips .tips-box { width:min(520px, 94vw); max-height:92vh; overflow:auto; background:#14110c; border:1px solid #4a3f2c; border-radius:14px; padding:16px; color:#e9e2cf; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+      #tips h3 { margin:0 0 8px; font-size:18px; }
+      #tips ul { margin:0; padding:0; list-style:none; }
+      #tips li { font-size:13px; line-height:1.45; padding:8px 10px; margin-top:7px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1); border-radius:10px; }
+      #tips kbd { background:#2a2418; border:1px solid #5a4d33; border-radius:4px; padding:0 4px; font-size:12px; }
+      #tips button { font:inherit; font-weight:700; border-radius:8px; border:1px solid #6b5a38; background:#3a2f1a; color:#ffd166; padding:8px 14px; cursor:pointer; margin-top:12px; float:right; }
+      #app:not(.playing) #tips { display:none !important; }
       #inventory #packBtn svg { display:block; filter:drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
       #inventory #packBtn:hover svg, #inventory #shopBtn:hover { transform:scale(1.12); }
       /* Backpack: two panes like a shooter's inventory. Equipment (weapons, lights, tools) on the left, the supplies list on the right with a count header; tap a row to open it and see what it does (and its Use button). Stacks on a phone held upright. */
@@ -375,9 +387,9 @@
       /* phones: food, water and medkit are used from the backpack, so their buttons are gone from the screen; the backpack and shop buttons become two clean round buttons */
       html.touch #btnEat, html.touch #btnDrink, html.touch #btnMed { display:none !important; }
       html.touch #inventory { width:auto !important; justify-content:flex-start !important; background:none !important; border:0 !important; box-shadow:none !important; padding:0 !important; gap:10px !important; }
-      html.touch #inventory #packBtn, html.touch #inventory #shopBtn { display:flex; align-items:center; justify-content:center; width:clamp(40px, 12vh, 50px); height:clamp(40px, 12vh, 50px); border-radius:50%; background:rgba(14,12,10,.72); border:1.5px solid #9a7430; box-shadow:0 3px 10px rgba(0,0,0,.4); font-size:0; }
-      html.touch #inventory #packBtn:active, html.touch #inventory #shopBtn:active { background:rgba(70,50,18,.9); }
-      html.touch #inventory #packBtn svg, html.touch #inventory #shopBtn svg { width:60%; height:60%; }
+      html.touch #inventory #packBtn, html.touch #inventory #shopBtn, html.touch #inventory #tipsBtn { display:flex; align-items:center; justify-content:center; width:clamp(40px, 12vh, 50px); height:clamp(40px, 12vh, 50px); border-radius:50%; background:rgba(14,12,10,.72); border:1.5px solid #9a7430; box-shadow:0 3px 10px rgba(0,0,0,.4); font-size:0; }
+      html.touch #inventory #packBtn:active, html.touch #inventory #shopBtn:active, html.touch #inventory #tipsBtn:active { background:rgba(70,50,18,.9); }
+      html.touch #inventory #packBtn svg, html.touch #inventory #shopBtn svg, html.touch #inventory #tipsBtn svg { width:60%; height:60%; }
       /* ── phone HUD redesign: slim translucent panels, one hint at a time, only the essential action buttons on screen (the rest live in the backpack) ── */
       html.touch { --ht: calc(8px + env(safe-area-inset-top)); --hm: calc(10px + env(safe-area-inset-left)); --hr: calc(10px + env(safe-area-inset-right)); --hud-bg: rgba(10,12,10,.5); --hud-line: rgba(255,255,255,.13); }
       html.touch #stats { top:var(--ht) !important; left:var(--hm) !important; width:clamp(112px, 21vw, 150px) !important; padding:6px 9px !important; gap:5px !important; border-radius:10px !important; background:var(--hud-bg) !important; border:1px solid var(--hud-line) !important; box-shadow:none !important; }
@@ -387,7 +399,7 @@
       html.touch #stats .bar { height:6px !important; border-radius:3px !important; border-color:rgba(255,255,255,.14) !important; }
       html.touch #stats .bar > span { border-radius:3px !important; }
       html.touch #inventory { top:calc(var(--ht) + 96px) !important; left:var(--hm) !important; right:auto !important; }
-      html.touch #inventory #packBtn, html.touch #inventory #shopBtn { width:clamp(34px, 9vh, 40px) !important; height:clamp(34px, 9vh, 40px) !important; }
+      html.touch #inventory #packBtn, html.touch #inventory #shopBtn, html.touch #inventory #tipsBtn { width:clamp(34px, 9vh, 40px) !important; height:clamp(34px, 9vh, 40px) !important; }
       html.touch #compass { top:var(--ht) !important; height:24px !important; width:min(360px, calc(100vw - 340px)) !important; border:1px solid var(--hud-line) !important; background:var(--hud-bg) !important; border-radius:12px !important; }
       html.touch #daynight, html.touch #relics { padding:3px 12px !important; border-radius:999px !important; background:var(--hud-bg) !important; border:1px solid var(--hud-line) !important; font-size:11.5px !important; white-space:nowrap; box-shadow:none !important; }
       html.touch #daynight { top:calc(var(--ht) + 30px) !important; }
@@ -710,7 +722,7 @@
         .touch #stats .bar-icon { width:16px; font-size:13px; }
         .touch #stats .bar { height:9px; }
         .touch #inventory { top:calc(92px + env(safe-area-inset-top)); left:calc(var(--ls) + env(safe-area-inset-left)); right:auto; width:auto; gap:7px; padding:0; background:none; border:0; box-shadow:none; }
-        html.touch #inventory #packBtn, html.touch #inventory #shopBtn { width:44px !important; height:44px !important; }
+        html.touch #inventory #packBtn, html.touch #inventory #shopBtn, html.touch #inventory #tipsBtn { width:44px !important; height:44px !important; }
         .touch #compass { top:calc(8px + env(safe-area-inset-top)); width:min(360px, calc(100vw - 2 * var(--ls) - var(--lstats) - var(--lmini) - 54px)); height:22px; }
         .touch #daynight { top:calc(34px + env(safe-area-inset-top)); padding:2px 10px; font-size:11px; }
         .touch #relics { top:calc(57px + env(safe-area-inset-top)); padding:2px 9px; font-size:10px; }
@@ -808,7 +820,7 @@
         </div>
         <div class="screen hidden" id="screen-lobby">
           <div class="ng-sign"><h1>Co-op game</h1></div>
-          <div style="opacity:.9">Game code <strong id="lobbyCode" style="font:700 26px ui-monospace,Consolas,monospace;letter-spacing:.18em;color:#d9f26a;margin-left:6px"></strong></div>
+          <div id="lobbyCodeRow" style="opacity:.9">Game code <strong id="lobbyCode" style="font:700 26px ui-monospace,Consolas,monospace;letter-spacing:.18em;color:#d9f26a;margin-left:6px"></strong></div>
           <div class="row" id="lobbyInvite" style="gap:8px;flex-wrap:nowrap;width:min(520px,92vw)"><input id="lobbyLink" readonly style="flex:1;min-width:0;padding:10px 12px;font:600 14px ui-monospace,Consolas,monospace;color:#fff;background:rgba(0,0,0,.45);border:1px solid #9a7430;border-radius:10px;outline:none"><button class="menu-btn" id="lobbyCopy">Copy invite link</button></div>
           <div id="lobbyNameBox" style="display:flex;flex-direction:column;align-items:center;gap:6px"><div style="opacity:.9">Enter your name</div><input id="lobbyName" class="nameInput" maxlength="16" placeholder="Your name (or leave empty to play as a guest)" autocomplete="off" spellcheck="false" style="width:min(320px,86vw);padding:10px 14px;font:700 18px system-ui,sans-serif;text-align:center;border-radius:12px;border:2px solid #9fd45a;background:rgba(0,0,0,.45);color:#fff"></div>
           <div id="lobbyPlayers" style="display:flex;flex-direction:column;gap:8px;width:min(440px,92vw)"></div>
@@ -919,7 +931,7 @@
                 <li><strong>Fight back:</strong> only the hidden <strong>Warden&rsquo;s Bane</strong> blade hurts it (8 hits). A <strong>flare</strong> that hits it slows and blinds it; one landing nearby lures it away. A lit torch held close makes it flinch. Trees and cave mouths slow it. Run, hide in a cave, break line of sight.</li>
               </ul>
             </section>
-            <section>
+            <section id="strategiesSrc">
               <h3>🏆 Winning strategies</h3>
               <ul>
                 <li><strong>1. Wood first, then a shelter.</strong> Gather wood, water and food on day 1 and build a shelter (<kbd>B</kbd>, 18 wood) before dusk. It protects you from the night, from storms and from creatures.</li>
@@ -927,7 +939,7 @@
                 <li><strong>3. Arm yourself before you explore.</strong> Craft a spear (15 wood, <kbd>V</kbd>) or find the flare gun and ammo boxes. No weapon? Buy one in the shop, or buy the Unlimited Backpack to carry more than 2 weapons. The shop also sells the <strong>shotgun</strong> and shells: it hits every zombie in front of you.</li>
                 <li><strong>4. Plan the parts.</strong> You need all 8 parts and the can of fuel. Use the map and the compass, read the notes for the toolkit code, and remember that the 3rd part wakes the Warden: be ready first.</li>
                 <li><strong>5. Prepare for the caves.</strong> Take the Heavy Rock Breaker, then keep flares, the blinding spray and a medkit ready before the sealed cave opens. The Warden only dies to the hidden Bane: get it early.</li>
-                <li><strong>6. Co-op: split the work.</strong> One player holds off the zombies while the other collects parts. Each of you carries your own pack, so share what you find.</li>
+                <li><strong>6. Co-op: split the work.</strong> One player holds off the zombies while the other collects parts. Each of you carries your own pack, so share what you find. If one of you falls, the game goes on: walk up to the body and press <kbd>E</kbd> to carry your teammate (<kbd>E</kbd> again puts them down). The game is only over when both of you are dead.</li>
               </ul>
             </section>
             <section>
@@ -1007,6 +1019,7 @@
         <div style="display:none" title="Medkit (G)">🩹 <span id="inv-medkit">0</span></div>
         <div id="packBtn" title="Backpack (I)"><svg viewBox="0 0 24 26" width="24" height="26" aria-hidden="true"><path d="M8.5 5.5V4.2a3.5 3.5 0 0 1 7 0v1.3" fill="none" stroke="#6b4a2b" stroke-width="1.6" stroke-linecap="round"/><path d="M5 10a5 5 0 0 1 5-4.5h4A5 5 0 0 1 19 10v11.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z" fill="#8a5a32" stroke="#3f2813" stroke-width="1.1"/><path d="M7.5 14h9v6a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1z" fill="#a8743f" stroke="#3f2813" stroke-width="1"/><path d="M9.5 14v2.2h5V14" fill="none" stroke="#3f2813" stroke-width="1"/><circle cx="12" cy="17.6" r=".9" fill="#d9b36c"/><path d="M7 9.5h10" stroke="#3f2813" stroke-width="1" stroke-linecap="round"/></svg></div>
         <div id="shopBtn" title="Shop (U)"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M2.5 3.5h3l2.2 11h10.6l2-8H6.4" fill="none" stroke="#e0a93f" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="19.2" r="1.6" fill="#e0a93f"/><circle cx="16.5" cy="19.2" r="1.6" fill="#e0a93f"/></svg></div>
+        <div id="tipsBtn" title="Winning strategies (K)"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M12 2.5a6.3 6.3 0 0 0-3.6 11.5c.6.5 1 1.2 1 2v.7h5.2V16c0-.8.4-1.5 1-2A6.3 6.3 0 0 0 12 2.5z" fill="#ffd54a" stroke="#b8860b" stroke-width="1.2" stroke-linejoin="round"/><path d="M9.6 19h4.8M10.4 21.2h3.2" stroke="#b8860b" stroke-width="1.6" stroke-linecap="round"/><path d="M10.2 7.2a3 3 0 0 1 2-1" fill="none" stroke="#fff7cf" stroke-width="1.3" stroke-linecap="round"/></svg></div>
       </div>
       <canvas class="hud" id="minimap" width="160" height="160" title="Click to open the map (M)"></canvas>
       <div id="bigmap"><div class="bm-box"><canvas id="bigmapCanvas" width="720" height="720"></canvas><div class="bm-side"><h3>🗺 Map</h3><div>▲ you<br>⚑ the vehicle (your way out)<br>◎ named places<br>💧 water &nbsp; ⌂ huts<br>🔥 the buried torch (after you find the spade)<br>◆ parts you have found</div><p><span class="desk-only">Press <kbd>M</kbd>, <kbd>Esc</kbd> or click anywhere to close. Click the little map in the corner to open it.</span><span class="touch-only-inline">Tap anywhere to close. Tap the little round map in the corner to open it.</span></p></div></div></div>
