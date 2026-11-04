@@ -19,6 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import * as logic from "./src/logic.js";
+import { isDifficulty, DEFAULT_DIFFICULTY } from "./public/js/core/difficulty.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -153,7 +154,8 @@ function broadcast(room) {
         onlineIds, // who is connected right now
         view: room.state ? logic.viewFor(stateFor(room, playerId), playerId) : null, // (this player's body and pack inside the shared world)
         partner: partnerOf(room, playerId), // the other player's health and needs
-        corpses: corpsesOut(room), carry: carryOut(room), ground: groundOut(room), // a fallen player lies where they fell (or is carried): the same on both screens
+        corpses: corpsesOut(room), carry: carryOut(room), ground: groundOut(room),
+        difficulty: difficultyOut(room), // Easy / Medium / Hard: what the host picked (the joiners' lobby shows it, read-only), and what the run uses once it has started // a fallen player lies where they fell (or is carried): the same on both screens
         result: room.result,
         meta: logic.meta,
       }));
@@ -166,6 +168,10 @@ function broadcast(room) {
 //  * the clock: every client sends a "tick" with the time that passed, and the server adds it to the day clock, so two ticking players would make the day run twice as fast.
 //    Only the clock owner's ticks are used: the first seated player who is connected (if they leave, the other one takes over).
 //  * where the other player is: clients send {type:"pos"} about 10 times a second; the server does not keep it, it only passes it on to the other players of the room.
+// ── the difficulty (Easy / Medium / Hard, Whispering Forest only) ─────────────────────────────────────────────────────────────────────────────
+// The host (the first seat) picks it, before the game starts ({type:"difficulty", value}) or with select_level. Nobody else can change it, a spectator least of all. Once the run has started it
+// lives in the run's state (state.difficulty) and cannot change. A game without one (an old save, the Lost Civilization) is Hard, which is the game as it always was.
+const difficultyOut = (room) => (room.state && room.state.levelLocked ? room.state.difficulty : room.difficulty) || DEFAULT_DIFFICULTY;
 function clockOwner(room) {
   const online = new Set(room.conns.values());
   return room.seats.find((id) => online.has(id) && !isDead(room, id)) || room.seats.find((id) => online.has(id)) || room.seats[0]; // (a fallen player does not tick: the world's clock is the living one's)
@@ -417,6 +423,10 @@ function handleMessage(room, ws, raw) {
   const playerId = room.conns.get(ws);
   if (!playerId) return sendError(ws, "join first");
 
+  if (msg.type === "difficulty") { // the host's pick, before the game starts
+    if (playerId !== room.seats[0] || !isDifficulty(msg.value) || (room.state && room.state.levelLocked && !room.state.gameOver)) return;
+    room.difficulty = msg.value; return broadcast(room);
+  }
   if (msg.type === "pos") return handlePos(room, ws, playerId, msg);
   if (msg.type === "evt") return handleEvt(room, ws, playerId, msg);
 
@@ -431,7 +441,11 @@ function handleMessage(room, ws, raw) {
     const now = Date.now(), guard = guardAction(room, playerId, msg.action, now);
     if (guard.error) return sendError(ws, guard.error);
     if (guard.quiet) return;
-    const action = guard.action;
+    let action = guard.action;
+    if (action.type === "select_level") { // only the host's pick counts; anybody else's request gets the host's choice (or Hard)
+      if (playerId === room.seats[0] && isDifficulty(action.difficulty)) room.difficulty = action.difficulty;
+      action = { ...action, difficulty: isDifficulty(room.difficulty) ? room.difficulty : DEFAULT_DIFFICULTY };
+    }
     let flat = stateFor(room, playerId);
     if (action.type === "drop_item" || action.type === "pickup_item") { // co-op: put something on the ground / pick it up from there
       const err = action.type === "drop_item" ? handleDrop(room, playerId, action, now) : handlePickup(room, playerId, action, now);

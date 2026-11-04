@@ -1,5 +1,6 @@
 import { BALANCE as B, wardenStageFor, partNameFor } from "../public/js/core/balance.js";
 import { zoneLayoutFor, partLayoutFor, mapScale } from "../public/js/world/terrain.js";
+import { isDifficulty, DEFAULT_DIFFICULTY, partAtFor, configNoteIds, codeFor, singleCodeNote, difficultyOf } from "../public/js/core/difficulty.js";
 import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock, GEAR, weaponsHeld, lightsHeld, weaponCapOf, lightCapOf } from "../public/js/core/backpack.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 2 }; // two-player co-op: both players share one run (server.js: the clock follows one player's ticks)
@@ -95,7 +96,7 @@ export function setup(players) {
     clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], nodesUsed: {}, medkits: 0, sprays: 0, sprayTaken: false,
     uc: B.uc.startBalance, ucReceipts: [], // UC wallet: credited only by creditUc() (server side), spent by upgrade_backpack
     backpackLevel: B.backpack.startLevel, lootLeft: {}, gatherSeq: 0, lastGather: null, // carrying limits: BALANCE.backpack
-    level: 1, map: "forest", levelLocked: false, seed: 0, layout: null, partAt: {},
+    level: 1, difficulty: DEFAULT_DIFFICULTY, map: "forest", levelLocked: false, seed: 0, layout: null, partAt: {},
     artifactsTotal: MAPS.forest.artifactsTotal, artifactsFound: 0, foundArtifactIds: [],
     weather: "clear", nextStormAt: LEVELS[1].firstStorm, stormEndsAt: 0,
     items: [], code: newCode(), wardenStage: "trapped", wardenEscapeReason: null, wardenEscapedAt: null, wardenHp: B.warden.health, wardenHpMax: B.warden.health, wardenDead: false, debugEnabled: false,
@@ -112,6 +113,7 @@ export function validateAction(state, playerId, action) {
       if (state.levelLocked) return { ok: false, error: "already locked" };
       if (!LEVELS[action.level]) return { ok: false, error: "unknown level" };
       if (!MAPS[action.map]) return { ok: false, error: "unknown map" };
+      if (action.difficulty !== undefined && !isDifficulty(action.difficulty)) return { ok: false, error: "unknown difficulty" };
       if (action.seed !== undefined && !(Number.isInteger(action.seed) && action.seed >= 1 && action.seed <= 2147483646)) return { ok: false, error: "bad world seed" };
       return { ok: true };
     case "tick":
@@ -241,7 +243,7 @@ export function validateAction(state, playerId, action) {
       return { ok: true };
     case "collect_item": { // a clue note or a key: one-off, saved here so it survives a reconnect and is never given twice. Only known items are accepted
       if (typeof action.id !== "string") return { ok: false, error: "bad item id" };
-      const known = new Set(["key-cabin", "opened-cabin"]); for (const m of Object.values(B.zones.text.notes)) for (const id of Object.keys(m)) known.add(id);
+      const known = new Set(["key-cabin", "opened-cabin"]); for (const m of Object.values(B.zones.text.notes)) for (const id of Object.keys(m)) known.add(id); for (const id of configNoteIds()) known.add(id);
       if (!known.has(action.id)) return { ok: false, error: "unknown item" };
       if ((state.items || []).includes(action.id)) return { ok: false, error: "already have it" };
       if (action.id === "opened-cabin" && !(state.items || []).includes("key-cabin")) return { ok: false, error: "needs the key" };
@@ -345,12 +347,13 @@ export function applyAction(state, playerId, action) {
     const nmap = MAPS[action.map];
     s.level = action.level;
     s.map = action.map;
+    s.difficulty = action.map === "forest" && isDifficulty(action.difficulty) ? action.difficulty : DEFAULT_DIFFICULTY; // Easy / Medium / Hard: the Whispering Forest only (server.js passes the host's choice); a run without one is Hard
     s.levelLocked = true;
     // The SERVER decides the world of this game: the seed (where the pickups / resources are) and the layout of the areas (where the parts,
     // notes and keys are). The client only builds what it is sent. A seed from the client is honoured only in debug mode (tests).
     s.seed = state.debugEnabled && Number.isInteger(action.seed) ? action.seed : 1 + Math.floor(Math.random() * 2147483646);
     s.layout = zoneLayoutFor(action.map, s.seed);
-    s.partAt = partLayoutFor(action.map, s.seed); // which part is in which area this game
+    s.partAt = partAtFor(action.map, s.difficulty) || partLayoutFor(action.map, s.seed); // which part is in which area / cave this game (the Forest: the difficulty's layout; the Lost Civilization: shuffled)
     s.code = newCode();
     s.artifactsTotal = nmap.artifactsTotal;
     s.artifactsFound = 0;
@@ -607,6 +610,7 @@ export function applyAction(state, playerId, action) {
 // A restored game (the server was restarted) keeps its progress, but the parts still to be found are hidden somewhere new.
 export function rerollParts(state) {
   if (!state || !state.levelLocked || state.gameOver) return state;
+  if (state.partAt && state.partAt._d) return state; // a layout made for a difficulty stays as it is (the notes in the caves say where things are)
   return { ...state, partAt: partLayoutFor(state.map, 1 + Math.floor(Math.random() * 2147483646)) };
 }
 
@@ -617,10 +621,11 @@ export function isGameOver(state) {
 
 export function viewFor(state, playerId) {
   // the code itself never leaves the server: the client only gets the digit of every note it has already picked up
-  const slots = B.zones.text.codeSlots[state.map] || [], noteDigits = {};
-  slots.forEach((id, i) => { if ((state.items || []).includes(id)) noteDigits[id] = { pos: i, digit: state.code[i] }; });
-  const { code, ...rest } = migrateWardenHp(state);
-  return { ...rest, noteDigits };
+  const slots = B.zones.text.codeSlots[state.map] || [], noteDigits = {}, codeCfg = codeFor(state.map, difficultyOf(state));
+  if (codeCfg.mode === "single") { const id = singleCodeNote(codeCfg); if ((state.items || []).includes(id)) noteDigits[id] = { pos: 0, digit: state.code }; } // Easy / Medium: the whole code is on ONE note
+  else slots.forEach((id, i) => { if ((state.items || []).includes(id)) noteDigits[id] = { pos: i, digit: state.code[i] }; });
+  const { code: _secret, ...rest } = migrateWardenHp(state);
+  return { ...rest, difficulty: isDifficulty(rest.difficulty) ? rest.difficulty : DEFAULT_DIFFICULTY, noteDigits }; // (a run saved before the modes existed is Hard)
 }
 
 // ── two players: who owns what ─────────────────────────────────────────────────────────────────────────────────────
@@ -700,6 +705,7 @@ function zoneCentre(state, area) {
 }
 export function partArea(state, idx) { // which area (or cave) the vehicle part with this index lies in: { area } or { cave }
   const base = B.parts[idx] && B.parts[idx].name; if (!base) return null;
+  if (state.partAt && state.partAt._d) { for (const k in state.partAt) if (k[0] !== "_" && state.partAt[k] === base) return /^cave[1-4]$/.test(k) ? { cave: k } : { area: k }; return null; } // a layout made for a difficulty
   for (const k in B.caves.parts) if (B.caves.parts[k] === base) return { cave: k };
   const at = state.partAt || {}; for (const area in at) if (at[area] === base) return { area };
   for (const area in B.zones.parts) if (B.zones.parts[area] === base && (B.zones.maps[state.map] || {})[area] && !(B.zones.movableParts[state.map] || { areas: [] }).areas.includes(area)) return { area };
@@ -717,7 +723,7 @@ export function presenceError(state, action, here) { // here = { x, z, c } (c: t
     case "find_artifact": { const m = /^part-([0-9]+)$/.exec(action.id || ""); const w = m && partArea(state, +m[1]); if (!w) return null; return w.cave ? (here.c === w.cave ? null : "too far") : near(w.area) ? null : "too far"; }
     case "hut_supplies": { const id = action.id || "", m = /^loc-([a-z]+)$/.exec(id), cv = caveOf(id); if (m) return near(m[1]) ? null : "too far"; if (cv) return here.c === cv ? null : "too far"; return null; }
     case "cave_loot": { const cv = caveOf(action.id || ""); return inCave && (!cv || here.c === cv) ? null : "too far"; }
-    case "find_fuel": return inCave ? null : "too far";
+    case "find_fuel": return (state.difficulty === "easy" && state.map === "forest") ? (inCave ? "too far" : null) : inCave ? null : "too far"; // Easy: the can lies in a hut, not in a cave
     case "open_sealed": case "zombie_event": return near(action.site === "hidden" ? "hidden" : "sealed") ? null : "too far";
     case "solve_code": return near(state.map === "ruins" ? "library" : "station") ? null : "too far";
     default: return null;

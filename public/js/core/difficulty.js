@@ -1,0 +1,121 @@
+// The ONE place for everything the Easy / Medium / Hard modes change. Pure data (no THREE, no DOM): the server (src/logic.js, server.js) and the client import the same file.
+// Applies to the Whispering Forest only (it has the Sealed, Hidden and Cliff caves). The Lost Civilization ignores it and is always played as "hard" (= exactly as before).
+// "hard" reproduces the game as it was; "easy" and "medium" are overrides on top of it. Phase 1 only STORES and SYNCS the choice: nothing reads the settings below yet
+// (the caves, zombies, parts, notes and code are switched over in the next phases), so every mode still plays as Hard until then.
+//
+// Spot ids (parts): the existing open-world areas of BALANCE.zones.maps.forest (camp, wreckage, settlement, swamp, cabin, station, circle, tower, waterfall, lumber ...), the caves
+// ("cave1" Hidden, "cave2" Cliff / Deep, "cave3" Ancient, "cave4" Sealed) and "hut" (one of the supply huts). Part ids are the server's "part-N" (index of BALANCE.parts).
+
+import { BALANCE as B } from "./balance.js";
+
+export const DIFFICULTIES = ["easy", "medium", "hard"];
+export const DEFAULT_DIFFICULTY = "hard";
+export const isDifficulty = (v) => typeof v === "string" && DIFFICULTIES.includes(v);
+
+export const DIFFICULTY_CONFIG = {
+  easy: {
+    label: "Easy",
+    blurb: "Beginner-friendly survival. No caves. All vehicle parts easy to find. Complete code in one location.",
+    // sealed / hidden: the cave exists or not (entrance, collision, minimap and compass marker). cliff: the Cliff cave keeps its mouth, the Ancient cave and the Warden's stone door (the Warden's
+    // story lives there), but holds no part and no note when cliffLoot is false.
+    caves: { sealed: false, hidden: false, cliff: true, cliffLoot: false },
+    // outsideMult: scales the zombies that come out of the caves and the night creatures' count; caveMult: the zombies that live inside a cave (0 = none). respawn: the timed Hard-cave respawn.
+    zombies: { outsideMult: 0.4, caveMult: 0, respawn: { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 } },
+    // Everything that lies in a cave today moves to an open-world spot, easy to find.
+    parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "settlement", "part-3": "circle", "part-4": "lumber", "part-5": "swamp", "part-6": "cabin", "part-7": "station" },
+    showAllHints: true, // every part shows a direction and a distance in the parts list from the start
+    fuelCan: "hut", // the can of fuel (today in the Hidden cave): in a supply hut
+    bane: "open",   // the Warden's Bane (today in the Hidden cave): lies in the open world
+    notes: [],      // Easy needs no cave note: the existing clue notes of the open world do the job
+    code: { mode: "single", location: "waterfall" }, // the complete 3-digit code is on ONE note ({d} in its text is the whole code)
+    noteOverrides: { // what the existing notes say in this mode (text / hints by part index); {where} and {d} are filled in by the game
+      "n-waterfall": { text: "Scratched into the rock: \"The station code: {d}. The hunter's key is in the lumber camp toolbox. The rudder is in his cabin.\"" },
+      "n-tower": { text: "Radio log: \"The toolkit is locked in the research station. Its code is scratched into the rock at the waterfall.\"", hints: { 7: "The toolkit is locked in the research station. The code is written at the waterfall." } },
+      "n-station": { part: [3, 4], text: "Research notes: \"The fuel component lies on the altar of the ancient stone circle. The starter is on the workbench at the lumber camp. The Warden fears only one blade, the Bane. It lies at the foot of the radio tower.\"", hints: { 3: "The fuel component is {where}.", 4: "The starter is {where}." } },
+    },
+  },
+  medium: {
+    label: "Medium",
+    blurb: "Two dangerous caves. More zombies. Some parts hidden inside caves. Floating location note.",
+    caves: { sealed: true, hidden: true, cliff: true, cliffLoot: false },
+    zombies: { outsideMult: 0.75, caveMult: 0.75, respawn: { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 } },
+    parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "settlement", "part-3": "cave4", "part-4": "cave1", "part-5": "swamp", "part-6": "cabin", "part-7": "station" },
+    fuelCan: "cave1",
+    bane: "cave1",
+    // A floating note (bobbing, slowly turning, glowing) in the Hidden cave: once picked up it tells where the cave-hidden parts are (fills their "???" slots). Hidden until collected.
+    gateHints: true, // a part shows "???" until a floating note that explains it has been picked up (no hint at the start)
+    notes: [{ id: "n-hidden-parts", cave: "hidden", position: "floating", revealParts: [0, 1, 2, 3, 4, 5, 6, 7], text: "A page, glowing faintly in the dark: \"I wrote down where every part lies. {parts}\"" }],
+    code: { mode: "single", location: "tower" },
+    noteOverrides: {
+      "n-waterfall": { text: "Scratched into the rock: \"The hunter's key is in the lumber camp toolbox. The rudder is in his cabin.\"" },
+      "n-tower": { text: "Radio log: \"The station code: {d}. The toolkit is locked in the research station.\"", hints: { 7: "The toolkit is locked in the research station. The code is in the radio log at the radio tower." } },
+      "n-cave": { text: "Scratched on the wall: \"The can of fuel is in this cave. The deeper cave is by the cliffs.\"" },
+      "n-station": { part: [], text: "Research notes: \"The Keeper warned us about the stone door in the Ancient cave. What we lost is hidden in the caves. The Warden fears only one blade, the Bane. It lies in the Hidden cave.\"", hints: {} },
+    },
+  },
+  hard: {
+    label: "Hard",
+    blurb: "All three caves. Heavy zombie encounters. Eight parts spread across locations. Two hidden notes. Three-digit code hidden across three locations.",
+    caves: { sealed: true, hidden: true, cliff: true, cliffLoot: true },
+    zombies: { outsideMult: 1, caveMult: 1, respawn: { enabled: true, intervalSec: 90, maxAlive: 12, perCaveCap: 6, minDistFromPlayer: 18, nearRadius: 60 } }, // Hard: a killed cave's zombies slowly come back (timer, caps, never next to you, paused while nobody is near)
+    // The parts are spread over the open world (camp, wreckage, cabin, station), the Hidden cave (Wheel), the Cliff caves (Fuel component, Starter) and the Sealed cave (Spark plugs).
+    // The note in the Hidden cave tells where four of them are, the one in the Sealed cave the other four.
+    parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "cave1", "part-3": "cave2", "part-4": "cave3", "part-5": "cave4", "part-6": "cabin", "part-7": "station" },
+    fuelCan: "cave1",
+    bane: "cave1",
+    gateHints: true,
+    notes: [
+      { id: "n-hidden-parts", cave: "hidden", position: "floating", revealParts: [0, 1, 2, 3], text: "A page, glowing faintly in the dark: \"The first four, as far as I remember them. {parts}\"" },
+      { id: "n-sealed-parts", cave: "sealed", position: "floating", revealParts: [4, 5, 6, 7], text: "A page, glowing faintly in the dark: \"And the other four. {parts}\"" },
+    ],
+    code: { mode: "three", location: null }, // digits at the waterfall, the radio tower and the Hidden cave (BALANCE.zones.text.codeSlots)
+    noteOverrides: {
+      "n-station": { text: "Research notes: \"The fuel component is in the Deep cave, the big entrance in the cliffs. The starter is in the Ancient cave, down the stairs at its far end. The Keeper warned us about the stone door. The Warden fears only one blade, the Bane. It lies in the Hidden cave.\"" },
+    },
+  },
+};
+
+const ALL_CAVES = { sealed: true, hidden: true, cliff: true, cliffLoot: true }, NO_RESPAWN = { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 };
+// What the Whispering Forest builds this game. Any other island (and any unknown value) is the game as it always was.
+export function cavesFor(map, difficulty) { return map === "forest" && isDifficulty(difficulty) ? DIFFICULTY_CONFIG[difficulty].caves : ALL_CAVES; }
+export function zombieSettingsFor(map, difficulty) { return map === "forest" && isDifficulty(difficulty) ? DIFFICULTY_CONFIG[difficulty].zombies : { outsideMult: 1, caveMult: 1, respawn: NO_RESPAWN }; }
+// Where a spot is, in words (the notes and the parts list). The open-world areas have their own wording in BALANCE.zones.text.partWhere (used first).
+export const SPOT_TEXT = {
+  camp: "in the abandoned expedition camp", wreckage: "in the wrecked vehicle out in the wild", settlement: "on the cart in the old settlement", swamp: "in a crate on a mound in the swamp",
+  cabin: "in the hunter's cabin", station: "in a locker in the research station", circle: "on the altar of the ancient stone circle", lumber: "on the workbench at the abandoned lumber camp",
+  cave1: "in the Hidden cave", cave2: "in the Deep cave (the big entrance in the cliffs)", cave3: "in the Ancient cave, down the stairs at the far end of the Deep cave", cave4: "in the Sealed cave",
+};
+export const spotText = (k) => (B.zones.text.partWhere || {})[k] || SPOT_TEXT[k] || "somewhere out in the wild";
+
+// Which part lies at which spot this game, in the shape the game already uses for a shuffled layout: { area | cave: partName }. Every default spot is listed (null = empty) so nothing is left of the
+// old arrangement; "_d" marks it as a layout made for a difficulty. null for the Lost Civilization (it keeps its own shuffled layout).
+export function partAtFor(map, difficulty) {
+  if (map !== "forest" || !isDifficulty(difficulty)) return null;
+  const at = { _d: difficulty };
+  for (const a in B.zones.parts) at[a] = null;
+  for (const c in B.caves.parts) at[c] = null;
+  for (const [pid, spot] of Object.entries(DIFFICULTY_CONFIG[difficulty].parts)) { const i = +pid.slice(5); if (B.parts[i]) at[spot] = B.parts[i].name; }
+  return at;
+}
+export const spotOfPart = (partAt, name) => { for (const k in partAt || {}) if (k[0] !== "_" && partAt[k] === name) return k; return null; };
+const sentence = (partAt, i) => "The " + B.parts[i].name.toLowerCase() + (/plugs$/i.test(B.parts[i].name) ? " are " : " is ") + spotText(spotOfPart(partAt, B.parts[i].name)) + ".";
+
+// The notes this difficulty adds (the floating ones in the caves) and what it changes in the existing ones, ready for the game: { id: { part, text, hints, cave, floating } }. {parts} in a text is the list of
+// the parts the note explains; {where} / {d} are filled in when it is read.
+export function notesFor(map, difficulty, partAt) {
+  if (map !== "forest" || !isDifficulty(difficulty)) return {};
+  const cfg = DIFFICULTY_CONFIG[difficulty], out = {};
+  for (const n of cfg.notes) {
+    const hints = {}; for (const i of n.revealParts) hints[i] = sentence(partAt, i);
+    out[n.id] = { part: n.revealParts.slice(), text: n.text.replace("{parts}", n.revealParts.map((i) => sentence(partAt, i)).join(" ")), hints, cave: n.cave, floating: n.position === "floating" };
+  }
+  for (const id in cfg.noteOverrides) out[id] = Object.assign({}, out[id] || {}, cfg.noteOverrides[id]);
+  return out;
+}
+export function configNoteIds() { const s = new Set(); for (const d of DIFFICULTIES) for (const n of DIFFICULTY_CONFIG[d].notes) s.add(n.id); return s; }
+// Where the code is: { mode: "single", location } (the complete code on one note) or { mode: "three" } (a digit on each of the three code notes, BALANCE.zones.text.codeSlots)
+export function codeFor(map, difficulty) { return map === "forest" && isDifficulty(difficulty) ? DIFFICULTY_CONFIG[difficulty].code : { mode: "three", location: null }; }
+const SINGLE_NOTE = { waterfall: "n-waterfall", tower: "n-tower", station: "n-station" };
+export const singleCodeNote = (code) => SINGLE_NOTE[code.location] || "n-waterfall";
+export function difficultyOf(state) { return state && isDifficulty(state.difficulty) ? state.difficulty : DEFAULT_DIFFICULTY; } // a run saved before the modes existed is Hard
+export function configOf(state) { return DIFFICULTY_CONFIG[difficultyOf(state)]; }

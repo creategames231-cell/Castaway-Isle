@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DEFAULT_DIFFICULTY, DIFFICULTIES, DIFFICULTY_CONFIG, isDifficulty, cavesFor, zombieSettingsFor, notesFor, codeFor, singleCodeNote, spotOfPart } from "/js/core/difficulty.js";
 import { GLTFLoader } from "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js";
 import { EffectComposer } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js";
@@ -8,8 +9,8 @@ import { OutputPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postpro
 import { BALANCE as B } from "/js/core/balance.js";
 let MAP_S = B.map.scale; // island size multiplier: set per map in buildWorld (balance.js map.scales)
 import { ShaderPass } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js";
-import { initCaves, buildCaves, cavePoint, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/js/world/caves.js";
-import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/js/world/terrain.js";
+import { initCaves, buildCaves, cavePoint, randomCavePoint, resetCaves, enterCave, exitCave, caveClamp, caveCameraPull, caveHeight, caveName, drawCaveMap, cavePartSpot, setCavePartMap, updateCaves, toggleFlashlight, debugGoto, CAVE } from "/js/world/caves.js";
+import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, setConfigNotes, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/js/world/terrain.js";
 import { setOutdoorsVisible, updateNearPlants, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/js/world/terrain.js";
 import { forestHeight, solidBetween, sealedRemoteStrike } from "/js/world/terrain.js";
 import { debugForceAttack, wardenWarmGroup, initWarden, updateWarden, resetWarden, hitWarden, flareShot, applyWardenSnapshot, friendHitWarden, friendTookCache, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/js/entities/warden.js";
@@ -1748,7 +1749,8 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   if (boatSpot) { if (boatSpot.bridge) scene.remove(boatSpot.bridge.group); scene.remove(boatSpot.frame); scene.remove(boatSpot.boat); if (boatSpot.beacon) scene.remove(boatSpot.beacon); if (boatSpot.pillar) scene.remove(boatSpot.pillar); }
   boatSpot = null;
 
-  layoutZones(mapId, baseIslandHeight, G.worldSeed, zoneLayout, partAt); // fixed areas + levelled pads + the cliff plateau: before the terrain mesh is built (islandHeight includes them from here on)
+  zidIdx = null; zsitesKey = ""; respawnSeq = 0; for (const k in respawnClock) delete respawnClock[k]; for (const k in sealedInfos) delete sealedInfos[k]; // (a new world: the zombie roster of THIS difficulty is worked out again)
+  layoutZones(mapId, baseIslandHeight, G.worldSeed, zoneLayout, partAt, cavesFor(mapId, G.difficulty)); // fixed areas + levelled pads + the cliff plateau: before the terrain mesh is built (islandHeight includes them from here on)
   const size = 150 * MAP_S, seg = Math.round(190 * MAP_S * 0.9 * (PHONE ? 0.55 : 1)); // ~1 m vertex spacing (was 0.83 m; finer mesh = smoother slopes; phones draw about half the triangles)
   const geo = new THREE.PlaneGeometry(size, size, seg, seg);
   geo.rotateX(-Math.PI / 2);
@@ -1796,7 +1798,12 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   }
 
   await stage("camps");
-  buildCaves(mapId); // the three caves, far from the island
+  { // the difficulty's notes and part layout (the Forest only; a run saved before the modes existed has neither and plays as it always did)
+    const made = !!(partAt && partAt._d), cn = made ? notesFor(mapId, G.difficulty, partAt) : {}, cm = {};
+    if (made) for (const k in partAt) if (/^cave[1-4]$/.test(k) && partAt[k]) cm[k] = partAt[k];
+    G.cfgNotes = cn; setConfigNotes(cn); setCavePartMap(made ? cm : null);
+    buildCaves(mapId, cavesFor(mapId, G.difficulty), cn); // the caves of this difficulty, far from the island
+  }
   await stage("caves");
   buildZones(mapId); // landmarks: wreck, camp, wreckage, settlement, stone circle, sealed cave entrances
   await stage("areas");
@@ -1812,8 +1819,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   const foodFactory = isRuins ? createVineCluster : createBush;
   const waterFactory = isRuins ? createFountain : createWaterMarker;
   const CNT = (n) => Math.round(n * MAP_S * Math.sqrt(MAP_S / (B.map.baseScales[mapId] || MAP_S))); // object counts grow a little faster than the island's width (the bigger islands keep most of their density)
-  const WOODY = G.seats && G.seats.length > 1 ? 1.5 : 1; // two players burn wood twice as fast: more trees to gather from, everywhere on the island
-  for (let i = 0; i < Math.round(CNT(isRuins ? 70 : 90) * WOODY); i++) {
+  for (let i = 0; i < CNT(isRuins ? 70 : 90); i++) {
     const before = nodes.length;
     placeNode("wood", 5 * MAP_S, 70 * MAP_S, woodFactory);
     void before; // (every tree and every fallen log can be gathered: no wood that only looks like wood)
@@ -1837,7 +1843,6 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
     for (let i = 0; i < CNT(13); i++) placeDecor(6 * MAP_S, 65 * MAP_S, createStatue);
     for (let i = 0; i < CNT(20); i++) placeDecor(5 * MAP_S, 68 * MAP_S, createWallChunk);
   } else {
-    for (let i = 0; i < CNT(36); i++) placeNode("wood", 5 * MAP_S, 70 * MAP_S, createTreeReal); // (these used to be scenery only: now they give wood too)
   }
   await stage("scenery");
   const sectorOffset = rnd() * Math.PI * 2; // the five parts sit in five different directions, from near the start (battery) to far away (starter)
@@ -2624,9 +2629,18 @@ function partnerPos() { // { x, z, c } the newest news of the friend (c = the ca
 }
 function sendEvt(k, d) { if (pairOn()) send({ type: "evt", k, d }); }
 const sealedInfos = {}; // site key -> where its cave mouth is (terrain.js tells us when the site is built)
-let zidIdx = null;
+let zidIdx = null, zsitesKey = "", zsitesVal = null, respawnSeq = 0;
+const respawnClock = {}; // site key -> seconds of "somebody is near" since its last respawn
+function zsites() { // BALANCE.sealedCave.sites with this difficulty's zombie counts: outsideMult for the ones that come out of the cave, caveMult for the ones that live inside (Hard: all of them, as always)
+  const map = (G.view && G.view.map) || G.map || "forest", key = map + ":" + G.difficulty;
+  if (zsitesKey === key && zsitesVal) return zsitesVal;
+  const set = zombieSettingsFor(map, G.difficulty), cut = (list, m) => (m >= 1 ? list : list.slice(0, m <= 0 ? 0 : Math.max(1, Math.round(list.length * m))));
+  const out = {}; for (const k in B.sealedCave.sites) { const S = B.sealedCave.sites[k]; out[k] = Object.assign({}, S, { zombies: cut(S.zombies, set.outsideMult), inside: cut(S.inside || [], set.caveMult) }); }
+  zsitesKey = key; return (zsitesVal = out);
+}
+const isRespawnId = (id) => typeof id === "string" && /^r[0-9]{1,5}$/.test(id);
 function zombieIds() { // every zombie of the game in one fixed order (the same on both computers), so a snapshot can name them by number
-  if (!zidIdx) { const list = [], S = B.sealedCave.sites; for (const key of Object.keys(S).sort()) { for (const e of S[key].zombies) list.push(e.id); for (const e of S[key].inside || []) list.push(e.id); } zidIdx = { list, at: new Map(list.map((id, i) => [id, i])) }; }
+  if (!zidIdx) { const list = [], S = zsites(); for (const key of Object.keys(S).sort()) { for (const e of S[key].zombies) list.push(e.id); for (const e of S[key].inside || []) list.push(e.id); } zidIdx = { list, at: new Map(list.map((id, i) => [id, i])) }; }
   return zidIdx;
 }
 const zombieById = (id) => zombies.find((q) => q.userData.id === id);
@@ -2636,17 +2650,21 @@ const warnedPuppet = new Set();
 function sendZombieSnapshot(now) { // (owner → friend, ten times a second)
   if (now - zsSentAt < 100) return; zsSentAt = now;
   if (!G.onlineIds || G.onlineIds.length < 2) return; // nobody to tell
-  const at = zombieIds().at, out = [];
+  const out = [];
   for (const z of zombies) {
-    const ud = z.userData, i = at.get(ud.id); if (i === undefined) continue;
+    const ud = z.userData, i = zombieIndexOf(ud.id); if (i === undefined) continue;
     const st = ud.state === "dead" ? 3 : ud.state === "emerge" ? 2 : ud.state === "chase" ? 1 : 0;
     const fl = (ud.netMoving ? 1 : 0) | (ud.windupAt ? 2 : 0) | (now < (ud.blindUntil || 0) ? 4 : 0) | (now < ud.stunUntil ? 8 : 0);
     out.push([i, +z.position.x.toFixed(2), +z.position.z.toFixed(2), +z.rotation.y.toFixed(2), st, Math.max(0, Math.round(ud.health)), fl, +(ud.netSpd || 0).toFixed(1)]);
   }
   if (out.length) send({ type: "evt", k: "zs", d: out });
 }
+// A zombie that came back (Hard) has the id "r<N>" and snapshot number (roster size + N): both computers work that out the same way. Its birth is announced once ("zr").
+const zombieIndexOf = (id) => (isRespawnId(id) ? zombieIds().list.length + (+id.slice(1)) : zombieIds().at.get(id));
+const zombieIdOf = (i) => { const L = zombieIds().list; return i < L.length ? L[i] : "r" + (i - L.length); };
 function makePuppet(id) { // a zombie the friend's computer runs, built here from the same roster entry
-  const S = B.sealedCave.sites;
+  if (isRespawnId(id)) return null; // (a respawned zombie is built when its birth is announced)
+  const S = zsites();
   for (const key in S) {
     let info = sealedInfos[key];
     if (!info) { // the cave site is not built here (yet): its mouth is still known from the map's entrances, so the zombie can be built all the same
@@ -2666,10 +2684,10 @@ function makePuppet(id) { // a zombie the friend's computer runs, built here fro
 }
 function applyZombieSnapshot(list) { // (friend → me) where every zombie is and how it is
   if (!Array.isArray(list) || !player) return;
-  const ids = zombieIds().list, dead = (G.view && G.view.zombiesDead) || [], now = performance.now();
+  const dead = (G.view && G.view.zombiesDead) || [], now = performance.now();
   for (const it of list) {
     if (!Array.isArray(it) || it.length < 8) continue;
-    const id = ids[it[0]]; if (!id || !(it[1] === it[1]) || !(it[2] === it[2])) continue;
+    const id = zombieIdOf(it[0]); if (!id || !(it[1] === it[1]) || !(it[2] === it[2])) continue;
     let z = zombieById(id);
     if (!z) {
       if (it[4] === 3 || dead.includes(id)) continue;
@@ -2696,7 +2714,8 @@ function adoptZombies() { // the friend left and this computer runs the zombies 
 function onEvt(msg) { // the friend's news
   const d = msg.d;
   try {
-    if (msg.k === "sst") { if (d && typeof d.s === "string" && Number.isInteger(d.n)) sealedRemoteStrike(d.s, d.n); }
+    if (msg.k === "zr") { if (d && pairOn() && !simOwner()) buildRespawned(d); } // a zombie came back in a cave (the computer that runs the zombies tells us)
+    else if (msg.k === "sst") { if (d && typeof d.s === "string" && Number.isInteger(d.n)) sealedRemoteStrike(d.s, d.n); }
     else if (msg.k === "nm") { if (typeof msg.from === "string" && d && typeof d.n === "string") (G.evtNames || (G.evtNames = {}))[msg.from] = cleanPlayerName(d.n); } // the friend tells us their name
     else if (msg.k === "nd") { if (d && typeof d.id === "string" && Number.isFinite(d.c)) { const n = nodes.find((q) => nodeId(q) === d.id); if (n) nodeLeft(n, Math.min(n.type === "wood" ? n.charges : 1, d.c)); } } // the friend gathered it
     else if (msg.k === "pk") { if (d && typeof d.key === "string") { const e = ammoBoxes.find((q) => !q.taken && pickKey(q) === d.key); if (e) { e.taken = true; softHide(e.mesh); if (G.nearAmmo === e) G.nearAmmo = null; } } } // the friend took it
@@ -2984,11 +3003,11 @@ function spawnZombie(entry, info, emerge, idx) {
 function clearZombies() { for (const z of zombies) { scene.remove(z); disposeZombieBody(z); } zombies.length = 0; for (const k in zombieEvents) delete zombieEvents[k]; for (const k in insideDue) delete insideDue[k]; }
 function rosterEntries(info) { // the zombies that are still alive (the server keeps the dead ones)
   const dead = (G.view && G.view.zombiesDead) || [];
-  return B.sealedCave.sites[info.key].zombies.map((e, i) => ({ e, i })).filter((o) => !dead.includes(o.e.id));
+  return zsites()[info.key].zombies.map((e, i) => ({ e, i })).filter((o) => !dead.includes(o.e.id));
 }
 // the zombies that live inside the Hidden cave itself: they stand on cells of the cave plan and only wake while you are in that cave
 function spawnInside(info) { // builds ONE missing zombie of that cave per call → how many are still missing afterwards
-  const S = B.sealedCave.sites[info.key], dead = (G.view && G.view.zombiesDead) || [];
+  const S = zsites()[info.key], dead = (G.view && G.view.zombiesDead) || [];
   let made = false, left = 0;
   for (const e of S.inside || []) {
     if (dead.includes(e.id) || zombies.some((q) => q.userData.id === e.id)) continue;
@@ -3074,7 +3093,7 @@ function damageZombie(z, amount, fromX, fromZ) {
 function killZombie(z) {
   const ud = z.userData; ud.state = "dead"; ud.deadAt = performance.now(); ud.windupAt = 0; if (ud.bar) ud.bar.sprite.visible = false;
   if (ud.blindOn) { ud.blindOn = false; setZombieBlind(z, false); }
-  send({ type: "action", action: { type: "zombie_dead", id: ud.id } });
+  if (!isRespawnId(ud.id)) send({ type: "action", action: { type: "zombie_dead", id: ud.id } }); // (a zombie that came back is not part of the saved roster)
   registerKill(); sfxZombieDie(z);
 }
 function zombieStep(z, tx, tz, spd, dt) { // one step towards (tx, tz) under the same ground rules as the player: cliffs, huts, zone walls, the waterline, shelters
@@ -3140,12 +3159,51 @@ function updateZombiePuppets(dt) {
   }
 }
 const TG_ME = { x: 0, z: 0, local: true, shelter: false }, TG_FRIEND = { x: 0, z: 0, local: false, shelter: false }; // who a zombie goes for (reused every frame)
+// ── Hard: the zombies of an opened cave slowly come back (difficulty.js zombies.respawn) ──────────────────────────────────────────────────
+// Only the computer that runs the zombies decides (so there are no duplicates); the friend is told ("zr") and builds the same one. A timer per cave only counts while somebody is in that cave or close to
+// its mouth; a new zombie needs room under the caps (alive in total, alive in that cave) and a spot far enough from everybody in the cave. Its body, wake-up and attack are the existing inside-zombie code.
+const RESPAWN_KINDS = [["walker", 0.6], ["runner", 0.25], ["heavy", 0.15]];
+function respawnKind() { let r = Math.random(); for (const [k, w] of RESPAWN_KINDS) { if ((r -= w) < 0) return k; } return "walker"; }
+function standInCave(kind, id, key, cave, x, z, yaw) { // one zombie of the inside kind, standing at (x, z) of that cave
+  const q = createZombie(kind, id), ud = q.userData; ud.site = key; ud.inCave = cave; ud.role = "inside"; ud.state = "wander"; ud.home.set(x, 0, z);
+  q.position.set(x, 0.02, z); q.rotation.y = yaw; q.visible = false; scene.add(q); zombies.push(q); return q;
+}
+function buildRespawned(d) { // the friend's computer: the same zombie, from its birth announcement
+  if (typeof d.id !== "string" || !isRespawnId(d.id) || zombieById(d.id) || typeof d.key !== "string" || !B.sealedCave.sites[d.key] || !["walker", "runner", "heavy"].includes(d.kind) || !Number.isFinite(d.x) || !Number.isFinite(d.z)) return;
+  standInCave(d.kind, d.id, d.key, B.sealedCave.sites[d.key].cave, d.x, d.z, 0); respawnSeq = Math.max(respawnSeq, +d.id.slice(1));
+}
+function tickRespawn(dt) {
+  const set = zombieSettingsFor((G.view && G.view.map) || G.map, G.difficulty).respawn, v = G.view; if (!set || !set.enabled || !v || !player) return;
+  const partner = partnerPos(), flags = { sealed: v.sealedOpen, hidden: v.hiddenOpen };
+  let alive = 0; for (const q of zombies) if (q.userData.state !== "dead") alive++;
+  for (const key in sealedInfos) {
+    if (!flags[key]) continue; // the cave has not been opened: nothing inside has been woken
+    const site = B.sealedCave.sites[key], cave = site.cave, info = sealedInfos[key];
+    const here = G.inCave === cave, friendHere = !!partner && partner.c === cave;
+    const near = here || friendHere || (!G.inCave && Math.hypot(player.position.x - info.mouth.x, player.position.z - info.mouth.z) < set.nearRadius) || (!!partner && partner.c === "" && Math.hypot(partner.x - info.mouth.x, partner.z - info.mouth.z) < set.nearRadius);
+    if (!near) continue; // (the timer waits while nobody is near)
+    respawnClock[key] = (respawnClock[key] || 0) + dt; if (respawnClock[key] < set.intervalSec) continue;
+    let inCave = 0; for (const q of zombies) if (q.userData.site === key && q.userData.state !== "dead") inCave++;
+    if (alive >= set.maxAlive || inCave >= set.perCaveCap) { respawnClock[key] = set.intervalSec; continue; } // (full: try again as soon as one dies)
+    let spot = null;
+    for (let t = 0; t < 12 && !spot; t++) {
+      const p = randomCavePoint(cave); if (!p) break;
+      const far = (here ? Math.hypot(player.position.x - p.x, player.position.z - p.z) : Infinity) >= set.minDistFromPlayer && (friendHere ? Math.hypot(partner.x - p.x, partner.z - p.z) : Infinity) >= set.minDistFromPlayer;
+      if (far) spot = p;
+    }
+    if (!spot) continue; // (nowhere far enough from you: try again next frame)
+    respawnClock[key] = 0; const id = "r" + (++respawnSeq), kind = respawnKind(); alive++;
+    standInCave(kind, id, key, cave, spot.x, spot.z, Math.random() * 6.28);
+    sendEvt("zr", { id, key, kind, x: +spot.x.toFixed(2), z: +spot.z.toFixed(2) });
+  }
+}
 function updateZombies(dt) {
   const puppet = pairOn() && !simOwner();
   if (puppet !== zombiesPuppet) { zombiesPuppet = puppet; if (!puppet) adoptZombies(); }
   if (puppet) { updateZombiePuppets(dt); return; }
   updateZombieEvent();
   const partner = partnerPos(); // the friend (when they are in the game): the zombies go for whoever of the two is nearer
+  tickRespawn(dt);
   for (const key in insideDue) { const cave = B.sealedCave.sites[key].cave; if ((G.inCave === cave || (partner && partner.c === cave)) && spawnInside(insideDue[key]) === 0) delete insideDue[key]; } // one per frame while somebody is in that cave
   if (!zombies.length || !player) return;
   const v = G.view, now = performance.now(), sc = B.sealedCave, mult = LEVEL_SPEED[G.level] || 1, inCave = !!G.inCave;
@@ -4915,9 +4973,12 @@ function updatePartsPanel() {
     if (anchor) { const r = anchor.getBoundingClientRect(); partsPanel.style.left = Math.round(r.left) + "px"; partsPanel.style.right = "auto"; partsPanel.style.width = Math.round(r.width) + "px"; partsPanel.style.top = Math.round(r.bottom + 10) + "px"; partsPanel.style.maxHeight = Math.max(120, innerHeight - r.bottom - 90) + "px"; partsPanel.style.overflow = "hidden"; }
     }
   }
-  const items = v.items || [], found = v.foundArtifactIds || [], notes = (B.zones.text.notes[G.map] || {});
+  const items = v.items || [], found = v.foundArtifactIds || [], baseNotes = (B.zones.text.notes[G.map] || {}), cfgN = G.cfgNotes || {}, notes = {};
+  for (const id in baseNotes) notes[id] = cfgN[id] ? Object.assign({}, baseNotes[id], cfgN[id]) : baseNotes[id]; for (const id in cfgN) if (!notes[id]) notes[id] = cfgN[id]; // (the difficulty's own notes, and what it changes in the old ones)
+  const showAll = !!(G.map === "forest" && isDifficulty(G.difficulty) && DIFFICULTY_CONFIG[G.difficulty].showAllHints);
+  const gate = G.map === "forest" && isDifficulty(G.difficulty) && !!DIFFICULTY_CONFIG[G.difficulty].gateHints, gatedIds = gate ? Object.keys(cfgN).filter((id) => cfgN[id].floating && items.includes(id)).join(",") : ""; // Medium / Hard: a part is "???" until the floating note that explains it is picked up
   const collapsed = !isTouch && !!G.partsHidden;
-  const key = (collapsed ? "folded|" : "") + found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {}) + "|" + G.worldSeed + "|" + JSON.stringify(ZN.partAt || {}); // a new game (new seed / part layout) must redraw the hints
+  const key = (collapsed ? "folded|" : "") + found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {}) + "|" + gatedIds + "|" + G.worldSeed + "|" + JSON.stringify(ZN.partAt || {}); // a new game (new seed / part layout) must redraw the hints
   if (key === partsPanelKey) { partsPanel.style.display = "block"; return; } // (position above is refreshed every call)
   partsPanelKey = key;
   if (collapsed) { partsPanel.innerHTML = '<div style="font-weight:700;letter-spacing:.04em;color:#c8fa4b">📋 VEHICLE PARTS ' + found.length + "/" + B.parts.length + ' <span style="font-weight:400;opacity:.7">· press P to show</span></div>'; partsPanel.style.display = "block"; return; }
@@ -4925,12 +4986,14 @@ function updatePartsPanel() {
   B.parts.forEach((p, i) => {
     const got = found.includes("part-" + i);
     let hint = "";
-    if (!got) { if (i < 3) hint = partVagueHint(p.name) || p.hint; for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i].replace("{where}", partWhere(p.name)); } }
+    const open = !gate || Object.keys(cfgN).some((id) => cfgN[id].floating && items.includes(id) && (cfgN[id].part || []).includes(i)); // (Medium / Hard: only a floating note tells where a part is)
+    if (!got && open) { if (i < 3 || showAll) hint = partVagueHint(p.name) || (/^cave/.test(spotOfPart(ZN.partAt, p.name) || "") ? "" : (i < 3 ? p.hint : "")); for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i].replace("{where}", partWhere(p.name)); } }
     html += '<div style="opacity:' + (got ? 1 : 0.85) + '">' + (got ? '<span style="color:#7dff6b">\u2713</span> ' + partLabel(i) : '<span style="opacity:.6">\u25A1</span> ' + (hint ? partLabel(i) : "???")) + (hint ? '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">' + hint + "</div>" : "") + "</div>";
   });
   { // the lock code: the digits you have found so far (a new random code every run)
-    const slots = B.zones.text.codeSlots[G.map] || [], nd = v.noteDigits || {};
-    html += '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15)">LOCK CODE <b style="letter-spacing:.15em;color:#ffd24a">' + slots.map((id) => (nd[id] ? nd[id].digit : "?")).join(" ") + "</b></div>";
+    const nd = v.noteDigits || {}, cc = codeFor(G.map, G.difficulty);
+    const shown = cc.mode === "single" ? (nd[singleCodeNote(cc)] ? String(nd[singleCodeNote(cc)].digit).split("").join(" ") : "? ? ?") : (B.zones.text.codeSlots[G.map] || []).map((id) => (nd[id] ? nd[id].digit : "?")).join(" ");
+    html += '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15)">LOCK CODE <b style="letter-spacing:.15em;color:#ffd24a">' + shown + "</b></div>";
   }
   partsPanel.innerHTML = html; partsPanel.style.display = "block";
 }
@@ -5157,7 +5220,7 @@ function updateHud() {
     document.getElementById("playAgain").onclick = () => {
       send({ type: "reset" });
       document.querySelectorAll(".pick-btn").forEach((b) => b.classList.remove("selected"));
-      selectedMap = null; selectedLevel = null;
+      selectedMap = null; selectedLevel = DEFAULT_LEVEL; resetDifficultyPick();
       document.getElementById("begin").disabled = true;
       showScreen(COOP_ROOM ? "screen-lobby" : "screen-menu");
       document.getElementById("app").classList.remove("playing");
@@ -6402,7 +6465,7 @@ function continueRun() {
   const v = G.view; if (!v || !v.levelLocked || v.gameOver || G.spectator || loadingBusy) return;
   if (!isTouch) { try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* started by itself (a friend's lobby), not by a click: the first click on the game captures the mouse */ } }
   runWithLoader(async () => {
-    deathSoundPlayed = false; G.level = v.level;
+    deathSoundPlayed = false; G.level = v.level; G.difficulty = isDifficulty(v.difficulty) ? v.difficulty : DEFAULT_DIFFICULTY;
     await buildWorld(v.map, v.seed, v.layout, v.partAt); setMenuMode(false); resetExploration();
     G.inv = null; G.sprintingNow = false; G.vel = null; G.relYaw = 0; resetRunStats();
     document.getElementById("overlay").classList.add("hidden"); document.getElementById("app").classList.add("playing");
@@ -6464,17 +6527,16 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
   L("lobbyCopy").addEventListener("click", async () => { const link = await inviteLink(); L("lobbyLink").value = link; try { await navigator.clipboard.writeText(link); L("lobbyMsg").textContent = "Invite link copied. Send it to your friend." + (isLocal ? " (It works on the same Wi-Fi only.)" : ""); } catch { L("lobbyLink").select(); } });
   L("lobbyLeave").addEventListener("click", () => { location.href = location.pathname; });
   const lobbyPick = (sel, set) => document.querySelectorAll(sel + " .pick-btn").forEach((btn) => btn.addEventListener("click", () => { set(btn); document.querySelectorAll(sel + " .pick-btn").forEach((b) => b.classList.toggle("selected", b === btn)); }));
-  lobbyPick("#lobbyMap", (b) => { selectedMap = b.dataset.map; });
-  lobbyPick("#lobbyLevel", (b) => { selectedLevel = Number(b.dataset.level); });
+  lobbyPick("#lobbyMap", (b) => { selectedMap = b.dataset.map; syncDiffCards(); });
   L("lobbyStart").addEventListener("click", () => { if (!selectedMap || !selectedLevel || loadingBusy) return; refreshBeginState(); L("begin").click(); }); // the same start as New Game; the guest's lobby starts by itself
   let lobbyInit = false, hadSecond = false, flipped = false;
   const row = (title, sub, state, good) => '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(0,0,0,.38);border:1px solid ' + (good ? "#9fd45a" : "#5d4a2a") + '"><span><strong>' + title + '</strong><br><span style="opacity:.8;font-size:13px">' + sub + '</span></span><span style="font-weight:700;color:' + (good ? "#d9f26a" : "#c9b48a") + '">' + state + '</span></div>';
   setInterval(() => {
     if (L("screen-lobby").classList.contains("hidden")) return; // (not while the game is loading or running)
     if (!lobbyInit) { // the host starts on the Whispering Forest / Calm Shores unless they choose otherwise
-      lobbyInit = true; selectedMap = selectedMap || "forest"; selectedLevel = selectedLevel || 1;
+      lobbyInit = true; selectedMap = selectedMap || "forest"; selectedLevel = selectedLevel || DEFAULT_LEVEL;
       document.querySelectorAll("#lobbyMap .pick-btn").forEach((b) => b.classList.toggle("selected", b.dataset.map === selectedMap));
-      document.querySelectorAll("#lobbyLevel .pick-btn").forEach((b) => b.classList.toggle("selected", Number(b.dataset.level) === selectedLevel));
+      syncDiffCards(); if (COOP_ROOM) send({ type: "difficulty", value: selectedDifficulty }); // (the server only listens to the host: the joiner's lobby shows what the host has)
     }
     const v = G.view, seats = G.seats || [], me = G.you, idx = seats.indexOf(me), online = new Set(G.onlineIds || []), chars = G.chars || {}, msgEl = L("lobbyMsg"), start = L("lobbyStart");
     const who = (i) => { const id = seats[i], c = NAMES[chars[id]] || "Castaway"; return id ? { name: (nameOf(id) || "Guest").replace(/[<>&"]/g, "") + (i === 0 ? " (host)" : "") + (id === me ? " (you)" : ""), sub: c, on: online.has(id) } : null; };
@@ -6489,6 +6551,8 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
     if (idx === 1 && !flipped && chars[seats[0]] && chars[seats[0]] === chars[me]) { flipped = true; pickChar(chars[me] === "castaway" ? "castaway2" : "castaway"); send(joinMsg()); return; } // both chose the same castaway: the second player gets the other one
     const host = idx === 0, second = !!(p2 && p2.on);
     start.style.display = host ? "" : "none"; L("lobbyHost").style.display = host ? "" : "none";
+    { const ro = L("lobbyDiffRO"), d = isDifficulty(G.lobbyDifficulty) ? G.lobbyDifficulty : DEFAULT_DIFFICULTY; // the joiner sees the host's difficulty, read-only
+      ro.style.display = host ? "none" : ""; L("lobbyDiffROName").textContent = DIFFICULTY_CONFIG[d].label; L("lobbyDiffROBlurb").textContent = DIFFICULTY_CONFIG[d].blurb; }
     if (host) {
       start.disabled = !second;
       msgEl.style.color = second ? "#d9f26a" : "";
@@ -6548,7 +6612,7 @@ document.getElementById("btnRestartRun").addEventListener("click", () => {
   send({ type: "reset" });
   G.paused = false;
   document.querySelectorAll(".pick-btn").forEach((b) => b.classList.remove("selected"));
-  selectedMap = null; selectedLevel = null;
+  selectedMap = null; selectedLevel = DEFAULT_LEVEL; resetDifficultyPick();
   document.getElementById("begin").disabled = true;
   deathSoundPlayed = false;
   showScreen("screen-newgame");
@@ -6558,7 +6622,7 @@ document.getElementById("btnQuitToMenu").addEventListener("click", () => {
   send({ type: "reset" });
   G.paused = false;
   document.querySelectorAll(".pick-btn").forEach((b) => b.classList.remove("selected"));
-  selectedMap = null; selectedLevel = null;
+  selectedMap = null; selectedLevel = DEFAULT_LEVEL; resetDifficultyPick();
   document.getElementById("begin").disabled = true;
   deathSoundPlayed = false;
   showScreen("screen-menu");
@@ -6623,7 +6687,10 @@ try { // is the browser drawing with the CPU? (hardware acceleration switched of
 } catch { /* no renderer info: the frame-time watcher still lowers the graphics when needed */ }
 for (const lv of ["Low", "Medium", "High"]) document.getElementById("qual" + lv).addEventListener("click", () => polish.setQuality(lv.toLowerCase()));
 
-let selectedMap = null, selectedLevel = null, started = false, deathSoundPlayed = false;
+const DEFAULT_LEVEL = 1; // the difficulty picker is gone: every game is played on Calm Shores' rules (change this number to retune: 1 calm, 2 restless, 3 storm)
+let selectedDifficulty = DEFAULT_DIFFICULTY; // Easy / Medium / Hard (Whispering Forest only): the host's pick, sent with the new game; the picker itself comes in phase 4
+function pickDifficulty(v) { if (!isDifficulty(v)) return; selectedDifficulty = v; if (COOP_ROOM) send({ type: "difficulty", value: v }); } // (the server only listens to the host)
+let selectedMap = null, selectedLevel = DEFAULT_LEVEL, started = false, deathSoundPlayed = false;
 document.querySelectorAll("#charPick .pick-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     G.character = btn.dataset.char;
@@ -6635,16 +6702,24 @@ document.querySelectorAll("#mapPick .pick-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     selectedMap = btn.dataset.map;
     document.querySelectorAll("#mapPick .pick-btn").forEach((b) => b.classList.toggle("selected", b === btn));
-    refreshBeginState();
+    syncDiffCards(); refreshBeginState();
   });
 });
-document.querySelectorAll("#levels .pick-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    selectedLevel = parseInt(btn.dataset.level, 10);
-    document.querySelectorAll("#levels .pick-btn").forEach((b) => b.classList.toggle("selected", b === btn));
-    refreshBeginState();
-  });
-});
+// ── Easy / Medium / Hard (Whispering Forest only): the cards are made from DIFFICULTY_CONFIG (the texts live there); the Lost Civilization hides the row and is always played as before ──
+function syncDiffCards() {
+  const forest = selectedMap !== "ruins";
+  for (const id of ["diffBox", "lobbyDiffBox"]) { const el = document.getElementById(id); if (el) el.style.display = forest ? "" : "none"; }
+  for (const sel of ["#levels .pick-btn", "#lobbyLevel .pick-btn"]) document.querySelectorAll(sel).forEach((b) => b.classList.toggle("selected", b.dataset.diff === selectedDifficulty));
+  const bl = document.getElementById("lobbyDiffBlurb"); if (bl) bl.textContent = DIFFICULTY_CONFIG[selectedDifficulty].blurb;
+}
+function resetDifficultyPick() { selectedDifficulty = DEFAULT_DIFFICULTY; syncDiffCards(); }
+{
+  const lv = document.getElementById("levels"), ll = document.getElementById("lobbyLevel");
+  if (lv) lv.innerHTML = DIFFICULTIES.map((d) => '<button class="pick-btn" data-diff="' + d + '"><strong>' + DIFFICULTY_CONFIG[d].label + "</strong><span>" + DIFFICULTY_CONFIG[d].blurb + "</span></button>").join("");
+  if (ll) ll.innerHTML = DIFFICULTIES.map((d) => '<button class="pick-btn" data-diff="' + d + '"><strong>' + DIFFICULTY_CONFIG[d].label + "</strong></button>").join("");
+  for (const sel of ["#levels .pick-btn", "#lobbyLevel .pick-btn"]) document.querySelectorAll(sel).forEach((btn) => btn.addEventListener("click", () => { pickDifficulty(btn.dataset.diff); syncDiffCards(); refreshBeginState(); }));
+  syncDiffCards();
+}
 // Building the island blocks the browser for a moment, so a spinner is painted FIRST (over the menu picture, dimmed), then the world is
 // built, the shaders are compiled while the spinner is still up, and the spinner fades out once the first frames are on screen.
 // Things that would otherwise be prepared the first time they are needed (a hitch in the middle of play): every footstep / jump sound,
@@ -6706,7 +6781,7 @@ document.getElementById("begin").addEventListener("click", () => {
     deathSoundPlayed = false;
     G.level = selectedLevel;
     send({ type: "reset" });
-    send({ type: "action", action: { type: "select_level", level: selectedLevel, map: selectedMap, seed: testSeed() } });
+    send({ type: "action", action: { type: "select_level", level: selectedLevel, difficulty: selectedMap === "forest" ? selectedDifficulty : undefined, map: selectedMap, seed: testSeed() } });
     const run = await waitForNewRun(selectedMap); // the server chooses the seed and where everything is
     if (!run) throw new Error("the game server did not start a new run");
     await buildWorld(selectedMap, run.seed, run.layout, run.partAt);
@@ -6776,6 +6851,7 @@ function connect() {
       if (started && G.prevOnline && G.seats.length > 1) { if (G.online > G.prevOnline) showHint(friendName() + " joined the game"); else if (G.online < G.prevOnline) showHint("Your friend left the game"); }
       G.prevOnline = G.online; G.partner = msg.partner || null; updatePartnerBanner();
       G.ground = msg.ground || [];
+      G.lobbyDifficulty = isDifficulty(msg.difficulty) ? msg.difficulty : DEFAULT_DIFFICULTY; if (G.view && G.view.levelLocked) G.difficulty = isDifficulty(G.view.difficulty) ? G.view.difficulty : DEFAULT_DIFFICULTY;
       { const had = G.carry; G.corpses = msg.corpses || {}; G.carry = msg.carry || null; remote.syncCorpses(G.corpses, G.carry); // a fallen player's body, and who carries it (the same on both screens)
         if (G.carry && G.carry.carrier === G.you && !(had && had.carrier === G.you && had.body === G.carry.body)) onCarryStart(G.carry.ago); }
     }
@@ -7257,6 +7333,9 @@ function dbgView(v) { return DEBUG && v && G.dbg ? Object.assign({}, v, G.dbg) :
 if (DEBUG) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   window.__dbg = {
+    caveKeys: () => Object.keys(CAVE.list), floaters: () => CAVE.floaters.length, cfgNotes: () => G.cfgNotes, zsites: () => { const z = zsites(), o = {}; for (const k in z) o[k] = { out: z[k].zombies.length, inside: (z[k].inside || []).length }; return o; }, // tests: the caves built, the floating notes, the difficulty's notes, the zombie counts
+    respawn: { tick: (dt) => tickRespawn(dt), clock: () => ({ ...respawnClock }), seq: () => respawnSeq }, partsText: () => partsPanel.innerText, // tests: the Hard cave respawn and the parts list
+    difficulty: (v) => { if (v !== undefined) pickDifficulty(v); return { picked: selectedDifficulty, lobby: G.lobbyDifficulty, run: G.difficulty }; }, // tests: pick (host) and read the difficulty
     renderer, scene, composer,
     noRender(on) { if (!composer._r0) composer._r0 = composer.render.bind(composer); composer.render = on ? () => { } : composer._r0; return !!on; }, // ?debug=1 only: skip drawing so the game logic runs at full speed in headless tests
     footsteps, audioDebug: () => actx && { state: actx.state, lp: worldLP && Math.round(worldLP.frequency.value), rev: revIn && +revIn.gain.value.toFixed(3), revTone: revLP && Math.round(revLP.frequency.value), wind: windGain && +windGain.gain.value.toFixed(3), crickets: cricketGain && +cricketGain.gain.value.toFixed(3), muffle: !!G.audioMuffle, prefs: audioPrefs, buses: { sfx: masterGain.gain.value, foot: footBus.gain.value, creat: creatureBus.gain.value, music: musicBus.gain.value, out: outGain.gain.value } },

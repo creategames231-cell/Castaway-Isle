@@ -149,6 +149,7 @@ export const BALANCE = {
       reach: 4.4, dot: 0.3, staggerMs: 600, rearmGraceMs: 1200, damage: 4,
       label: "[E] Take the Warden's Bane",
       hint: "Ordinary weapons can't hurt it — find the hidden Bane blade in the Hidden cave!",
+      hintOpen: "Ordinary weapons can't hurt it — find the Bane blade at the foot of the radio tower!", // (when there is no Hidden cave: Easy)
       shrugText: "It shrugs off ordinary weapons!", tookText: "Warden's Bane — only this can hurt the Warden!", fallenText: "The Hollow Warden has fallen!",
     },
     cache: { ammo: 10, offsetMin: 9, offsetMax: 13 }, // paid through the normal pickup_ammo action

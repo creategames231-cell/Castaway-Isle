@@ -4,6 +4,7 @@
 //   shuffleZoneSlots / zoneLayoutFor   which of the island's slots every named area stands on in a given game
 // The SERVER decides the layout of a game (select_level) and sends it in the view; the client only builds what it is told.
 import { BALANCE } from "../core/balance.js";
+import { spotText } from "../core/difficulty.js";
 
 const Z = BALANCE.zones;
 const D2R = Math.PI / 180;
@@ -2546,6 +2547,23 @@ function placeLandMedkits(THREE) {
     }
   }
 }
+// Easy: the can of fuel (otherwise in the Hidden cave) stands in the back corner of a supply hut. It is the same find_fuel as the cave's can.
+function placeHutFuelCan(THREE) {
+  if (!(TL.G.map === "forest" && TL.G.difficulty === "easy")) return;
+  const hut = HS.huts[1] || HS.huts[0]; if (!hut) return;
+  const R = hutRes(), M = (m) => { R.mat.push(m); return m; }, Ge = (g) => { R.geo.push(g); return g; }, g = hut.group, can = new THREE.Group();
+  const red = M(new THREE.MeshStandardMaterial({ color: 0xb33a2a, roughness: 0.55 })), dark = M(new THREE.MeshStandardMaterial({ color: 0x2b2b2d, roughness: 0.6 })), gold = M(new THREE.MeshStandardMaterial({ color: 0xe3c13a, roughness: 0.5, metalness: 0.3 }));
+  const body = new THREE.Mesh(Ge(new THREE.BoxGeometry(0.4, 0.5, 0.18)), red); body.position.y = 0.28; body.castShadow = true; can.add(body);
+  const top = new THREE.Mesh(Ge(new THREE.BoxGeometry(0.22, 0.05, 0.19)), red); top.position.y = 0.55; can.add(top);
+  const cap = new THREE.Mesh(Ge(new THREE.CylinderGeometry(0.04, 0.04, 0.08, 8)), gold); cap.position.set(-0.1, 0.62, 0); can.add(cap);
+  const handle = new THREE.Mesh(Ge(new THREE.TorusGeometry(0.09, 0.016, 6, 10, Math.PI)), dark); handle.position.set(0.07, 0.6, 0); can.add(handle);
+  can.position.set(-HC.size.w / 2 + 0.8, 0.0, -HC.size.d / 2 + 0.8); can.rotation.y = 0.4; g.add(can); g.updateMatrixWorld(true);
+  const wp = new THREE.Vector3(0, 0.3, 0).applyMatrix4(can.matrixWorld), CT = BALANCE.caves.text;
+  const e = { mesh: can, pos: wp, taken: false, hidden: true, label: CT.fuelcan,
+    onTake: () => { TL.send({ type: "action", action: { type: "find_fuel" } }); TL.pushToast(CT.fuelcanTaken, true); TL.playTone({ freq: 300, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 600 }); } };
+  if (TL.G.view && TL.G.view.hasFuel) { e.taken = true; can.visible = false; }
+  hut.pickups.push(e); TL.ammoBoxes.push(e);
+}
 const medNote = (id) => (BALANCE.huts.medicineAt.includes(id) ? " And a medkit (G)." : ""); // the crates that also hold a medkit (BALANCE.huts.medicineAt)
 export function placeHuts() {
   resetHuts();
@@ -2575,6 +2593,7 @@ export function placeHuts() {
   }
   if (HS.huts.length) addSprayToHut(THREE, HS.huts[Math.floor(worldRand(0x5b13)() * HS.huts.length)]); // the blinding spray lies in ONE of the huts, picked at random
   placeLandMedkits(TL.THREE);
+  placeHutFuelCan(TL.THREE);
   return HS.huts.flatMap((h) => [h.pos, ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b2]) => ({ x: h.pos.x + a * 2.4, z: h.pos.z + b2 * 2.0 }))]); // keep grass / shrubs off the footprint
 }
 
@@ -3025,11 +3044,12 @@ const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
 
 // ── layout: where everything is (deterministic: same places every game) ─────────────────────────────────────
-export function layoutZones(mapId, baseH, worldSeed, layout, partAt) { // layout: { area: { a, r } } chosen by the server (zoneLayoutFor); without it the same shuffle is worked out here from the seed
+export function layoutZones(mapId, baseH, worldSeed, layout, partAt, caves) { // layout: { area: { a, r } } chosen by the server (zoneLayoutFor); without it the same shuffle is worked out here from the seed
   ZN.indoor = []; ZN.active = false; ZN.map = mapId; ZN.spots = {}; ZN.pads = []; ZN.cliffs = []; ZN.anchors = {}; ZN.found = new Set(); ZN.vehicle = null; ZN.entrances = []; ZN.gates = {}; ZN.anims = []; ZN.solids = []; ZN.river = null; ZN.lookoutTop = null; ZN.lookoutSeen = false; ZN.partAt = partAt || {};
   const S = BALANCE.map.scale, base0 = Z.maps[mapId] || Z.maps.forest;
   const defs = layout ? applyZoneLayout(base0, layout) : worldSeed && Z.shuffleAreas ? shuffleZoneSlots(base0, worldSeed, baseH, S) : base0; // no seed = the original fixed layout
   for (const [name, d] of Object.entries(defs)) {
+    if (caves && ((name === "hidden" && caves.hidden === false) || (name === "sealed" && caves.sealed === false))) continue; // Easy / Medium: this cave does not exist (no entrance, no marker, no pad)
     const a = d.a * D2R;
     let x = Math.cos(a) * d.r * S, z = Math.sin(a) * d.r * S;
     if (d.shore !== undefined) { // walk in from the sea until the ground is dry
@@ -3119,7 +3139,7 @@ export function partSpot(partName) { // world position for a vehicle part that l
 }
 export function partWhere(partName) { // "in the abandoned expedition camp": where a part is this game, for the notes
   const P = partsHere();
-  for (const k in P) if (P[k] === partName && ZN.anchors[k]) return Z.text.partWhere[k] || "somewhere out in the wild";
+  for (const k in P) if (P[k] === partName && (ZN.anchors[k] || /^cave[1-4]$/.test(k))) return Z.text.partWhere[k] || spotText(k);
   return "somewhere out in the wild";
 }
 
@@ -3315,7 +3335,8 @@ function sealedEntrance(K, P, x, z, h, outX, outZ, big, key) {
 // Six new places per island (BALANCE.zones.maps). Each one is built from primitives and has a purpose: a clue note (the parts list shows what it says),
 // supplies, a key, a gated part, or a view. Anything the player takes is saved on the server (items / hutsLooted), never given twice.
 // Gates: ZN.gates[key]() is true while that location's part is still locked. Solids: walls and doors the player cannot walk through.
-const LT = Z.text.loc, NOTES = () => (Z.text.notes[ZN.map] || Z.text.notes.forest);
+export function setConfigNotes(n) { ZN.cfgNotes = n || {}; } // the difficulty's notes: the floating ones in the caves and what it changes in the existing ones (difficulty.js notesFor)
+const LT = Z.text.loc, NOTES = () => { const base = Z.text.notes[ZN.map] || Z.text.notes.forest, cfg = ZN.cfgNotes || {}, out = {}; for (const id in base) out[id] = cfg[id] ? Object.assign({}, base[id], cfg[id]) : base[id]; for (const id in cfg) if (!out[id]) out[id] = cfg[id]; return out; };
 const hasItem = (id) => !!(TLZ.G.view && (TLZ.G.view.items || []).includes(id));
 const collect = (id) => { if (!hasItem(id)) TLZ.send({ type: "action", action: { type: "collect_item", id } }); };
 const entryAt = (s, lx, lz, ly, label, onTake) => { // an interaction spot in a location's local frame (invisible mesh + the shared pickup list)
@@ -3392,6 +3413,7 @@ function buildLumber(K, P, s) { // abandoned lumber camp: the hunter's cabin key
   for (let i = 0; i < 4; i++) cyl(g, 0.22, 0.28, 2.6 + R(), bark, -1.5 + R() * 6, 0.25, -8 + R() * 3, 0.1, R() * 6, Math.PI / 2, 7);
   box(g, 0.9, 0.7, 0.8, wood, -3.6, 0.35, 5.2, 0, 0.4, 0);
   placeGroup(g, s);
+  anchor("lumber", s, 3.4, 4.4, 1.0); // (Easy: a vehicle part can lie on the workbench)
   for (const [x, z, w, d] of [[-6, -3, 3.8, 2], [-6.6, 1.2, 3.8, 1.8], [5.5, -5, 3.8, 1.8]]) solidAt(s, x, z, w, d); // the log piles
   entryAt(s, 3.9, 4.5, 1.0, LT.keyLabel, () => { if (hasItem("key-cabin")) { TLZ.pushToast(LT.crateEmpty, true); return false; } collect("key-cabin"); TLZ.pushToast(LT.keyTaken, true); TLZ.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 700 }); return false; });
   noteEntry(s, 3.0, 4.9, 1.0, "n-lumber"); crateEntry(s, -3.6, 5.2, 0.7, "loc-lumber");

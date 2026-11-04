@@ -51,7 +51,7 @@ t("crate: partly collectible keeps its remainder and stays lootable", () => {
   assert.equal(r2.s.food, 5 + hs.food - 1); assert.deepEqual(r2.s.hutsLooted, ["hut-1"]); assert.equal(r2.s.lootLeft["hut-1"], undefined);
 });
 t("crate: completely full pack is rejected, nothing changes", () => {
-  const r = act(fresh({ food: 20, water: 20 }), { type: "hut_supplies", id: "hut-1" });
+  const r = act(fresh({ food: 20, water: 20, medkits: 10 }), { type: "hut_supplies", id: "hut-1" });
   assert.equal(r.ok, false); assert.equal(r.error, "storage full");
 });
 t("cave medkit: 10 max, a full pack leaves the medkit in the cave", () => {
@@ -137,7 +137,7 @@ t("UC: only the server's creditUc adds UC, and a receipt counts once; credit_uc 
 });
 t("shop: buy_item charges UC, adds the goods, and the server refuses what cannot be bought", () => {
   assert.equal(act(fresh({ uc: 1000 }), { type: "buy_item", itemId: "nope" }).error, "unknown item");
-  for (const id of ["food", "water", "wood"]) assert.equal(act(fresh({ uc: 1000 }), { type: "buy_item", itemId: id }).error, "unknown item"); // not sold any more
+  for (const id of ["food", "wood"]) assert.equal(act(fresh({ uc: 1000 }), { type: "buy_item", itemId: id }).error, "unknown item"); // not sold (water is: 5 for 10 UC)
   assert.equal(act(fresh({ uc: 5 }), { type: "buy_item", itemId: "medkit" }).error, "Not enough UC");
   let r = act(fresh({ uc: 100, medkits: 0 }), { type: "buy_item", itemId: "medkit" });
   assert.equal(r.s.medkits, 1); assert.equal(r.s.uc, 75);
@@ -163,8 +163,10 @@ t("areas stay fixed, parts are shuffled per game and differ between games", () =
   }
 });
 t("select_level stores partAt, and a restored game gets its remaining parts re-hidden", () => {
-  const s = applyAction(fresh(), "p", { type: "select_level", level: 1, map: "forest" });
-  assert.deepEqual(Object.keys(s.partAt).sort(), B.zones.movableParts.forest.areas.slice().sort());
+  const f = applyAction(fresh(), "p", { type: "select_level", level: 1, map: "forest" }); // the Whispering Forest has a fixed layout per difficulty (Hard by default): never re-hidden
+  assert.equal(f.partAt._d, "hard"); assert.deepEqual(rerollParts(f).partAt, f.partAt);
+  const s = applyAction(fresh(), "p", { type: "select_level", level: 1, map: "ruins" }); // the Lost Civilization still shuffles
+  assert.deepEqual(Object.keys(s.partAt).sort(), B.zones.movableParts.ruins.areas.slice().sort());
   let moved = 0; for (let i = 0; i < 20; i++) if (JSON.stringify(rerollParts(s).partAt) !== JSON.stringify(s.partAt)) moved++;
   assert.ok(moved >= 10);
   assert.deepEqual(rerollParts(fresh()).partAt, {}); // a game that has not started is left alone

@@ -11,7 +11,7 @@ import { makeKit } from "/js/world/terrain.js";
 
 const CV = BALANCE.caves;
 const BOAT = () => !!(TL && TL.G && BALANCE.vehicle.boatMaps.includes(TL.G.map)); // the Lost Civilization builds a boat: the can is a can of pitch there
-export const CAVE = { water: [], list: {}, current: null, groups: [], res: { geo: [], mat: [] }, anchors: {}, lamps: {}, busy: false, ret: null, mapId: "forest", door: null, debris: [], dust: null };
+export const CAVE = { water: [], list: {}, current: null, groups: [], res: { geo: [], mat: [] }, anchors: {}, lamps: {}, busy: false, ret: null, mapId: "forest", door: null, debris: [], dust: null, floaters: [], partMap: null, notes: {} };
 let TL = null, spot = null, spotTarget = null, fadeEl = null, nextDrip = 0, nextRumble = 0, lampLights = [];
 
 export function initCaves(ctx) {
@@ -51,7 +51,7 @@ function planCave1(R) {
   return { g, H: 3.4, style: "rock", entrance: { c: [2, 12], dir: [1, 0] }, marks: [
     { t: "lamp", c: [5, 12] }, { t: "glyph", c: [9, 12] }, { t: "wood", c: [10, 13], id: "c1-wood" }, { t: "pool", c: [12, 13] }, { t: "lamp", c: [14, 9] },
     { t: "shroom", c: [13, 3] }, { t: "shroom", c: [16, 5] }, { t: "glyph", c: [14, 8] }, { t: "note", c: [24, 17], note: "cave1" }, { t: "lamp", c: [23, 15] },
-    { t: "glyph", c: [23, 14] }, { t: "crate", c: [27, 21], id: "cave1-crate" }, { t: "medkit", c: [26, 20], id: "c1-med" }, { t: "fuelcan", c: [27, 20] }, { t: "glyph", c: [27, 19] },
+    { t: "glyph", c: [23, 14] }, { t: "part", c: [25, 17] }, { t: "fnote", c: [13, 11], id: "n-hidden-parts" }, { t: "crate", c: [27, 21], id: "cave1-crate" }, { t: "medkit", c: [26, 20], id: "c1-med" }, { t: "fuelcan", c: [27, 20] }, { t: "glyph", c: [27, 19] },
   ] };
 }
 function planCave2(R) {
@@ -97,7 +97,7 @@ function planCave4(R) {
     { t: "lamp", c: [5, 15] }, { t: "skel", c: [8, 16] }, { t: "ammo", c: [10, 13], id: "c4-ammo1" }, { t: "skel", c: [11, 17] }, { t: "tent", c: [13, 13] }, { t: "equip", c: [14, 16] }, { t: "medkit", c: [13, 17], id: "c4-med1" },
     { t: "lamp", c: [19, 14] }, { t: "skel", c: [18, 15] }, { t: "lamp", c: [25, 11] }, { t: "skel", c: [26, 15] }, { t: "equip", c: [30, 15] }, { t: "skel", c: [31, 12] }, { t: "glyph", c: [24, 10] },
     { t: "lamp", c: [26, 24] }, { t: "note", c: [24, 27], note: "cave4" }, { t: "pack", c: [26, 27], id: "c4-pack1" }, { t: "ammo", c: [28, 27], id: "c4-ammo2" }, { t: "medkit", c: [29, 26], id: "c4-med2" }, { t: "crate", c: [28, 24], id: "c4-crate" }, { t: "pack", c: [25, 25], id: "c4-pack2" },
-    { t: "lamp", c: [35, 8] }, { t: "pool", c: [38, 7] }, { t: "shroom", c: [39, 5] }, { t: "flaregun", c: [37, 5], id: "c4-flares" }, { t: "skel", c: [36, 8] },
+    { t: "lamp", c: [35, 8] }, { t: "pool", c: [38, 7] }, { t: "shroom", c: [39, 5] }, { t: "flaregun", c: [37, 5], id: "c4-flares" }, { t: "skel", c: [36, 8] }, { t: "part", c: [28, 13] }, { t: "fnote", c: [12, 14], id: "n-sealed-parts" },
   ] };
 }
 const PLANS = { cave1: planCave1, cave2: planCave2, cave3: planCave3, cave4: planCave4 };
@@ -567,7 +567,15 @@ function buildProps(K, def, mapId, R) {
       for (let i = 0; i < 7; i++) rock(g, 0.2 + R() * 0.35, K.mat(0x76716a, 1), (R() - 0.5) * 2, 0.15, (R() - 0.5) * 2, 1, 0.7, 1, R() * 6); box(g, 0.5, 2.2, 0.5, K.mat(0x827d70, 1), 1.1, 0.4, 0.4, 1.3, 0.4, 0.1); root.add(g);
     } else if (mk.t === "door") { // the stone door at the end of the ancient hall: the Hollow Warden is sealed behind it
       buildDoor(K, def, mk, p, R, root);
-    } else if (mk.t === "fuel" || mk.t === "starter") { CAVE.anchors[def.key] = new THREE.Vector3(p.x, 0.05, p.z); }
+    } else if (mk.t === "fuel" || mk.t === "starter" || mk.t === "part") { CAVE.anchors[def.key] = new THREE.Vector3(p.x, 0.05, p.z);
+    } else if (mk.t === "fnote") { // a floating note (Easy has none, Medium one in the Hidden cave, Hard one in the Hidden and one in the Sealed cave): it bobs, turns slowly and glows; reading it fills in the parts list
+      const cn = CAVE.notes[mk.id]; if (!cn || !cn.floating) continue;
+      const fg = new THREE.Group(); fg.position.set(p.x, 1.25, p.z);
+      plane(fg, 0.36, 0.26, K.basic(0xf2e8c8, { side: THREE.DoubleSide }), 0, 0, 0, 0, 0, 0.12);
+      const glow = new THREE.Mesh(K.geo("fn-glow", () => new THREE.SphereGeometry(0.34, 10, 8)), K.basic(0xffe9a8, { transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending })); glow.raycast = () => {}; fg.add(glow);
+      root.add(fg); CAVE.floaters.push({ g: fg, y0: 1.25, ph: R() * 6.28 });
+      addEntry({ mesh: fg, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.floatNote || "[E] Read the glowing note", onTake: () => { if (TL.readNote) TL.readNote(mk.id); return false; } });
+    }
   }
   buildDecor(K, def, mapId, R, root);
   if (mapId === "forest") buildForestLife(K, def, root);
@@ -594,7 +602,7 @@ export function resetCaves() {
   for (const g of CAVE.groups) if (g.removeFromParent) g.removeFromParent();
   CAVE.door = null; CAVE.debris.length = 0; CAVE.dust = null; CAVE.water = [];
   CAVE.groups.length = 0; for (const g of CAVE.res.geo) g.dispose(); for (const m of CAVE.res.mat) m.dispose();
-  CAVE.res.geo.length = 0; CAVE.res.mat.length = 0; CAVE.list = {}; CAVE.anchors = {}; CAVE.lamps = {}; CAVE.current = null; CAVE.busy = false; CAVE.ret = null;
+  CAVE.floaters = []; CAVE.res.geo.length = 0; CAVE.res.mat.length = 0; CAVE.list = {}; CAVE.anchors = {}; CAVE.lamps = {}; CAVE.current = null; CAVE.busy = false; CAVE.ret = null;
   if (spot) spot.intensity = 0;
   for (const l of lampLights) l.intensity = 0;
 }
@@ -631,11 +639,14 @@ function carvePrison(def) { // the Warden's cell behind the stone door: a short 
   rect(g, x0, y - 1, x0 + 2, y + 1); rect(g, x0 + 3, y - 4, x0 + 8, y + 4);
   def.prison = { x0, y, edgeX: def.ox + x0 * CV.cell };
 }
-export function buildCaves(mapId) {
+export function setCavePartMap(m) { CAVE.partMap = m || null; } // { cave1: "Wheel", ... } for a difficulty's layout; null = the original (BALANCE.caves.parts)
+export function buildCaves(mapId, caves, notes) {
+  CAVE.notes = notes || {}; // caves: { sealed, hidden } false = that cave is not built this game (Easy / Medium, difficulty.js)
   resetCaves(); CAVE.mapId = mapId;
   const THREE = TL.THREE, K = makeKit(THREE, CAVE.res); let idx = 0;
   for (const key of Object.keys(PLANS)) {
     if (key === "cave4" && !BALANCE.zones.maps[mapId].sealed) continue; // the sealed cave exists on the Whispering Forest only
+    if (caves && ((key === "cave1" && caves.hidden === false) || (key === "cave4" && caves.sealed === false))) continue; // not part of this difficulty
     const R = mkRand(900 + idx * 31 + (mapId === "ruins" ? 7 : 0)), def = Object.assign({ key, ox: CV.origin.x + idx * CV.origin.gap, oz: CV.origin.z }, PLANS[key](R));
     finalizePlan(def); if (key === "cave3") carvePrison(def); CAVE.list[key] = def;
     for (const m of buildMesh(THREE, def, mapId)) { TL.scene.add(m); CAVE.groups.push(m); }
@@ -645,7 +656,12 @@ export function buildCaves(mapId) {
 export function cavePoint(key, planCell) { // world position of a cell of a cave plan (the zombies inside the Hidden cave stand on these)
   const def = CAVE.list[key]; if (!def) return null; const k = CV.scale, p = cellPos(def, snapFloor(def, [planCell[0] * k + (k >> 1), planCell[1] * k + (k >> 1)])); return { x: p.x, z: p.z };
 }
-export function cavePartSpot(partName) { for (const k in CV.parts) if (CV.parts[k] === partName && CAVE.anchors[k]) return CAVE.anchors[k]; return null; }
+export function randomCavePoint(key, rnd = Math.random) { // a random walkable spot of a cave (a zombie that comes back stands here); null when that cave is not built
+  const def = CAVE.list[key]; if (!def) return null;
+  for (let t = 0; t < 60; t++) { const i = 2 + Math.floor(rnd() * (def.g.w - 4)), j = 2 + Math.floor(rnd() * (def.g.h - 4)); if (def.g.c[j * def.g.w + i] === 1) { const p = cellPos(def, [i, j]); return { x: p.x, z: p.z }; } }
+  return null;
+}
+export function cavePartSpot(partName) { const M = CAVE.partMap || CV.parts; for (const k in M) if (M[k] === partName && CAVE.anchors[k]) return CAVE.anchors[k]; return null; }
 
 // ── collision, camera, map ──────────────────────────────────────────────────────────────────────────────────
 const cellAt = (def, x, z) => { const i = Math.floor((x - def.ox) / CV.cell), j = Math.floor((z - def.oz) / CV.cell); return i >= 0 && j >= 0 && i < def.g.w && j < def.g.h ? def.g.c[j * def.g.w + i] === 1 : false; };
@@ -717,6 +733,7 @@ export function toggleFlashlight() {
 export function updateCaves(dt) {
   if (!TL || !spot) return;
   updateDoor(dt); updateDust(dt); updateForestWater(dt);
+  if (CAVE.floaters.length) { const tt = performance.now() / 1000; for (const f of CAVE.floaters) { f.g.position.y = f.y0 + Math.sin(tt * 1.6 + f.ph) * 0.08; f.g.rotation.y += dt * 0.6; } } // the floating notes bob and turn
   const G = TL.G, pl = TL.player, on = !!(G.hasFlashlight && G.flashOn && pl && G.view && !G.view.gameOver);
   spot.intensity += ((on ? CV.flash.intensity : 0) - spot.intensity) * Math.min(1, dt * 12);
   if (pl && spot.intensity > 0.5) {

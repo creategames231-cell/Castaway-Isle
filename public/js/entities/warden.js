@@ -464,13 +464,19 @@ function baneInCave(slot = 0) { // → { x, z, mark } or null when this map has 
   const p = cavePoint(BANE_SPOT.cave, slot ? BANE_SPOT.cell2 : BANE_SPOT.cell), en = ZN.entrances.find((e) => e.key === BANE_SPOT.entrance);
   return p && en ? { x: p.x, z: p.z, mark: { x: en.x + en.outX * 3, z: en.z + en.outZ * 3 } } : null; // (mark: where the map points once the hunt has started: the mouth of that cave)
 }
+// Easy has no Hidden cave: the Bane lies at the foot of the radio tower (the notes say so), a few steps to the side of the pad; a second one for the second player.
+function baneByTower(slot) {
+  const s = ZN.spots && ZN.spots.tower; if (!s) return null;
+  const k = slot ? -1 : 1, x = s.x - s.iz * 5.5 * k, z = s.z + s.ix * 5.5 * k;
+  return C.islandHeight(x, z) < W.territory.minLandHeight ? null : { x, z };
+}
 function spawnBane() {
   S.baneTried = true;
   spawnBaneAt(0);
-  if (S.bane && S.bane.inCave && C.G.seats && C.G.seats.length > 1 && !C.G.spectator) { const first = S.bane; spawnBaneAt(1); S.bane2 = S.bane; S.bane = first; } // two players: two Banes in the Hidden cave
+  if (S.bane && C.G.seats && C.G.seats.length > 1 && !C.G.spectator) { const first = S.bane; spawnBaneAt(1); S.bane2 = S.bane; S.bane = first; } // two players: two Banes in the Hidden cave
 }
 function spawnBaneAt(slot) {
-  const cave = baneInCave(slot), site = cave || findBaneSite(); if (!site) return;
+  const cave = baneInCave(slot), site = cave || baneByTower(slot) || findBaneSite(); if (!site) return;
   const R = buildBane(C.THREE), h = cave ? 0 : C.islandHeight(site.x, site.z);
   R.group.position.set(site.x, h, site.z); C.scene.add(R.group);
   if (cave) { const bm = R.group.userData.pickupBeam; bm.scale.y = 0.4; bm.position.y = 1.4; R.group.visible = false; } // (a shorter beam under the cave roof; it is drawn only while you are in that cave)
@@ -539,7 +545,7 @@ function startHunt() { // from now on it chases the player anywhere on land; the
   if (S.hunting || !W.hunt.enabled) return;
   S.hunting = true; revealBane();
   if (!S.huntToasted) { S.huntToasted = true; C.pushToast(W.huntText, true); }
-  if (!C.G.hasBane && !S.baneHinted) { S.baneHinted = true; C.pushToast(W.bane.hint, true); }
+  if (!C.G.hasBane && !S.baneHinted) { S.baneHinted = true; C.pushToast(S.bane && !S.bane.inCave && W.bane.hintOpen ? W.bane.hintOpen : W.bane.hint, true); }
 }
 
 // ── placement: one territory on the far side of the island, near the exit / relics, never on water or inside a shelter ring ──

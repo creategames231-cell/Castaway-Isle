@@ -491,9 +491,9 @@
       .menu-bg #screen-newgame .pick-btn.selected { border-color:#ffc437; background:linear-gradient(180deg, rgba(70,50,18,.95) 0%, rgba(30,22,10,.95) 100%); box-shadow:0 0 0 1px rgba(255,214,130,.45) inset, 0 0 18px rgba(255,180,60,.4); }
       .menu-bg #screen-newgame .pick-btn.selected::after { content:"\2713"; position:absolute; top:7px; right:8px; width:20px; height:20px; border-radius:50%; background:linear-gradient(180deg, #ffe38a, #e79a14); color:#2a1604; font:800 13px/20px sans-serif; text-align:center; }
       .menu-bg #screen-newgame #levels .pick-btn strong::before { content:"\25CF\25CF\25CF"; display:block; font-size:9px; letter-spacing:3px; margin-bottom:2px; }
-      .menu-bg #screen-newgame #levels .pick-btn[data-level="1"] strong::before { color:#7ad06a; text-shadow:0 0 6px rgba(122,208,106,.6); }
-      .menu-bg #screen-newgame #levels .pick-btn[data-level="2"] strong::before { color:#ffb347; text-shadow:0 0 6px rgba(255,179,71,.6); }
-      .menu-bg #screen-newgame #levels .pick-btn[data-level="3"] strong::before { color:#ff5a4a; text-shadow:0 0 6px rgba(255,90,74,.6); }
+      .menu-bg #screen-newgame #levels .pick-btn[data-diff="easy"] strong::before { color:#7ad06a; text-shadow:0 0 6px rgba(122,208,106,.6); }
+      .menu-bg #screen-newgame #levels .pick-btn[data-diff="medium"] strong::before { color:#ffb347; text-shadow:0 0 6px rgba(255,179,71,.6); }
+      .menu-bg #screen-newgame #levels .pick-btn[data-diff="hard"] strong::before { color:#ff5a4a; text-shadow:0 0 6px rgba(255,90,74,.6); }
       .menu-bg #screen-newgame .row { align-items:center; justify-content:center; gap:14px; margin-top:12px; }
       .menu-bg #screen-newgame #backFromNewGame, .menu-bg #screen-newgame #begin { position:relative; isolation:isolate; border:0; border-radius:0; height:48px; font:700 20px/1 "Cormorant Garamond", Georgia, serif; letter-spacing:.02em; cursor:pointer; transition:filter .15s ease, transform .15s ease; }
       .menu-bg #screen-newgame #backFromNewGame { padding:0 34px; color:#f4ead2; background:#a77c33; clip-path:polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%); }
@@ -796,11 +796,9 @@
             <button class="pick-btn" data-map="forest"><strong>🌲 Whispering Forest</strong><span>Dense woodland, hidden groves, and something watching from the trees at night.</span></button>
             <button class="pick-btn" data-map="ruins"><strong>🏛 Lost Civilization</strong><span>A crumbling terraced city, its parts scattered among broken pillars and vine-choked stone.</span></button>
           </div>
-          <h2>Choose your difficulty</h2>
-          <div id="levels">
-            <button class="pick-btn" data-level="1"><strong>Calm Shores</strong><span>Gentle creatures. Storms take their time to build.</span></button>
-            <button class="pick-btn" data-level="2"><strong>Restless Isle</strong><span>Tougher nights, storms roll in sooner and hit harder.</span></button>
-            <button class="pick-btn" data-level="3"><strong>Storm's Fury</strong><span>Punishing storms and relentless creatures. Escape is still possible, but only the toughest make it.</span></button>
+          <div id="diffBox">
+            <h2>Choose your difficulty</h2>
+            <div id="levels"></div>
           </div>
           <div class="row">
             <button class="menu-btn" id="backFromNewGame">Back</button>
@@ -830,11 +828,11 @@
           <div class="row" id="lobbyInvite" style="gap:8px;flex-wrap:nowrap;width:min(520px,92vw)"><input id="lobbyLink" readonly style="flex:1;min-width:0;padding:10px 12px;font:600 14px ui-monospace,Consolas,monospace;color:#fff;background:rgba(0,0,0,.45);border:1px solid #9a7430;border-radius:10px;outline:none"><button class="menu-btn" id="lobbyCopy">Copy invite link</button></div>
           <div id="lobbyNameBox" style="display:flex;flex-direction:column;align-items:center;gap:6px"><div style="opacity:.9">Enter your name</div><input id="lobbyName" class="nameInput" maxlength="16" placeholder="Your name (or leave empty to play as a guest)" autocomplete="off" spellcheck="false" style="width:min(320px,86vw);padding:10px 14px;font:700 18px system-ui,sans-serif;text-align:center;border-radius:12px;border:2px solid #9fd45a;background:rgba(0,0,0,.45);color:#fff"></div>
           <div id="lobbyPlayers" style="display:flex;flex-direction:column;gap:8px;width:min(440px,92vw)"></div>
+          <div id="lobbyDiffRO" style="display:none;max-width:min(440px,92vw);text-align:center"><div>Difficulty <b id="lobbyDiffROName" style="color:#ffd24a"></b></div><div id="lobbyDiffROBlurb" style="font-size:14px;opacity:.85"></div></div>
           <div id="lobbyHost" style="display:flex;flex-direction:column;align-items:center;gap:6px">
             <h2 style="margin:6px 0 0">Island</h2>
             <div id="lobbyMap" style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px"><button class="pick-btn" data-map="forest"><strong>🌲 Whispering Forest</strong></button><button class="pick-btn" data-map="ruins"><strong>🏛 Lost Civilization</strong></button></div>
-            <h2 style="margin:6px 0 0">Difficulty</h2>
-            <div id="lobbyLevel" style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px"><button class="pick-btn" data-level="1"><strong>Calm Shores</strong></button><button class="pick-btn" data-level="2"><strong>Restless Isle</strong></button><button class="pick-btn" data-level="3"><strong>Storm's Fury</strong></button></div>
+            <div id="lobbyDiffBox" style="display:flex;flex-direction:column;align-items:center;gap:6px"><h2 style="margin:6px 0 0">Difficulty</h2><div id="lobbyLevel" style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px"></div><div id="lobbyDiffBlurb" style="max-width:min(440px,92vw);font-size:14px;opacity:.85;text-align:center"></div></div>
           </div>
           <div id="lobbyMsg" style="min-height:1.6em;font-weight:700"></div>
           <div class="row"><button class="menu-btn primary" id="lobbyStart" disabled>Start game</button><button class="menu-btn" id="lobbyLeave">Leave game</button></div>
@@ -848,7 +846,6 @@
                 <li><strong>Repair the vehicle and drive off the island</strong> &mdash; a boat on Whispering Forest, a car on Lost Civilization. You need <strong>all 8 parts + a can of fuel</strong>. Go to the broken vehicle on the beach (marked from the start), press <kbd>E</kbd> (or <kbd>B</kbd>) to build it, then <kbd>E</kbd> again to get in. Hold <kbd>W</kbd> to drive down the causeway, steer with <kbd>A</kbd> / <kbd>D</kbd> and <strong>smash through the stone wall</strong> at full speed. Beyond it lies safe land: you have escaped.</li>
                 <li>Survive the nights while you search: gather wood, food and water, build shelters before dark and storms.</li>
                 <li>Something sealed in the <strong>Ancient cave</strong> will get out. See <em>The Hollow Warden</em> below.</li>
-                <li><strong>Storm's Fury</strong> (hardest) has constant storms and relentless creatures. Escape works the same way.</li>
               </ul>
             </section>
             <section>
