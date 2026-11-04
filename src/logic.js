@@ -9,7 +9,7 @@ const TOTAL_DAYS = 7;
 const RESOURCES = ["wood", "food", "water"];
 const GATHER_AMOUNT = { wood: 4, food: 3, water: 3 };
 const GATHER_STAMINA_COST = 12;
-const SHELTER_WOOD_COST = 18;
+export const SHELTER_WOOD_COST = 10;
 const RESTORE = { food: 28, water: 32 };
 const CONSUME_COST = { food: 3, water: 8 };
 const SPEAR_WOOD_COST = 15;
@@ -513,7 +513,7 @@ export function applyAction(state, playerId, action) {
   if (action.type === "hut_supplies") { // a supply hut's crate: one-off food + water
     const p = takeLoot(s, action);
     if (!p.rest) s.hutsLooted = [...(s.hutsLooted || []), action.id];
-    s.message = p.rest ? "Your pack is full: you took what fits and left the rest." : p.grant.medicine ? "Found food, water and a medkit (press G to heal)." : "Found food and water in a hut.";
+    s.message = p.rest ? "Your pack is full: you took what fits and left the rest." : /^med-/.test(action.id) ? "Medkit found (press G to heal)." : p.grant.medicine ? "Found food, water and a medkit (press G to heal)." : "Found food and water in a hut.";
     return s;
   }
   if (action.type === "find_fuel") {
@@ -639,6 +639,51 @@ export const PERSONAL_KEYS = [
 const PERSONAL_SET = new Set(PERSONAL_KEYS);
 export const isPersonalKey = (k) => PERSONAL_SET.has(k);
 export function freshPersonal() { const f = setup(["_"]), out = {}; for (const k of PERSONAL_KEYS) out[k] = f[k]; return out; } // a survivor who has just washed ashore
+// ── two players: giving things to each other ─────────────────────────────────────────────────────────────────────
+// Pure: takes the giver's and the receiver's flat states, returns the new pair (or an error text). The server (server.js) checks that both are alive, near each other and in the same place.
+const SHARE_RES = { wood: "wood", food: "food", water: "water", medkit: "medicine", ammo: null, shells: null }; // item → backpack limit name (null: no limit)
+const SHARE_WEAPON = { gun: "hasGun", spear: "hasSpear", shotgun: "hasShotgun" };
+export const SHARE_ITEMS = [...Object.keys(SHARE_RES), ...Object.keys(SHARE_WEAPON)];
+export function giveItem(from, to, item, qty) { // → { error } | { from, to, text, toText }
+  if (typeof item !== "string" || !SHARE_ITEMS.includes(item)) return { error: "cannot give that" };
+  if (Object.hasOwn(SHARE_WEAPON, item)) {
+    const k = SHARE_WEAPON[item];
+    if (!from[k]) return { error: "you do not have that" };
+    if (to[k]) return { error: "your friend already has one" };
+    if (weaponsHeld(to) >= weaponCapOf(to)) return { error: "your friend's hands are full" };
+    const nm = { gun: "flare gun", spear: "spear", shotgun: "shotgun" }[item], f = { ...from, [k]: false }, t = { ...to, [k]: true };
+    if (item === "gun") t.gunAmmoGiven = true;
+    f.message = "You gave your " + nm + " to your friend."; t.message = "Your friend gave you a " + nm + ".";
+    return { from: f, to: t };
+  }
+  if (!Number.isInteger(qty) || qty < 1 || qty > 999) return { error: "bad amount" };
+  const key = item === "medkit" ? "medkits" : item, res = SHARE_RES[item], have = Math.max(0, Math.floor(Number(from[key]) || 0));
+  if (have <= 0) return { error: "you have none to give" };
+  let n = Math.min(qty, have);
+  if (res) n = Math.min(n, roomFor(to, res));
+  if (n <= 0) return { error: "your friend's pack is full" };
+  const nm = { wood: "wood", food: "food", water: "water", medkit: "medkit(s)", ammo: "flares", shells: "shells" }[item];
+  return { from: { ...from, [key]: have - n, message: "You gave " + n + " " + nm + " to your friend." }, to: { ...to, [key]: Math.max(0, Math.floor(Number(to[key]) || 0)) + n, message: "Your friend gave you " + n + " " + nm + "." } };
+}
+// Dropping on the ground and picking up again (server.js keeps the items lying about): the same items as giving.
+export function takeFromPack(s, item, qty) { // → { error } | { state, n }
+  if (typeof item !== "string" || !SHARE_ITEMS.includes(item)) return { error: "cannot drop that" };
+  if (Object.hasOwn(SHARE_WEAPON, item)) { const k = SHARE_WEAPON[item]; return s[k] ? { state: { ...s, [k]: false }, n: 1 } : { error: "you do not have that" }; }
+  if (!Number.isInteger(qty) || qty < 1 || qty > 999) return { error: "bad amount" };
+  const key = item === "medkit" ? "medkits" : item, have = Math.max(0, Math.floor(Number(s[key]) || 0)), n = Math.min(qty, have);
+  return n > 0 ? { state: { ...s, [key]: have - n }, n } : { error: "you have none to drop" };
+}
+export function addToPack(s, item, qty) { // → { error } | { state, n } (n can be less than qty when the pack has no room for it all)
+  if (typeof item !== "string" || !SHARE_ITEMS.includes(item)) return { error: "unknown item" };
+  if (Object.hasOwn(SHARE_WEAPON, item)) {
+    const k = SHARE_WEAPON[item]; if (s[k]) return { error: "you already have one" }; if (weaponsHeld(s) >= weaponCapOf(s)) return { error: "your hands are full" };
+    return { state: { ...s, [k]: true, ...(item === "gun" ? { gunAmmoGiven: true } : {}) }, n: 1 };
+  }
+  const key = item === "medkit" ? "medkits" : item, res = SHARE_RES[item]; let n = Math.max(0, Math.floor(qty) || 0);
+  if (res) n = Math.min(n, roomFor(s, res));
+  return n > 0 ? { state: { ...s, [key]: Math.max(0, Math.floor(Number(s[key]) || 0)) + n }, n } : { error: "your pack is full" };
+}
+export const ITEM_NAMES = { wood: "wood", food: "food", water: "water", medkit: "medkit(s)", ammo: "flares", shells: "shells", gun: "flare gun", spear: "spear", shotgun: "shotgun" };
 export function personalOf(state) { const out = {}; for (const k of PERSONAL_KEYS) if (k in state) out[k] = state[k]; return out; }
 export function mergePersonal(state, slice) { return { ...state, ...slice }; }
 

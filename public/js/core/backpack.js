@@ -46,6 +46,7 @@ export function upgradeCostOf(state) { const n = nextLevelOf(state); return n ==
 // its remainder in state.lootLeft[id]. Unknown / uncapped kinds (ammo, notes) return null: they are not limited.
 export function lootContents(state, action) {
   const left = (state.lootLeft || {})[action.id];
+  if (action.type === "hut_supplies" && /^med-[0-9]{1,2}$/.test(action.id)) return left || { medicine: 1 }; // a medkit lying on the land
   if (action.type === "hut_supplies") return left || { food: B.huts.supplies.food, water: B.huts.supplies.water, ...(B.huts.medicineAt.includes(action.id) ? { medicine: B.huts.medicine } : {}) };
   if (action.type === "cave_loot") {
     if (action.kind === "medkit") return { medicine: 1 };

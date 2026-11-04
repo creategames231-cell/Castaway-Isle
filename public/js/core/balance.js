@@ -314,7 +314,7 @@ export const BALANCE = {
       gates: { forest: { 6: "opened-cabin", 7: "solved-station" }, ruins: { 7: "solved-library" } }, // the server refuses a part until its gate item exists (part index -> item)
       loc: {
         noteLabel: "[E] Read the note", noteSaved: "Note saved. It is listed under Parts.",
-        crate: "[E] Search the crate", crateTaken: "You found food and water.", crateEmpty: "Nothing else here.",
+        crate: "[E] Search the crate", crateTaken: "You found food and water.", crateEmpty: "Nothing else here.", waterfallWater: "[E] Collect water from the waterfall", waterfallExhausted: "Too exhausted — rest a moment",
         keyLabel: "[E] Search the toolbox", keyTaken: "A heavy iron key! Probably for the hunter's cabin.",
         cabinLocked: "[E] Locked door (needs a key)", cabinUnlock: "[E] Unlock the door", cabinNeedKey: "The door is locked. You need a key.", cabinOpened: "The key turns. The door swings open.",
         codeLabel: "[E] Keypad (3 digits)", codeTitle: "Enter the code", codeWrong: "Wrong code.", codeRight: "Click. The locker opens.", codeSolvedLabel: "The locker is open.",
@@ -471,7 +471,9 @@ export const BALANCE = {
     // Health does not come back by itself, so medkits are also found on the land: the crates (server action hut_supplies) with these ids hold `medicine` medkit(s) on top of their food and water.
     // hut-1 / hut-3 are the two supply huts; loc-* are the crates and dig spots of the landmarks (each island has some of them).
     medicineAt: ["hut-1", "hut-3", "loc-lumber", "loc-cabin", "loc-waterfall", "loc-quarry", "loc-caravan"], medicine: 1,
+    landMedkits: { one: 18, two: 28 }, // loose medkits lying on the land (ids med-0, med-1, ...): more when two play
     text: {
+      medLabel: "[E] Take the medkit", medTaken: "Medkit found. Press G to heal.",
       stormEnter: "A storm shelter — stay inside and storms can't hurt you.", supplyEnter: "A supply hut — someone left a crate here.", cacheEnter: "An abandoned cache hut.",
       stormSafe: "The walls hold — the storm can't reach you in here.",
       supplyLabel: "[E] Open the supply crate (food, water + a medkit)", supplyTaken: "You found food and water!",

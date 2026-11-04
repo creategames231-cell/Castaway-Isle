@@ -1812,15 +1812,17 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   const foodFactory = isRuins ? createVineCluster : createBush;
   const waterFactory = isRuins ? createFountain : createWaterMarker;
   const CNT = (n) => Math.round(n * MAP_S * Math.sqrt(MAP_S / (B.map.baseScales[mapId] || MAP_S))); // object counts grow a little faster than the island's width (the bigger islands keep most of their density)
-  for (let i = 0; i < CNT(isRuins ? 34 : 46); i++) {
+  const WOODY = G.seats && G.seats.length > 1 ? 1.5 : 1; // two players burn wood twice as fast: more trees to gather from, everywhere on the island
+  for (let i = 0; i < Math.round(CNT(isRuins ? 70 : 90) * WOODY); i++) {
     const before = nodes.length;
     placeNode("wood", 5 * MAP_S, 70 * MAP_S, woodFactory);
-    // Whispering Forest: only a few living trees give wood (the rest stay as scenery); the main wood comes from fallen logs
-    if (!isRuins && i >= CNT(4) && nodes.length > before) decor.push(nodes.pop().mesh);
+    void before; // (every tree and every fallen log can be gathered: no wood that only looks like wood)
   }
   for (let i = 0; i < CNT(isRuins ? 24 : 28); i++) placeNode("food", 4 * MAP_S, 62 * MAP_S, foodFactory);
   for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + 0.4, r = 55 * MAP_S;
+    let a = (i / 4) * Math.PI * 2 + 0.4, r = 55 * MAP_S;
+    // a pond must never sit under a landmark (the hidden cave used to bury one): slide it round the island until it is clear of every area
+    for (let k = 0; k < 60 && zoneBlocked(Math.cos(a) * r, Math.sin(a) * r); k++) a += 0.06;
     const x = Math.cos(a) * r, z = Math.sin(a) * r, h = Math.max(islandHeight(x, z), 0);
     const mesh = waterFactory(); mesh.position.set(x, h + 0.05, z);
     scene.add(mesh); nodes.push({ mesh, type: "water", pos: new THREE.Vector3(x, h, z) });
@@ -1835,7 +1837,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
     for (let i = 0; i < CNT(13); i++) placeDecor(6 * MAP_S, 65 * MAP_S, createStatue);
     for (let i = 0; i < CNT(20); i++) placeDecor(5 * MAP_S, 68 * MAP_S, createWallChunk);
   } else {
-    for (let i = 0; i < CNT(36); i++) placeDecor(5 * MAP_S, 70 * MAP_S, createTreeReal);
+    for (let i = 0; i < CNT(36); i++) placeNode("wood", 5 * MAP_S, 70 * MAP_S, createTreeReal); // (these used to be scenery only: now they give wood too)
   }
   await stage("scenery");
   const sectorOffset = rnd() * Math.PI * 2; // the five parts sit in five different directions, from near the start (battery) to far away (starter)
@@ -2518,7 +2520,7 @@ function updateInteraction() {
   const promptEl = document.getElementById("prompt");
   if (G.view && G.view.gameOver) { promptEl.style.display = "none"; return; }
   if (G.view && G.view.dead) { promptEl.style.display = "none"; return; }
-  if (G.nearCorpse && !G.climb && !G.lookout) { promptEl.textContent = isTouch ? "Tap E to Carry Teammate" : "Press E to Carry Teammate"; promptEl.style.display = "block"; return; }
+  if (G.nearCorpse && !G.climb && !G.lookout) { promptEl.textContent = isTouch ? "Tap E (or the body button) to Carry Teammate" : "Press E or X to Carry Teammate"; promptEl.style.display = "block"; return; }
   if (G.climb) { promptEl.style.display = "none"; return; }
   if (G.lookout) { promptEl.textContent = isTouch ? "Tap E to climb down" : B.zones.text.lookoutDown; promptEl.style.display = "block"; return; } // on top of the watchtower: the pickup list is out of reach
   if (G.nearArtifact) {
@@ -2540,7 +2542,7 @@ function updateInteraction() {
     promptEl.textContent = "[E] " + label + (nd.type === "wood" ? " (" + nd.charges + " left) \u00b7 wood " + ((G.view && G.view.wood) || 0) + "/" + SHELTER_WOOD : "") + (G.view && roomFor(G.view, nd.type) <= 0 ? " \u00b7 pack full" : "");
     promptEl.style.display = "block";
   } else if (G.nearCampSpot && G.view) {
-    promptEl.textContent = "[B] Build Shelter Here (wood " + (G.view.wood || 0) + "/" + SHELTER_WOOD + ")";
+    promptEl.textContent = "[B] Build Shelter Here (wood " + pooledWood(G.view) + "/" + SHELTER_WOOD + (pooledWood(G.view) > (G.view.wood || 0) ? ", with your friend's" : "") + ")";
     promptEl.style.display = "block";
   } else if (G.nearBoatSpot && G.view) {
     const found = G.view.artifactsFound, total = G.view.artifactsTotal;
@@ -3489,7 +3491,7 @@ function drawBigMap() {
     const cs = W / Math.max(def.g.w, def.g.h), sc = cs / B.caves.cell; ctx.fillStyle = "rgba(214,190,150,0.55)";
     for (let j = 0; j < def.g.h; j++) for (let i = 0; i < def.g.w; i++) if (def.g.c[j * def.g.w + i] && !(def.prison && def.door && !def.door.broken && i >= def.prison.x0)) ctx.fillRect(i * cs, j * cs, cs + 0.6, cs + 0.6); // (the Warden's cell stays off the map until its door breaks)
     for (const e of ammoBoxes) if (e.caveKey === def.key && e.isExit) { const ex = (e.pos.x - def.ox) * sc, ez = (e.pos.z - def.oz) * sc; drawIcon(ctx, "zone", ex, ez, 9); mapLabel(ctx, "Exit", ex, ez + 11); }
-    { const f = friendOnMap(); if (f) { const fx = (f.x - def.ox) * sc, fz = (f.z - def.oz) * sc; drawIcon(ctx, "friend", fx, fz, 8); mapLabel(ctx, friendName(), fx, fz + 10, "#bfeaff"); } }
+    { const f = friendOnMap(); if (f) { const fx = (f.x - def.ox) * sc, fz = (f.z - def.oz) * sc; drawIcon(ctx, f.fallen ? "body" : "friend", fx, fz, 8); mapLabel(ctx, friendName() + (f.fallen ? " (fallen)" : ""), fx, fz + 10, f.fallen ? "#ff9a9a" : "#bfeaff"); } }
     arrow((px - def.ox) * sc, (pz - def.oz) * sc); mapLabel(ctx, caveName(), W / 2, 8); return;
   }
   if (!bigTerrain) buildBigTerrain();
@@ -3507,7 +3509,7 @@ function drawBigMap() {
   for (const sp of campSpots) if (built.includes(sp.id)) drawIcon(ctx, "shelter", tx(sp.pos.x), tz(sp.pos.z), 8);
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "torch") { drawIcon(ctx, "torch", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Torch", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffd9a0"); }
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "spray") { drawIcon(ctx, "spray", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Spray", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffb0a8"); }
-  { const f = friendOnMap(); if (f) { drawIcon(ctx, f.inCave ? "friendCave" : "friend", tx(f.x), tz(f.z), 9); mapLabel(ctx, (f.inCave ? friendName() + " (in a cave)" : friendName()) + (G.partner ? "  ♥" + G.partner.health : ""), tx(f.x), tz(f.z) + 11, "#bfeaff"); } }
+  { const f = friendOnMap(); if (f) { drawIcon(ctx, f.fallen ? "body" : f.inCave ? "friendCave" : "friend", tx(f.x), tz(f.z), 9); mapLabel(ctx, f.fallen ? friendName() + " (fallen" + (f.inCave ? ", in a cave" : "") + ")" : (f.inCave ? friendName() + " (in a cave)" : friendName()) + (G.partner ? "  ♥" + G.partner.health : ""), tx(f.x), tz(f.z) + 11, f.fallen ? "#ff9a9a" : "#bfeaff"); } }
   arrow(tx(px), tz(pz));
 }
 function toggleBigMap(force) {
@@ -4134,24 +4136,38 @@ function packTotals(v) { // what the header shows: everything counted against th
   for (const it of PACK_ITEMS) { if (!it.res) continue; used += Math.max(0, Math.floor(Number(v[it.key]) || 0)); const c = capacityOf(v, it.res); if (c === Infinity) inf = true; else cap += c; }
   return { used, cap, inf };
 }
+const SHARE_IDS = ["food", "water", "medkit", "wood", "ammo", "shells"]; // what can be handed to the friend (the weapons are in packGear)
+function friendNear() { // co-op: the friend is alive and close enough to hand things over (the server allows a little more)
+  if (!pairOn() || !player || !G.partner || G.partner.dead || (G.view && G.view.dead)) return false;
+  const f = remote.partner(); return !!f && (f.c || "") === (G.inCave || "") && Math.hypot(f.x - player.position.x, f.z - player.position.z) <= 10;
+}
+const pooledWood = (v) => (v.wood || 0) + (friendNear() ? (G.partner.wood || 0) : 0); // wood for a shelter: mine plus the friend's, when they stand next to me
 function renderPack(v, force) {
-  const sig = [v.backpackLevel, v.food, v.water, v.wood, v.stone, v.medkits, v.ammo, v.shells, v.hasGun, v.hasShotgun, v.hasSpear, v.hasBane, v.hasTorch, v.hasFlashlight, v.hasShovel, v.hasBreaker, G.weapon, G.holstered, G.flashOn, G.torchStowed, packSel].join("|");
+  const sig = [v.backpackLevel, v.food, v.water, v.wood, v.stone, v.medkits, v.ammo, v.shells, v.hasGun, v.hasShotgun, v.hasSpear, v.hasBane, v.hasTorch, v.hasFlashlight, v.hasShovel, v.hasBreaker, G.weapon, G.holstered, G.flashOn, G.torchStowed, packSel, friendNear(), JSON.stringify(G.giveQty || {})].join("|");
   if (!force && sig === packSig) return;
   packSig = sig; packActs = {};
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const detail = (id, desc, use) => { // what opens under the row / card you tapped: the description and its Use button
+  const near = friendNear();
+  const giveHtml = (item, n, weapon) => { // co-op: put it on the ground where you stand, for anybody (the friend) to pick up; how many: the − / + buttons
+    if (!pairOn() || !item || n <= 0) return "";
+    const q = weapon ? 1 : Math.max(1, Math.min(n, G.giveQty && G.giveQty[item] || 1));
+    const step = weapon ? "" : '<div class="pk-step"><button type="button" class="pk-sb" data-gstep="' + item + ':-1" aria-label="Less">−</button><b>' + q + '</b><button type="button" class="pk-sb" data-gstep="' + item + ':1" aria-label="More">+</button><button type="button" class="pk-sb pk-max" data-gstep="' + item + ':max">Max</button></div>';
+    const what = weapon ? "" : " " + q;
+    return step + '<div class="pk-btns"><button type="button" class="pk-btn" data-dropitem="' + item + ":" + q + '">Drop' + what + "</button></div>";
+  };
+  const detail = (id, desc, use, give) => { // what opens under the row / card you tapped: the description and its Use button
     let btn = ""; if (use) { packActs[id] = use.fn; btn = '<div class="pk-btns"><button type="button" class="pk-btn" data-use="' + id + '">' + esc(use.label) + (use.hint && !isTouch ? " <small>" + esc(use.hint) + "</small>" : "") + "</button></div>"; }
-    return '<div class="pk-detail"><p>' + esc(desc) + "</p>" + btn + "</div>";
+    return '<div class="pk-detail"><p>' + esc(desc) + "</p>" + btn + (give || "") + "</div>";
   };
   const t = packTotals(v);
   const rows = PACK_ITEMS.map((it) => {
     const id = "i:" + it.id, n = Math.max(0, Math.floor(Number(v[it.key]) || 0)), cap = it.res ? capacityOf(v, it.res) : Infinity, inf = cap === Infinity, sel = packSel === id;
-    return '<div class="pk-item' + (sel ? " sel" : "") + (n <= 0 ? " empty" : "") + (!inf && n >= cap ? " full" : "") + '"><button type="button" class="pk-row" data-sel="' + id + '"><span class="pk-tile">' + it.icon + '</span><span class="pk-meta"><span class="pk-nm">' + esc(it.name) + '</span><span class="pk-bar"><span style="width:' + (inf ? Math.min(100, n) : Math.min(100, n / cap * 100)) + '%"></span></span></span><span class="pk-q">' + n + "<i>" + (inf ? "" : "/" + cap) + "</i></span></button>" + (sel ? detail(id, it.desc, it.use && n > 0 ? it.use : null) : "") + "</div>";
+    return '<div class="pk-item' + (sel ? " sel" : "") + (n <= 0 ? " empty" : "") + (!inf && n >= cap ? " full" : "") + '"><button type="button" class="pk-row" data-sel="' + id + '"><span class="pk-tile">' + it.icon + '</span><span class="pk-meta"><span class="pk-nm">' + esc(it.name) + '</span><span class="pk-bar"><span style="width:' + (inf ? Math.min(100, n) : Math.min(100, n / cap * 100)) + '%"></span></span></span><span class="pk-q">' + n + "<i>" + (inf ? "" : "/" + cap) + "</i></span></button>" + (sel ? detail(id, it.desc, it.use && n > 0 ? it.use : null, giveHtml(SHARE_IDS.includes(it.id) ? it.id : "", n, false)) : "") + "</div>";
   }).join("");
   const gear = packGear(v);
   const cards = gear.length ? gear.map((g) => {
     const id = "g:" + g.id, sel = packSel === id;
-    return '<div class="pk-item pk-gearitem' + (sel ? " sel" : "") + (g.tag === "Equipped" || g.tag === "In hand" || g.tag === "On" ? " eq" : "") + '"><button type="button" class="pk-row" data-sel="' + id + '"><span class="pk-tile">' + g.icon + '</span><span class="pk-meta"><span class="pk-nm">' + esc(g.name) + '</span>' + (g.tag ? '<span class="pk-tag">' + esc(g.tag) + "</span>" : "") + "</span></button>" + (sel ? detail(id, g.desc, g.use) : "") + "</div>";
+    return '<div class="pk-item pk-gearitem' + (sel ? " sel" : "") + (g.tag === "Equipped" || g.tag === "In hand" || g.tag === "On" ? " eq" : "") + '"><button type="button" class="pk-row" data-sel="' + id + '"><span class="pk-tile">' + g.icon + '</span><span class="pk-meta"><span class="pk-nm">' + esc(g.name) + '</span>' + (g.tag ? '<span class="pk-tag">' + esc(g.tag) + "</span>" : "") + "</span></button>" + (sel ? detail(id, g.desc, g.use, giveHtml(["gun", "spear", "shotgun"].includes(g.id) ? g.id : "", 1, true)) : "") + "</div>";
   }).join("") : '<div class="pk-none">Nothing equipped yet. Find a weapon or a light.</div>';
   const actions = isTouch ? '<div class="pk-footbar">' + PACK_ACTIONS.map((a) => '<button type="button" class="pk-act" data-act="' + a.id + '"><span>' + a.icon + "</span>" + a.name + "</button>").join("") + "</div>" : ""; // phones: the less used actions sit in a bar at the bottom, always in reach, not on the game screen
   packEl.innerHTML = '<div class="pk-box"><div class="pk-head"><h3>BACKPACK</h3><span class="pk-level">' + (nextLevelOf(v) === null ? "Unlimited Backpack" : "Survival Pack") + '</span><span class="pk-cap"><b>' + t.used + "</b> / " + (t.inf ? "&infin;" : t.cap) + '</span><button type="button" class="pk-x" data-close="1" aria-label="Close">✕</button></div>' +
@@ -4169,6 +4185,12 @@ packEl.addEventListener("click", (e) => {
   if (b.dataset.close) return togglePack(false);
   if (b.dataset.act) { const a = PACK_ACTIONS.find((x) => x.id === b.dataset.act); togglePack(false); if (a) a.fn(); return; } // an action closes the backpack, then does it
   if (b.dataset.sel !== undefined) { packSel = packSel === b.dataset.sel ? "" : b.dataset.sel; renderPack(G.view, true); return; } // tap a row: it opens (a second tap closes it) and shows what it does
+  if (b.dataset.gstep) { // the − / + / Max next to "Give"
+    const [item, how] = b.dataset.gstep.split(":"), v = G.view, key = item === "medkit" ? "medkits" : item, have = Math.max(1, Math.floor(Number(v && v[key]) || 1)), cur = (G.giveQty && G.giveQty[item]) || 1;
+    (G.giveQty || (G.giveQty = {}))[item] = how === "max" ? have : Math.max(1, Math.min(have, cur + +how)); renderPack(v, true); return;
+  }
+  if (b.dataset.dropitem) { const [item, q] = b.dataset.dropitem.split(":"); G.lastShareAt = performance.now(); send({ type: "action", action: { type: "drop_item", item, qty: +q } }); playTone({ freq: 360, type: "triangle", duration: 0.12, gain: 0.2, slideTo: 220 }); return; }
+  if (b.dataset.give) { const [item, q] = b.dataset.give.split(":"); if (!friendNear()) { showHint("Stand next to your friend first"); sfxDenied(); return; } send({ type: "action", action: { type: "give_item", item, qty: +q } }); sfxPickup(); return; }
   if (b.dataset.use !== undefined) { const fn = packActs[b.dataset.use]; if (fn) fn(); renderPack(G.view, true); } // the Use button; the counts redraw from the server view as they change
 });
 { const pb = document.getElementById("packBtn"); if (pb) pb.addEventListener("click", (e) => { e.stopPropagation(); togglePack(); }); }
@@ -4377,7 +4399,7 @@ function updateFear(dt) {
 // Client-side only: derives progress from the server view plus a few latched flags,
 // so the authoritative game logic (src/logic.js) is untouched.
 const TUT_KEY = "castaway.tutorial";
-const SHELTER_WOOD = 18, EAT_NEED = 3, DRINK_NEED = 8;
+const SHELTER_WOOD = 10, EAT_NEED = 3, DRINK_NEED = 8;
 function loadTutorialPref() { try { return localStorage.getItem(TUT_KEY) !== "off"; } catch { return true; } }
 function saveTutorialPref(on) { try { localStorage.setItem(TUT_KEY, on ? "on" : "off"); } catch { /* storage unavailable */ } }
 const T = { enabled: loadTutorialPref(), active: false, gotWood: false, drank: false, ate: false, doneAt: 0, scanAt: 0, sig: "" };
@@ -5236,7 +5258,7 @@ function updateExploreHint() {
   if (!exHintShown) { exploreHintEl.style.display = "block"; exHintShown = true; }
 }
 
-const MARK = { friend: "#4cc9ff", spray: "#ff6a5a", torch: "#ffb13d", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
+const MARK = { friend: "#4cc9ff", body: "#ff4d4d", spray: "#ff6a5a", torch: "#ffb13d", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
 function drawIcon(ctx, kind, x, y, s) {
   if (kind === "hint") { // a faint "?" (the unfound spade is somewhere close)
     ctx.fillStyle = MARK.hint; ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = 2.5; ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -5254,6 +5276,8 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.moveTo(x, y - s); ctx.lineTo(x + s, y + s * 0.8); ctx.lineTo(x - s, y + s * 0.8);
   } else if (kind === "friend") { // the other player: a cyan dot (monsters are red, you are the green arrow)
     ctx.arc(x, y, s * 0.9, 0, Math.PI * 2);
+  } else if (kind === "body") { // the fallen teammate waiting to be carried: a red cross
+    const t = s * 0.38; ctx.moveTo(x - t, y - s); ctx.lineTo(x + t, y - s); ctx.lineTo(x + t, y - t); ctx.lineTo(x + s, y - t); ctx.lineTo(x + s, y + t); ctx.lineTo(x + t, y + t); ctx.lineTo(x + t, y + s); ctx.lineTo(x - t, y + s); ctx.lineTo(x - t, y + t); ctx.lineTo(x - s, y + t); ctx.lineTo(x - s, y - t); ctx.lineTo(x - t, y - t);
   } else if (kind === "friendCave") { // the other player is inside a cave: an arch at its entrance
     ctx.moveTo(x - s, y + s); ctx.lineTo(x - s, y - s * 0.1); ctx.quadraticCurveTo(x - s, y - s * 1.25, x, y - s * 1.25); ctx.quadraticCurveTo(x + s, y - s * 1.25, x + s, y - s * 0.1); ctx.lineTo(x + s, y + s);
   } else if (kind === "spray") { // the blinding spray can lying in one of the huts: a round dot with a cap
@@ -5273,6 +5297,13 @@ function drawIcon(ctx, kind, x, y, s) {
 }
 const CAVE_ENTRANCE = { cave1: "hidden", cave4: "sealed", cave2: "cliffs", cave3: "cliffs" }; // which cave entrance on the island leads to each cave
 function friendOnMap() { // → { x, z, inCave } in the coordinates of the map you are looking at, or null when there is nothing to show (no friend, or they are in a cave you cannot see into)
+  if (G.corpses) for (const id in G.corpses) { // the fallen teammate lies where they fell until somebody carries them: show that spot (in a cave: only inside that cave, on the island: at its entrance)
+    if (id === G.you || (G.carry && G.carry.body === id)) continue;
+    const b = G.corpses[id], bc = b.c || "";
+    if (G.inCave) return bc === G.inCave ? { x: b.x, z: b.z, inCave: true, fallen: true } : null;
+    if (!bc) return { x: b.x, z: b.z, inCave: false, fallen: true };
+    const en = ZN.entrances.find((e) => e.key === CAVE_ENTRANCE[bc]); return en ? { x: en.x, z: en.z, inCave: true, fallen: true } : null;
+  }
   const f = remote.partner(); if (!f) return null;
   if (G.inCave) return f.c === G.inCave ? { x: f.x, z: f.z, inCave: true } : null; // underground: only a friend in the very same cave
   if (!f.c) return { x: f.x, z: f.z, inCave: false };
@@ -5330,7 +5361,7 @@ function drawCompass() {
     ctx.strokeText(zoneName(k), zx + 14, 21); ctx.fillText(zoneName(k), zx + 14, 21); ctx.textAlign = "center";
   }
   for (const p of EX.foundParts) icon("part", p.x, p.z, false);
-  { const f = friendOnMap(); if (f) { const fx = compassX(bearingOf(f.x - px, f.z - pz), heading, true); if (fx !== null) { drawIcon(ctx, f.inCave ? "friendCave" : "friend", fx, 15, 10); ctx.font = "bold 15px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#bfeaff"; ctx.strokeText(friendName(), fx + 13, 21); ctx.fillText(friendName(), fx + 13, 21); ctx.textAlign = "center"; } } }
+  { const f = friendOnMap(); if (f) { const fx = compassX(bearingOf(f.x - px, f.z - pz), heading, true); if (fx !== null) { drawIcon(ctx, f.fallen ? "body" : f.inCave ? "friendCave" : "friend", fx, 15, 10); ctx.font = "bold 15px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#bfeaff"; ctx.strokeText(friendName(), fx + 13, 21); ctx.fillText(friendName(), fx + 13, 21); ctx.textAlign = "center"; } } }
   if (gunPickup && !(v && v.hasGun)) icon("gun", gunPickup.pos.x, gunPickup.pos.z, false);
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && !(ab.inCave && !ab.markAt)) {
     icon(ab.mapKind || "ammo", ab.markAt ? ab.markAt.x : ab.pos.x, ab.markAt ? ab.markAt.z : ab.pos.z, false); // (markAt: a pickup inside a cave is shown at the mouth of that cave)
@@ -5387,8 +5418,8 @@ function updateMinimap() {
       }
     }
   }
-  if (G.inCave) { drawCaveMap(ctx, px, pz, scale, 80, 80, plot); { const f = friendOnMap(); if (f) plot("friend", f.x, f.z, 5.5, true, friendName()); } } else {
-    { const f = friendOnMap(); if (f) plot(f.inCave ? "friendCave" : "friend", f.x, f.z, 5.5, true, friendName()); }
+  if (G.inCave) { drawCaveMap(ctx, px, pz, scale, 80, 80, plot); { const f = friendOnMap(); if (f) plot(f.fallen ? "body" : "friend", f.x, f.z, 5.5, true, friendName()); } } else {
+    { const f = friendOnMap(); if (f) plot(f.fallen ? "body" : f.inCave ? "friendCave" : "friend", f.x, f.z, 5.5, true, friendName()); }
     for (const n of nodes) if (n.type === "water") plot("water", n.pos.x, n.pos.z, 5, true); // all ponds always shown (was: only discovered ones, EX.knownWater)
     const builtIds = (G.view && G.view.shelters) || [];
     for (const spot of campSpots) {
@@ -5456,6 +5487,30 @@ function syncPickups() { // the server's lists of what is already taken (shared 
   const sig = gone.length + ":" + ammoBoxes.length; if (sig === pickSig) return; pickSig = sig;
   for (const ab of ammoBoxes) if (!ab.taken && ab.id && !ab.carryKey && gone.includes(ab.id)) { ab.taken = true; softHide(ab.mesh); if (G.nearAmmo === ab) G.nearAmmo = null; }
 }
+// ── things lying on the ground (co-op): the server keeps the list (G.ground); each one is a small coloured case with a glow, and E picks it up ──
+const GROUND_DEF = { wood: ["wood", 0x8a5a2b], food: ["food", 0xd9483b], water: ["water", 0x3aa7e8], medkit: ["medkit", 0xe9e6dc], ammo: ["flares", 0xff8a2b], shells: ["shells", 0xc9a227], gun: ["flare gun", 0x6b7078], spear: ["spear", 0xb59a72], shotgun: ["shotgun", 0x4a4f55] };
+const groundShown = new Map(); // server id -> { entry, mesh, qty }
+let groundSig = "", groundGeo = null;
+function syncGround() {
+  const list = pairOn() ? (G.ground || []) : [];
+  const sig = list.map((g) => g.id + ":" + g.qty).join(",") + "|" + ammoBoxes.length; if (sig === groundSig) return; groundSig = sig;
+  const want = new Set(list.map((g) => g.id));
+  for (const [id, s] of groundShown) { if (want.has(id) && ammoBoxes.includes(s.entry)) continue; const i = ammoBoxes.indexOf(s.entry); if (i !== -1) ammoBoxes.splice(i, 1); scene.remove(s.mesh); groundShown.delete(id); if (G.nearAmmo === s.entry) G.nearAmmo = null; }
+  if (!groundGeo) groundGeo = { box: new THREE.BoxGeometry(0.42, 0.26, 0.34), glow: new THREE.SphereGeometry(0.4, 10, 8), mats: {} };
+  for (const g of list) {
+    const def = GROUND_DEF[g.item]; if (!def) continue;
+    const old = groundShown.get(g.id);
+    if (old) { old.entry.pos.set(old.entry.pos.x, old.entry.pos.y, old.entry.pos.z); old.qty = g.qty; continue; }
+    const mm = groundGeo.mats[g.item] || (groundGeo.mats[g.item] = { box: new THREE.MeshStandardMaterial({ color: def[1], roughness: 0.7 }), glow: new THREE.MeshBasicMaterial({ color: def[1], transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }) });
+    const y = g.c ? g.y : islandHeight(g.x, g.z), mesh = new THREE.Group(); mesh.position.set(g.x, y, g.z); mesh.rotation.y = (g.x * 7.3 + g.z * 3.1) % 6.28;
+    const box = new THREE.Mesh(groundGeo.box, mm.box); box.position.y = 0.15; box.castShadow = true; mesh.add(box);
+    const glow = new THREE.Mesh(groundGeo.glow, mm.glow); glow.position.y = 0.3; glow.raycast = () => {}; mesh.add(glow);
+    scene.add(mesh);
+    const s = { mesh, qty: g.qty, entry: null };
+    s.entry = { mesh, pos: new THREE.Vector3(g.x, y + 0.2, g.z), taken: false, hidden: true, label: () => "[E] Pick up " + (s.qty > 1 ? s.qty + " " : "") + def[0], onTake: () => { G.lastShareAt = performance.now(); send({ type: "action", action: { type: "pickup_item", id: g.id } }); return false; } };
+    ammoBoxes.push(s.entry); groundShown.set(g.id, s);
+  }
+}
 const pickKey = (ab) => ab.id || ("p" + Math.round(ab.pos.x * 10) + "_" + Math.round(ab.pos.z * 10));
 function takeAmmoItem(ab) {
   if (ab.onTake && ab.onTake() === false) return;
@@ -5510,6 +5565,10 @@ function triggerInteract() {
   }
 }
 // ── carrying a fallen teammate (co-op) ── the server decides (carry_body / drop_body), both screens draw the body from its state (remote-players.js)
+function triggerCarryKey() { // X (or the body button on a phone): pick the fallen teammate up when close, put them down wherever you stand (E does it too, unless a pickup or door is closer)
+  if (!pairOn() || G.climb || G.seized || G.lookout || (G.view && G.view.dead)) return;
+  if (G.carry && G.carry.carrier === G.you) dropBody(); else if (G.nearCorpse) carryBody();
+}
 function carryBody() { const now = performance.now(); if (now - (G.carrySentAt || 0) < 800) return; G.carrySentAt = now; send({ type: "action", action: { type: "carry_body" } }); }
 function dropBody() { const now = performance.now(); if (now - (G.carrySentAt || 0) < 800) return; G.carrySentAt = now; send({ type: "action", action: { type: "drop_body" } }); }
 function onCarryStart(ago) { // the server says I now carry my teammate: the lift (bend down, stand up with the body) happens now
@@ -5531,13 +5590,16 @@ function stepCarryLift(dt) { // I am bending down to lift my teammate: I stay pu
 const deadBanner = document.createElement("div"); // "You fell..." for the fallen player, "Carrying ..." for the carrier
 deadBanner.style.cssText = "position:absolute;left:50%;bottom:12%;transform:translateX(-50%);z-index:20;pointer-events:none;display:none;padding:8px 18px;border-radius:12px;background:rgba(10,8,6,.72);border:1px solid rgba(255,255,255,.18);color:#f4efe2;font:700 15px system-ui,sans-serif;text-align:center;max-width:90vw";
 document.getElementById("app").appendChild(deadBanner);
+var btnCarry = document.getElementById("btnCarry");
+if (btnCarry) btnCarry.addEventListener("touchstart", (e) => { e.preventDefault(); triggerCarryKey(); });
 function updateDeadBanner() {
   const v = G.view; let text = "";
   if (v && !v.gameOver && !G.menuMode && pairOn()) {
     if (v.dead) text = G.carry && G.carry.body === G.you ? "You fell. " + friendName() + " is carrying you." : "You fell. " + friendName() + " can come and carry you. The game goes on.";
-    else if (G.carry && G.carry.carrier === G.you) text = "Carrying " + friendName() + (isTouch ? " · tap E to put them down" : " · press E to put them down");
+    else if (G.carry && G.carry.carrier === G.you) text = "Carrying " + friendName() + (isTouch ? " · tap the body button to put them down" : " · press X to put them down");
   }
   if (deadBanner.textContent !== text) deadBanner.textContent = text;
+  if (btnCarry) { const show = !!(v && !v.dead && pairOn() && ((G.carry && G.carry.carrier === G.you) || G.nearCorpse)); if (btnCarry.classList.contains("hidden") === show) btnCarry.classList.toggle("hidden", !show); btnCarry.textContent = G.carry && G.carry.carrier === G.you ? "⬇" : "⬆"; }
   const want = text ? "block" : "none"; if (deadBanner.style.display !== want) deadBanner.style.display = want;
 }
 function triggerEat() {
@@ -5558,7 +5620,7 @@ function triggerDrink() {
 }
 function triggerBuild() {
   if (G.nearCampSpot) {
-    const wood = G.view ? G.view.wood : 0;
+    const wood = G.view ? pooledWood(G.view) : 0;
     if (wood < SHELTER_WOOD) { showHint("Need " + SHELTER_WOOD + " wood to build a shelter (" + wood + "/" + SHELTER_WOOD + ")"); sfxDenied(); return; }
     send({ type: "action", action: { type: "build_shelter", spotId: G.nearCampSpot.id } });
     pickupFx(G.nearCampSpot.pos.x, G.nearCampSpot.pos.y, G.nearCampSpot.pos.z, FX_COLORS.build);
@@ -6214,6 +6276,7 @@ window.addEventListener("keydown", (e) => {
   G.keys[e.key.toLowerCase()] = true;
   if (e.key === "Shift") G.sprint = true;
   if (e.key.toLowerCase() === "e") triggerInteract();
+  if (e.key.toLowerCase() === "x" && !e.repeat) triggerCarryKey();
   if (e.key === "1") triggerEat();
   if (e.key === "2") triggerDrink();
   if (e.key.toLowerCase() === "b") triggerBuild();
@@ -6712,6 +6775,7 @@ function connect() {
       G.seats = Array.isArray(msg.seats) ? msg.seats : []; G.you = msg.you; G.online = msg.connected || 0; G.chars = msg.chars || {}; G.names = msg.names || {}; G.onlineIds = msg.onlineIds || [];
       if (started && G.prevOnline && G.seats.length > 1) { if (G.online > G.prevOnline) showHint(friendName() + " joined the game"); else if (G.online < G.prevOnline) showHint("Your friend left the game"); }
       G.prevOnline = G.online; G.partner = msg.partner || null; updatePartnerBanner();
+      G.ground = msg.ground || [];
       { const had = G.carry; G.corpses = msg.corpses || {}; G.carry = msg.carry || null; remote.syncCorpses(G.corpses, G.carry); // a fallen player's body, and who carries it (the same on both screens)
         if (G.carry && G.carry.carrier === G.you && !(had && had.carrier === G.you && had.body === G.carry.body)) onCarryStart(G.carry.ago); }
     }
@@ -6724,6 +6788,9 @@ function connect() {
     else if (msg.type === "peer_left") remote.onLeft(msg.id);
     else if (msg.type === "error" && msg.error === "bad token") { // this id belongs to somebody else here (the saved token is gone or wrong): start over as a new player
       try { localStorage.removeItem("hf:game:playerId"); } catch { /* none */ } roomToken(null); send(joinMsg());
+    }
+    else if (msg.type === "error" && performance.now() - (G.lastShareAt || -1e9) < 2000) { // a drop / pick-up the server refused: say why (an old server does not know the action at all)
+      showHint(msg.error === "unknown action type" ? "The game server is out of date: close it and start it again" : "Could not do that: " + msg.error); sfxDenied(); console.warn("game error:", msg.error);
     }
     else if (msg.type === "error") { G.lastError = { error: msg.error, at: performance.now() }; if (pairOn() && (msg.error === "already taken" || msg.error === "already looted")) { showHint("Your friend already took this"); syncNodes(); } console.warn("game error:", msg.error); }
   });
@@ -6750,7 +6817,7 @@ function sendPos(now) {
   G.hadBreaker = !!G.hasBreaker;
   const hammer = !!G.hasBreaker && (now2 < gear.breakUntil || now2 < (G.hammerShowUntil || 0));
   const gb = v ? (v.hasGun ? 1 : 0) | (v.hasSpear ? 2 : 0) | (G.hasBane ? 4 : 0) | (G.hasTorch ? 8 : 0) | (G.hasFlashlight ? 16 : 0) | (v.hasShotgun ? 32 : 0) : 0, hb = hammer ? 4 : gear.shown === "gun" ? 1 : gear.shown === "spear" ? 2 : gear.shown === "bane" ? 3 : gear.shown === "shotgun" ? 5 : 0;
-  if (pairOn()) { syncNodes(); syncPickups(); if (now2 - (G.nmAt || 0) > 4000) { G.nmAt = now2; sendEvt("nm", { n: G.myName || "" }); } } // (and our own name, now and then: the friend may have joined a moment ago)
+  syncGround(); if (pairOn()) { syncNodes(); syncPickups(); if (now2 - (G.nmAt || 0) > 4000) { G.nmAt = now2; sendEvt("nm", { n: G.myName || "" }); } } // (and our own name, now and then: the friend may have joined a moment ago)
   const act = G.hasBreaker && now2 < gear.breakUntil ? 5 : now2 < (G.actUntil || 0) ? G.actK | 0 : G.carry && G.carry.carrier === G.you ? 6 : 0; // 6: carrying a fallen teammate // 5: really swinging the hammer at the stones (holding it is not a swing)
   send({ type: "pos", act, g: gb, h: hb, t: G.hasTorch ? (G.torchStowed ? 1 : 2) : 0, f: G.flashOn ? 1 : 0, tp: jumped ? 1 : 0, x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +player.rotation.y.toFixed(3), sp: +Math.min(sp, 20).toFixed(2), a, ch: attachedCharacterKey || G.character || "castaway", c: G.inCave || "" });
 }

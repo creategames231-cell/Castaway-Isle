@@ -80,7 +80,7 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
   // the carrier's own position, yaw and speed every frame, so it cannot shake or slide), and is laid down again when the carrier puts it down (PUT_SECS). Nothing here is simulated: a pose is
   // a blend between bone rotations worked out once when the body is built.
   const FALL_SECS = 1.1, LIFT_SECS = 1.15, PUT_SECS = 0.9;
-  const CARRY = { x: 0.12, y: 0.95, z: -0.22, yaw: 0.55, up: 0.28, roll: 0.12 }; // where the body lies on the carrier, in fractions of the body's height: sideways, up, forward; turned from the carrier's facing; head raised; rolled onto the carrier's side
+  const CARRY = { x: 0.04, y: 1.03, z: 0.03, yaw: 0, tilt: 0.2 }; // a fireman's carry: the body lies across the carrier's shoulders (belly down, head to the carrier's left, legs to the right). Place of the body's hips, in fractions of the body's height: sideways, up, forward; turned from the carrier's facing; how far the head end sags
   const BONES = { sp: /Spine$/, s1: /Spine(1|01)$/, s2: /Spine(2|02)$/, hd: /Head$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, uL: /LeftUpLeg$/, uR: /RightUpLeg$/, kL: /LeftLeg$/, kR: /RightLeg$/, hp: /Hips$/ };
   const POSES = { // [axis, angle (side: sign of which side of the body the bone is on, so + opens outward)] in model axes, standing frame
     lie: { aL: [["z", 0.34, 1]], aR: [["z", 0.58, 1]], eL: [["x", -0.3]], eR: [["x", -0.12]], uL: [["z", 0.1, 1]], uR: [["z", 0.2, 1]], hd: [["z", 0.3], ["y", 0.38]], s1: [["y", 0.1]], sp: [["z", -0.05]] },
@@ -88,6 +88,7 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
   };
   const corpses = new Map(); // playerId -> { id, ch, root, body, m, rec, fall, k, goal, ... }
   const AX = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
+  const _m4 = new THREE.Matrix4(), _bx = new THREE.Vector3(0, 0, -1), _by = new THREE.Vector3(1, 0, 0), _bz = new THREE.Vector3(0, -1, 0); // the body's own x / y / z axes, seen from the carrier: x -> back, y (head) -> left, z (face) -> down
   const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _bp = new THREE.Vector3();
   const ease = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 
@@ -150,8 +151,9 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
     const bob = Math.sin(t * 7.5) * 0.018 * H * mv, sway = Math.sin(t * 3.75) * 0.035 * mv; // a step-by-step rise and fall and a slow sway; none when standing still
     _v.set(T.x * H, T.y * H + bob, T.z * H).applyAxisAngle(AX.y, car.yaw);
     out.pos.set(car.x + _v.x, car.y + _v.y, car.z + _v.z);
-    _e.set(Math.PI / 2 - T.up, T.yaw, T.roll + sway, "YXZ"); // (turned about the up axis, then laid face down, head raised, rolled onto the shoulder)
-    _q1.setFromEuler(_e); _q2.setFromAxisAngle(AX.y, car.yaw); out.q.copy(_q2).multiply(_q1);
+    _q1.setFromRotationMatrix(_m4.makeBasis(_bx, _by, _bz)); // lying across the shoulders, belly down, head on the carrier's left
+    _q2.setFromAxisAngle(AX.z, -T.tilt + sway); _q1.premultiply(_q2); // the head end sags a little, and sways with the steps
+    _q2.setFromAxisAngle(AX.y, car.yaw + (T.yaw || 0)); out.q.copy(_q2).multiply(_q1);
   }
   function updateCorpses(dt, ctx) {
     const t = performance.now() / 1000;

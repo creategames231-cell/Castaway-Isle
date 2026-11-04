@@ -153,7 +153,7 @@ function broadcast(room) {
         onlineIds, // who is connected right now
         view: room.state ? logic.viewFor(stateFor(room, playerId), playerId) : null, // (this player's body and pack inside the shared world)
         partner: partnerOf(room, playerId), // the other player's health and needs
-        corpses: corpsesOut(room), carry: carryOut(room), // a fallen player lies where they fell (or is carried): the same on both screens
+        corpses: corpsesOut(room), carry: carryOut(room), ground: groundOut(room), // a fallen player lies where they fell (or is carried): the same on both screens
         result: room.result,
         meta: logic.meta,
       }));
@@ -193,6 +193,45 @@ function handleCarry(room, playerId, action) { // pick the fallen teammate up / 
   if ((c.c || "") !== (pos.c || "") || Math.hypot(c.x - pos.x, c.z - pos.z) > CARRY_REACH) return "too far";
   room.carry = { carrier: playerId, body, at: now }; return null;
 }
+// ── sharing between the two players ──────────────────────────────────────────────────────────────────────────────────────────────
+// Giving (wood, food, water, medkits, flares, shells, the flare gun / spear / shotgun) and pooling wood for a shelter both need the friend alive, online and standing close (same place, GIVE_REACH m).
+const GIVE_REACH = 12;
+function nearbyFriend(room, id, now) { // → the other player's id when they are alive, online and close to `id`; else null
+  if (room.seats.length < 2 || !room.state || isDead(room, id)) return null;
+  const oid = room.seats.find((x) => x !== id); if (!oid || isDead(room, oid) || !new Set(room.conns.values()).has(oid)) return null;
+  const a = room.mem && room.mem[id] && room.mem[id].pos, b = room.mem && room.mem[oid] && room.mem[oid].pos;
+  if (!a || !b || now - a.t > 15000 || now - b.t > 15000) return null;
+  return (a.c || "") === (b.c || "") && Math.hypot(a.x - b.x, a.z - b.z) <= GIVE_REACH ? oid : null;
+}
+function handleGive(room, playerId, action, now) { // → an error text, or null when it worked
+  const oid = nearbyFriend(room, playerId, now); if (!oid) return "your friend is too far away";
+  const res = logic.giveItem(stateFor(room, playerId), stateFor(room, oid), action.item, action.qty);
+  if (res.error) return res.error;
+  commitFor(room, playerId, res.from, false); commitFor(room, oid, res.to, false); return null;
+}
+// ── things lying on the ground (co-op) ───────────────────────────────────────────────────────────────────────────────────────────
+// A player can drop part of their pack where they stand; it lies there (room.ground) until somebody picks it up, and both screens draw it from the same list.
+const GROUND_MAX = 40, PICKUP_REACH = 4;
+const groundOut = (room) => (room.ground || []).map((g) => ({ id: g.id, item: g.item, qty: g.qty, x: g.x, y: g.y, z: g.z, c: g.c }));
+function freshPos(room, id, now) { const p = room.mem && room.mem[id] && room.mem[id].pos; return p && now - p.t <= 15000 ? p : null; }
+function handleDrop(room, playerId, action, now) { // → an error text, or null when it worked
+  if (room.seats.length < 2 || !room.state || isDead(room, playerId)) return "cannot drop";
+  const pos = freshPos(room, playerId, now); if (!pos) return "position unknown";
+  const ground = room.ground || (room.ground = []); if (ground.length >= GROUND_MAX) return "too many things on the ground";
+  const res = logic.takeFromPack(stateFor(room, playerId), action.item, action.qty); if (res.error) return res.error;
+  const near = ground.find((g) => g.item === action.item && g.c === (pos.c || "") && Math.hypot(g.x - pos.x, g.z - pos.z) < 1.5 && !["gun", "spear", "shotgun"].includes(g.item));
+  if (near) near.qty += res.n; else ground.push({ id: "g" + (room.groundSeq = (room.groundSeq || 0) + 1), item: action.item, qty: res.n, x: pos.x, y: pos.y, z: pos.z, c: pos.c || "" });
+  commitFor(room, playerId, { ...res.state, message: "You dropped " + (res.n > 1 ? res.n + " " : "") + logic.ITEM_NAMES[action.item] + "." }, false); return null;
+}
+function handlePickup(room, playerId, action, now) { // → an error text, or null when it worked
+  if (room.seats.length < 2 || !room.state || isDead(room, playerId)) return "cannot pick up";
+  const pos = freshPos(room, playerId, now); if (!pos) return "position unknown";
+  const g = typeof action.id === "string" && (room.ground || []).find((q) => q.id === action.id); if (!g) return "already gone";
+  if (g.c !== (pos.c || "") || Math.hypot(g.x - pos.x, g.z - pos.z) > PICKUP_REACH) return "too far";
+  const res = logic.addToPack(stateFor(room, playerId), g.item, g.qty); if (res.error) return res.error;
+  g.qty -= res.n; if (g.qty <= 0) room.ground = room.ground.filter((q) => q !== g);
+  commitFor(room, playerId, { ...res.state, message: "You picked up " + (res.n > 1 ? res.n + " " : "") + logic.ITEM_NAMES[g.item] + (g.qty > 0 ? " (the rest did not fit)." : ".") }, false); return null;
+}
 // ── two players: each one has their own body and pack ────────────────────────────────────────────────────────────────────────────
 // The world (day, weather, shelters, parts found, looted containers, the Warden...) is shared; health, hunger, thirst, stamina, the pack, the gear and the wallet are personal.
 // src/logic.js is written for one survivor and is not touched: for the player who acts, the rules run on "the shared world + that player's personal part", and the result is split
@@ -227,7 +266,7 @@ function shareMessage(room, fromId, text) { // a message about the world (a stor
 function partnerOf(room, id) { // what the other player's HUD line needs
   if (!room.state || room.seats.length < 2 || !room.seats.includes(id)) return null;
   const oid = room.seats.find((x) => x !== id), o = oid && stateFor(room, oid); if (!o) return null;
-  return { id: oid, dead: !!o.dead, health: Math.round(o.health), hunger: Math.round(o.hunger), thirst: Math.round(o.thirst), stamina: Math.round(o.stamina) };
+  return { id: oid, dead: !!o.dead, health: Math.round(o.health), hunger: Math.round(o.hunger), thirst: Math.round(o.thirst), stamina: Math.round(o.stamina), wood: o.wood | 0 };
 }
 function relayToOthers(room, from, payload) {
   const text = JSON.stringify(payload);
@@ -294,7 +333,7 @@ function authenticate(room, id, token) { // → { ok, issued } ; issued = a new 
 // ── what a client may claim ───────────────────────────────────────────────────────────────────────────────────────────────────
 // The rules in src/logic.js check costs, limits and "once only". These checks add what only the server's own clock can know: how often an action may happen, and how much time a tick
 // may report. (They are written to be generous: a normal player never meets them.)
-const ACTION_GAP_MS = { gather: 350, fire_gun: 400, fire_shotgun: 700, warden_hit: 350, use_medkit: 500, consume: 250, craft_spear: 500, dodge: 300, use_spray: 400, carry_body: 600, drop_body: 600 }; // the shortest time between two of the same action, per player
+const ACTION_GAP_MS = { gather: 350, fire_gun: 400, fire_shotgun: 700, warden_hit: 350, use_medkit: 500, consume: 250, craft_spear: 500, dodge: 300, use_spray: 400, carry_body: 600, drop_body: 600, give_item: 300, drop_item: 300, pickup_item: 300 }; // the shortest time between two of the same action, per player
 const CODE_TRIES = 5, CODE_LOCK_MS = 30 * 1000; // a 3-digit keypad code must not be guessed by trying all 1000: after 5 wrong tries the player waits 30 s
 function guardAction(room, id, action, now) { // → { error } to refuse, or { action } (possibly rewritten) to go on
   const mem = (room.mem || (room.mem = {}))[id] || (room.mem[id] = {}), type = action.type;
@@ -392,7 +431,21 @@ function handleMessage(room, ws, raw) {
     const now = Date.now(), guard = guardAction(room, playerId, msg.action, now);
     if (guard.error) return sendError(ws, guard.error);
     if (guard.quiet) return;
-    const action = guard.action, flat = stateFor(room, playerId);
+    const action = guard.action;
+    let flat = stateFor(room, playerId);
+    if (action.type === "drop_item" || action.type === "pickup_item") { // co-op: put something on the ground / pick it up from there
+      const err = action.type === "drop_item" ? handleDrop(room, playerId, action, now) : handlePickup(room, playerId, action, now);
+      return err ? sendError(ws, err) : broadcast(room);
+    }
+    if (action.type === "give_item") { // co-op: hand something from my pack to the friend
+      const err = handleGive(room, playerId, action, now);
+      return err ? sendError(ws, err) : broadcast(room);
+    }
+    let pooled = null; // a shelter that needs more wood than I carry: the friend standing next to me adds the rest
+    if (action.type === "build_shelter" && flat.wood < logic.SHELTER_WOOD_COST && !flat.dead) {
+      const oid = nearbyFriend(room, playerId, now), o = oid && stateFor(room, oid), need = logic.SHELTER_WOOD_COST - flat.wood;
+      if (o && o.wood >= need) { pooled = { oid, o, need }; flat = { ...flat, wood: logic.SHELTER_WOOD_COST }; }
+    }
     if (action.type === "carry_body" || action.type === "drop_body") { // co-op: pick the fallen teammate up / put them down
       const err = handleCarry(room, playerId, action);
       return err ? sendError(ws, err) : broadcast(room);
@@ -415,6 +468,10 @@ function handleMessage(room, ws, raw) {
     } catch (err) {
       console.error("applyAction threw:", err);
       return sendError(ws, "server error");
+    }
+    if (pooled) { // (the shelter stands: the friend's share of the wood is taken now)
+      commitFor(room, pooled.oid, { ...pooled.o, wood: pooled.o.wood - pooled.need, message: nameOfSeat(room, playerId) + " used " + pooled.need + " of your wood for a shelter." }, false);
+      next = { ...next, message: "Shelter built with " + pooled.need + " wood from " + nameOfSeat(room, pooled.oid) + " (" + next.shelters.length + " total)." };
     }
     const weatherBefore = flat.weather;
     if (next.gameOver && !next.win && !flat.gameOver && room.seats.length > 1) { // a death in co-op: the run goes on while the other player is alive (and here)
@@ -444,7 +501,7 @@ function handleMessage(room, ws, raw) {
     room.state = enough ? newState(room.seats) : null;
     room.status = enough ? "playing" : "waiting";
     room.result = null;
-    room.extra = {}; room.corpses = {}; room.carry = null; ensureExtra(room); // a new run: every player starts again as a survivor who has just washed ashore
+    room.extra = {}; room.corpses = {}; room.carry = null; room.ground = []; ensureExtra(room); // a new run: every player starts again as a survivor who has just washed ashore
     return broadcast(room);
   }
 

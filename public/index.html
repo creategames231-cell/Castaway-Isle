@@ -141,7 +141,13 @@
       #pack .pk-item.empty .pk-row { opacity:.45; }
       #pack .pk-detail { padding:8px 12px 12px; border-top:1px solid rgba(255,255,255,.09); }
       #pack .pk-detail p { margin:0; font-size:13px; line-height:1.45; color:#c3ccd3; }
-      #pack .pk-btns { display:flex; gap:8px; margin-top:10px; }
+      #pack .pk-btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+      #pack .pk-btn.pk-alt { background:#e3e8ec; }
+      #pack .pk-step { display:flex; align-items:center; gap:8px; margin-top:10px; }
+      #pack .pk-step b { min-width:44px; text-align:center; font-size:20px; color:#f4f4f5; }
+      #pack .pk-sb { min-width:46px; min-height:46px; padding:0 12px; font:inherit; font-size:22px; font-weight:800; color:#16130a; background:#e3e8ec; border:0; border-radius:8px; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+      #pack .pk-sb.pk-max { font-size:13px; letter-spacing:.06em; text-transform:uppercase; margin-left:auto; }
+      #pack .pk-detail .pk-note { margin-top:10px; font-size:12px; color:#8fa3b0; font-style:italic; }
       #pack .pk-btn { flex:1; min-height:46px; padding:0 14px; font:inherit; font-size:14px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:#16130a; background:#f2c14e; border:0; border-radius:8px; cursor:pointer; -webkit-tap-highlight-color:transparent; }
       #pack .pk-btn small { font-weight:600; opacity:.7; letter-spacing:0; } #pack .pk-btn:hover { background:#ffd166; } #pack .pk-btn:active { background:#d9a93b; }
       #pack .pk-none { font-size:13px; color:#8d99a3; padding:6px 2px; }
@@ -914,7 +920,7 @@
             <section>
               <h3>🎒 Items &amp; survival</h3>
               <ul>
-                <li><strong>🪵 Wood</strong> builds shelters (18) and a spear (15, <kbd>V</kbd>). <strong>🍎 Food</strong> (<kbd>1</kbd>) and <strong>💧 water</strong> (<kbd>2</kbd>) refill hunger and thirst; thirst drains faster. At zero you lose health; when low you move slower.</li>
+                <li><strong>🪵 Wood</strong> builds shelters (10) and a spear (15, <kbd>V</kbd>). <strong>🍎 Food</strong> (<kbd>1</kbd>) and <strong>💧 water</strong> (<kbd>2</kbd>) refill hunger and thirst; thirst drains faster. At zero you lose health; when low you move slower.</li>
                 <li><strong>Shelters</strong> (<kbd>B</kbd> at a camp spot, 6 around the island) protect from creatures and storms; eating inside gives +50%. Enter through the door side. <strong>Huts</strong>: storm shelter, supply crates, a cache.</li>
                 <li><strong>Stamina:</strong> sprinting, gathering and the swamp use it; standing still or sitting (<kbd>C</kbd>) restores it.</li>
                 <li><strong>Weapons:</strong> flare gun (10 rounds, ammo boxes around), spear, and the <strong>shotgun</strong> (bought with UC in the shop <kbd>U</kbd>, with shells). <kbd>X</kbd> switches, <kbd>F</kbd> / click attacks. <strong>🩹 Medkit</strong> (<kbd>G</kbd>) heals 35. <strong>Health never comes back by itself</strong>: only a medkit heals you. Medkits lie in the supply huts, in some landmark crates and in the caves.</li>
@@ -934,7 +940,7 @@
             <section id="strategiesSrc">
               <h3>🏆 Winning strategies</h3>
               <ul>
-                <li><strong>1. Wood first, then a shelter.</strong> Gather wood, water and food on day 1 and build a shelter (<kbd>B</kbd>, 18 wood) before dusk. It protects you from the night, from storms and from creatures.</li>
+                <li><strong>1. Wood first, then a shelter.</strong> Gather wood, water and food on day 1 and build a shelter (<kbd>B</kbd>, 10 wood) before dusk. It protects you from the night, from storms and from creatures.</li>
                 <li><strong>2. Get a light.</strong> Dig up the torch with the spade, or find the flashlight on the beach. You need one for the night and for the caves. You can carry a torch <em>or</em> a flashlight, not both. The shop (<kbd>U</kbd>) sells a torch if you have UC.</li>
                 <li><strong>3. Arm yourself before you explore.</strong> Craft a spear (15 wood, <kbd>V</kbd>) or find the flare gun and ammo boxes. No weapon? Buy one in the shop, or buy the Unlimited Backpack to carry more than 2 weapons. The shop also sells the <strong>shotgun</strong> and shells: it hits every zombie in front of you.</li>
                 <li><strong>4. Plan the parts.</strong> You need all 8 parts and the can of fuel. Use the map and the compass, read the notes for the toolkit code, and remember that the 3rd part wakes the Warden: be ready first.</li>
@@ -1073,9 +1079,10 @@
       <div class="hud" id="touchButtons">
         <button class="touch-btn" id="btnSprint">🏃</button>
         <button class="touch-btn hidden" id="btnFire">🔫</button>
+        <button class="touch-btn hidden" id="btnCarry">⬆</button>
         <button class="touch-btn" id="btnInteract">E</button>
       </div>
-      <div class="hud" id="help">WASD/Arrows move · Shift sprint · E interact · 1 eat · 2 drink · B build shelter/car · C sit · V craft spear · Click/F attack · Esc pause menu</div>
+      <div class="hud" id="help">WASD/Arrows move · Shift sprint · E interact · X pick up / put down a fallen friend · 1 eat · 2 drink · B build shelter/car · C sit · V craft spear · Click/F attack · Esc pause menu</div>
       <button class="hud" id="btnPauseMenu" style="pointer-events:auto; bottom:14px; left:14px; background:rgba(0,0,0,.45); border:1px solid rgba(255,255,255,.3); color:#f4f4f5; border-radius:8px; padding:8px 12px; font-size:12px; cursor:pointer;">☰ Menu</button>
     </div>
     <script type="module" src="/js/client.js"></script>

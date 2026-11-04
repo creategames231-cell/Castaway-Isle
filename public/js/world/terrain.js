@@ -762,7 +762,7 @@ function buildForest(ctx, H) {
   for (const m of [stems, caps]) { m.count = nm; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; add(m); regQ(m, nm, 0.3); }
 
   // fallen logs: the first GATHER_LOGS are real wood nodes ("Gather Wood" works on them), the rest are scenery
-  const LOGS = 24, GATHER_LOGS = 16;
+  const LOGS = 56, GATHER_LOGS = LOGS; // every fallen log is a real wood node
   const logGeo = new THREE.CylinderGeometry(0.22, 0.25, 1, 8, 1);
   bakeColors(THREE, logGeo, (cc, px, py, pz, ny) => { if (Math.abs(ny) > 0.9) cc.setHex(0x9a7a52); else cc.setHex(0x4a3826).multiplyScalar(0.8 + _hv(px * 9, py * 4, pz * 9) * 0.4); });
   logGeo.rotateZ(Math.PI / 2); // lie along X
@@ -2426,15 +2426,16 @@ export function updateTorch(dt) {
 // away from the spawn, other pickups, trees, rocks, ponds and shelters. The game has no collision for scenery, so huts get a tiny wall-push
 // (hutCollide) with an open doorway; the roof hides while you are inside so the camera can see in.
 const HC = BALANCE.huts;
-let HS = { huts: [], res: null };
+let HS = { huts: [], res: null, meds: [] };
 const hutRes = () => HS.res || (HS.res = { geo: [], mat: [] });
 export function hutPositions() { return HS.huts.map((h) => h.pos); }
 export function hutsInfo() { return HS.huts.map((h) => ({ kind: h.kind, x: h.pos.x, z: h.pos.z, h: h.pos.y, yaw: h.yaw })); } // minimap + ?debug=1
 export function resetHuts() {
+  if (TL) for (const m of HS.meds || []) { TL.scene.remove(m.mesh); const i = TL.ammoBoxes.indexOf(m.entry); if (i !== -1) TL.ammoBoxes.splice(i, 1); }
   if (TL) for (const h of HS.huts) { TL.scene.remove(h.group); for (const e of h.pickups) { const i = TL.ammoBoxes.indexOf(e); if (i !== -1) TL.ammoBoxes.splice(i, 1); } }
   if (HS.res) { for (const g of HS.res.geo) g.dispose(); for (const m of HS.res.mat) m.dispose(); }
   if (TL) TL.G.inStormHut = false;
-  HS = { huts: [], res: null };
+  HS = { huts: [], res: null, meds: [] };
 }
 
 function buildHut(THREE, kind) {
@@ -2521,6 +2522,30 @@ function hutSites() {
   return out;
 }
 
+// Medkits lying about on the land (BALANCE.huts.landMedkits; more when two play): a white case with a red cross. One-off, saved on the server like a crate (hut_supplies "med-N"), so the
+// first player to reach one takes it and it is gone for both. Same spots on both screens (seeded by the world seed).
+function placeLandMedkits(THREE) {
+  const n = (TL.G.seats && TL.G.seats.length > 1 ? HC.landMedkits.two : HC.landMedkits.one) | 0, R = hutRes(), RM = worldRand(0x6d31), H = TL.islandHeight;
+  const M = (m) => { R.mat.push(m); return m; }, Ge = (g) => { R.geo.push(g); return g; };
+  const caseGeo = Ge(new THREE.BoxGeometry(0.46, 0.26, 0.32)), crossA = Ge(new THREE.BoxGeometry(0.26, 0.012, 0.07)), crossB = Ge(new THREE.BoxGeometry(0.07, 0.012, 0.26));
+  const caseMat = M(new THREE.MeshStandardMaterial({ color: 0xe9e6dc, roughness: 0.7 })), red = M(new THREE.MeshBasicMaterial({ color: 0xc23a2a }));
+  const taken = [...HS.huts.map((h) => h.pos), ...TL.ammoBoxes.map((a) => a.pos), ...HS.meds.map((m) => m.mesh.position)];
+  for (let k = 0; k < n; k++) {
+    for (let t = 0; t < 400; t++) {
+      const a = RM() * Math.PI * 2, r = (8 + Math.sqrt(RM()) * 60) * BALANCE.map.scale, x = Math.cos(a) * r, z = Math.sin(a) * r, h = H(x, z);
+      if (h < 0.8 || zoneBlocked(x, z) || Math.hypot(x - HC.spawn.x, z - HC.spawn.z) < 8) continue;
+      if (taken.some((p) => p && Math.hypot(x - p.x, z - p.z) < 9)) continue;
+      if (TL.nodes.some((nd) => nd.type === "water" && Math.hypot(x - nd.pos.x, z - nd.pos.z) < 6)) continue;
+      const g = new THREE.Group(); g.position.set(x, h, z); g.rotation.y = RM() * 6.28;
+      const c = new THREE.Mesh(caseGeo, caseMat); c.position.y = 0.14; c.castShadow = true; g.add(c);
+      const a1 = new THREE.Mesh(crossA, red), b1 = new THREE.Mesh(crossB, red); a1.position.y = b1.position.y = 0.272; g.add(a1, b1);
+      TL.scene.add(g);
+      const id = "med-" + k, e = { mesh: g, pos: new THREE.Vector3(x, h + 0.2, z), taken: false, hidden: true, id, label: BALANCE.huts.text.medLabel,
+        onTake: () => { if (TL.lootGate({ type: "hut_supplies", id })) return false; TL.send({ type: "action", action: { type: "hut_supplies", id } }); TL.pushToast(BALANCE.huts.text.medTaken, true); TL.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 700 }); } };
+      TL.ammoBoxes.push(e); HS.meds.push({ mesh: g, entry: e }); break;
+    }
+  }
+}
 const medNote = (id) => (BALANCE.huts.medicineAt.includes(id) ? " And a medkit (G)." : ""); // the crates that also hold a medkit (BALANCE.huts.medicineAt)
 export function placeHuts() {
   resetHuts();
@@ -2549,6 +2574,7 @@ export function placeHuts() {
     HS.huts.push(hut);
   }
   if (HS.huts.length) addSprayToHut(THREE, HS.huts[Math.floor(worldRand(0x5b13)() * HS.huts.length)]); // the blinding spray lies in ONE of the huts, picked at random
+  placeLandMedkits(TL.THREE);
   return HS.huts.flatMap((h) => [h.pos, ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b2]) => ({ x: h.pos.x + a * 2.4, z: h.pos.z + b2 * 2.0 }))]); // keep grass / shrubs off the footprint
 }
 
@@ -3437,6 +3463,10 @@ function buildWaterfall(K, P, s) { // waterfall: a rock face with falling water 
   placeGroup(g, s);
   ZN.anims.push((t) => { falls.forEach((f, i) => { f.material.opacity = 0.42 + Math.sin(t * 6 + i) * 0.1; f.scale.x = 1 + Math.sin(t * 5 + i * 2) * 0.05; }); mist.material.opacity = 0.2 + Math.sin(t * 2) * 0.05; });
   noteEntry(s, -1.4, -2.2, 0.6, "n-waterfall"); crateEntry(s, 1.7, -2.2, 0.6, "loc-waterfall");
+  entryAt(s, 0, 2.4, 0.3, LT.waterfallWater, () => { // the pool at the foot of the falls: fresh water, same as a pond
+    if (TLZ.G.view && TLZ.G.view.stamina < 12) { TLZ.pushToast(LT.waterfallExhausted, true); return false; }
+    TLZ.send({ type: "action", action: { type: "gather", resource: "water" } }); TLZ.playTone({ freq: 500, duration: 0.18, gain: 0.2, slideTo: 700 }); return false;
+  });
 }
 function buildTower(K, P, s) { // radio tower: a steel mast with a blinking light; the radio in the shed holds a code digit and reveals every place on the map
   const { THREE, box, cyl } = K, g = new THREE.Group(), steel = K.mat(0x8b9094, 0.5, 0.6), shed = K.mat(0x6a6e66, 0.9), red = K.basic(0xff2a1a);
