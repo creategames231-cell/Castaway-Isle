@@ -119,7 +119,7 @@ function hash2(ix, iz) {
   let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
-  
+
 }
 function vnoise(x, z) {
   const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
@@ -424,8 +424,10 @@ let escapeIR = null; // reverb impulse for the escape cue, built once
 function sfxEscape() { // cinematic "you made it": a slow warm D-major swell that blooms (no struck-bell attack), a soft rising two-note voice, airy shimmer, long reverb tail and fade
   if (!actx || !masterGain) return;
   const t = actx.currentTime, END = 3.4;
-  if (!escapeIR) { const n = Math.floor(actx.sampleRate * 2.6); escapeIR = actx.createBuffer(2, n, actx.sampleRate);
-    for (let c = 0; c < 2; c++) { const d = escapeIR.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.6); } }
+  if (!escapeIR) {
+    const n = Math.floor(actx.sampleRate * 2.6); escapeIR = actx.createBuffer(2, n, actx.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = escapeIR.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.6); }
+  }
   const bus = actx.createGain(), wet = actx.createGain(), rev = actx.createConvolver(); rev.buffer = escapeIR; wet.gain.value = 0.55;
   bus.gain.setValueAtTime(1, t); bus.gain.setValueAtTime(1, t + 2.0); bus.gain.linearRampToValueAtTime(0.0001, t + END);
   bus.connect(masterGain); bus.connect(rev); rev.connect(wet); wet.connect(masterGain);
@@ -1440,8 +1442,7 @@ function createTent(isRuins) {
   return g;
 }
 
-function createBoatFrame()
- {
+function createBoatFrame() {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 0.85 });
   for (let i = 0; i < 4; i++) {
@@ -2760,10 +2761,12 @@ function sendMobSnapshot(now) { // (owner → friend, ten times a second): the n
   if (now - msSentAt < 100) return; msSentAt = now;
   if (!G.onlineIds || G.onlineIds.length < 2) return;
   const fl = (c) => (c.userData.netMoving ? 1 : 0) | (c.userData.windupAt ? 2 : 0) | (c.userData.lungeAt && now - c.userData.lungeAt < 180 ? 4 : 0);
-  send({ type: "evt", k: "ms", d: {
-    c: creatures.map((c) => [c.userData.nid, c.userData.kind === "stalker" ? 1 : 0, +c.position.x.toFixed(2), +c.position.z.toFixed(2), +c.rotation.y.toFixed(2), fl(c), +c.scale.x.toFixed(2)]),
-    g: guards.map((g) => [g.userData.gid, +g.position.x.toFixed(2), +g.position.z.toFixed(2), +g.rotation.y.toFixed(2), fl(g)]),
-  } });
+  send({
+    type: "evt", k: "ms", d: {
+      c: creatures.map((c) => [c.userData.nid, c.userData.kind === "stalker" ? 1 : 0, +c.position.x.toFixed(2), +c.position.z.toFixed(2), +c.rotation.y.toFixed(2), fl(c), +c.scale.x.toFixed(2)]),
+      g: guards.map((g) => [g.userData.gid, +g.position.x.toFixed(2), +g.position.z.toFixed(2), +g.rotation.y.toFixed(2), fl(g)]),
+    }
+  });
 }
 function applyMobSnapshot(d) { // (friend → me)
   if (!d || !Array.isArray(d.c) || !Array.isArray(d.g) || !player) return;
@@ -4225,7 +4228,7 @@ function renderPack(v, force) {
   const gear = packGear(v);
   const cards = gear.length ? gear.map((g) => {
     const id = "g:" + g.id, sel = packSel === id;
-    return '<div class="pk-item pk-gearitem' + (sel ? " sel" : "") + (g.tag === "Equipped" || g.tag === "In hand" || g.tag === "On" ? " eq" : "") + '"><button type="button" class="pk-row" data-sel="' + id + '"><span class="pk-tile">' + g.icon + '</span><span class="pk-meta"><span class="pk-nm">' + esc(g.name) + '</span>' + (g.tag ? '<span class="pk-tag">' + esc(g.tag) + "</span>" : "") + "</span></button>" + (sel ? detail(id, g.desc, g.use, giveHtml(["gun", "spear", "shotgun"].includes(g.id) ? g.id : "", 1, true)) : "") + "</div>";
+    return '<div class="pk-item pk-gearitem' + (sel ? " sel" : "") + (g.tag === "Equipped" || g.tag === "In hand" || g.tag === "On" ? " eq" : "") + '"><button type="button" class="pk-row" data-sel="' + id + '"><span class="pk-tile">' + g.icon + '</span><span class="pk-meta"><span class="pk-nm">' + esc(g.name) + '</span>' + (g.tag ? '<span class="pk-tag">' + esc(g.tag) + "</span>" : "") + "</span></button>" + (sel ? detail(id, g.desc, g.use, giveHtml(["gun", "spear", "shotgun", "torch", "flashlight"].includes(g.id) ? g.id : "", 1, true)) : "") + "</div>";
   }).join("") : '<div class="pk-none">Nothing equipped yet. Find a weapon or a light.</div>';
   const actions = isTouch ? '<div class="pk-footbar">' + PACK_ACTIONS.map((a) => '<button type="button" class="pk-act" data-act="' + a.id + '"><span>' + a.icon + "</span>" + a.name + "</button>").join("") + "</div>" : ""; // phones: the less used actions sit in a bar at the bottom, always in reach, not on the game screen
   packEl.innerHTML = '<div class="pk-box"><div class="pk-head"><h3>BACKPACK</h3><span class="pk-level">' + (nextLevelOf(v) === null ? "Unlimited Backpack" : "Survival Pack") + '</span><span class="pk-cap"><b>' + t.used + "</b> / " + (t.inf ? "&infin;" : t.cap) + '</span><button type="button" class="pk-x" data-close="1" aria-label="Close">✕</button></div>' +
@@ -4968,9 +4971,10 @@ function updatePartsPanel() {
   if (isTouch) { // phones: the list is a centred card opened with the 📋 button (it used to sit over the joystick); tap it to close
     Object.assign(partsPanel.style, { left: "50%", right: "auto", top: "8%", transform: "translateX(-50%)", width: "min(340px, 90vw)", maxHeight: "80vh", overflow: "auto", pointerEvents: "auto", zIndex: "40", background: "rgba(10,14,12,.92)" });
   } else { // on the left, right under the health / stamina / hunger / thirst box (or under the tutorial objectives while they are showing)
-    const nowMs = performance.now(); if (nowMs - (partsPanel._posAt || 0) < 300) { /* position refreshed 3x a second is plenty */ } else { partsPanel._posAt = nowMs;
-    const obj = document.getElementById("objective"), anchor = obj && obj.style.display !== "none" && obj.getBoundingClientRect().height > 0 ? obj : document.getElementById("stats");
-    if (anchor) { const r = anchor.getBoundingClientRect(); partsPanel.style.left = Math.round(r.left) + "px"; partsPanel.style.right = "auto"; partsPanel.style.width = Math.round(r.width) + "px"; partsPanel.style.top = Math.round(r.bottom + 10) + "px"; partsPanel.style.maxHeight = Math.max(120, innerHeight - r.bottom - 90) + "px"; partsPanel.style.overflow = "hidden"; }
+    const nowMs = performance.now(); if (nowMs - (partsPanel._posAt || 0) < 300) { /* position refreshed 3x a second is plenty */ } else {
+      partsPanel._posAt = nowMs;
+      const obj = document.getElementById("objective"), anchor = obj && obj.style.display !== "none" && obj.getBoundingClientRect().height > 0 ? obj : document.getElementById("stats");
+      if (anchor) { const r = anchor.getBoundingClientRect(); partsPanel.style.left = Math.round(r.left) + "px"; partsPanel.style.right = "auto"; partsPanel.style.width = Math.round(r.width) + "px"; partsPanel.style.top = Math.round(r.bottom + 10) + "px"; partsPanel.style.maxHeight = Math.max(120, innerHeight - r.bottom - 90) + "px"; partsPanel.style.overflow = "hidden"; }
     }
   }
   const items = v.items || [], found = v.foundArtifactIds || [], baseNotes = (B.zones.text.notes[G.map] || {}), cfgN = G.cfgNotes || {}, notes = {};
@@ -5551,7 +5555,7 @@ function syncPickups() { // the server's lists of what is already taken (shared 
   for (const ab of ammoBoxes) if (!ab.taken && ab.id && !ab.carryKey && gone.includes(ab.id)) { ab.taken = true; softHide(ab.mesh); if (G.nearAmmo === ab) G.nearAmmo = null; }
 }
 // ── things lying on the ground (co-op): the server keeps the list (G.ground); each one is a small coloured case with a glow, and E picks it up ──
-const GROUND_DEF = { wood: ["wood", 0x8a5a2b], food: ["food", 0xd9483b], water: ["water", 0x3aa7e8], medkit: ["medkit", 0xe9e6dc], ammo: ["flares", 0xff8a2b], shells: ["shells", 0xc9a227], gun: ["flare gun", 0x6b7078], spear: ["spear", 0xb59a72], shotgun: ["shotgun", 0x4a4f55] };
+const GROUND_DEF = { wood: ["wood", 0x8a5a2b], food: ["food", 0xd9483b], water: ["water", 0x3aa7e8], medkit: ["medkit", 0xe9e6dc], ammo: ["flares", 0xff8a2b], shells: ["shells", 0xc9a227], gun: ["flare gun", 0x6b7078], spear: ["spear", 0xb59a72], shotgun: ["shotgun", 0x4a4f55], torch: ["torch", 0xff9a3c], flashlight: ["flashlight", 0xe8e2b0] };
 const groundShown = new Map(); // server id -> { entry, mesh, qty }
 let groundSig = "", groundGeo = null;
 function syncGround() {
@@ -5567,7 +5571,7 @@ function syncGround() {
     const mm = groundGeo.mats[g.item] || (groundGeo.mats[g.item] = { box: new THREE.MeshStandardMaterial({ color: def[1], roughness: 0.7 }), glow: new THREE.MeshBasicMaterial({ color: def[1], transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }) });
     const y = g.c ? g.y : islandHeight(g.x, g.z), mesh = new THREE.Group(); mesh.position.set(g.x, y, g.z); mesh.rotation.y = (g.x * 7.3 + g.z * 3.1) % 6.28;
     const box = new THREE.Mesh(groundGeo.box, mm.box); box.position.y = 0.15; box.castShadow = true; mesh.add(box);
-    const glow = new THREE.Mesh(groundGeo.glow, mm.glow); glow.position.y = 0.3; glow.raycast = () => {}; mesh.add(glow);
+    const glow = new THREE.Mesh(groundGeo.glow, mm.glow); glow.position.y = 0.3; glow.raycast = () => { }; mesh.add(glow);
     scene.add(mesh);
     const s = { mesh, qty: g.qty, entry: null };
     s.entry = { mesh, pos: new THREE.Vector3(g.x, y + 0.2, g.z), taken: false, hidden: true, label: () => "[E] Pick up " + (s.qty > 1 ? s.qty + " " : "") + def[0], onTake: () => { G.lastShareAt = performance.now(); send({ type: "action", action: { type: "pickup_item", id: g.id } }); return false; } };
@@ -6019,11 +6023,15 @@ function updateSail(dt, br) {
   if (pulling) DRV.row += dt * Math.PI * 2 * 0.75 * (back && !fwd ? -0.8 : 1);
   const ph = DRV.row, th = 0.5 * Math.cos(ph) * DRV.rowAmt + 0.15 * (1 - DRV.rowAmt), al = (0.22 * Math.sin(ph)) * DRV.rowAmt + 0.14 * (1 - DRV.rowAmt);
   if (U && U.oarL) { U.oarL.rotation.set(0, th, al); U.oarR.rotation.set(0, -th, -al); }
-  if (pulling) { const c = Math.floor((ph - Math.PI / 2) / (Math.PI * 2)); if (c !== DRV.lastCatch) { DRV.lastCatch = c; // the blades dip: a splash and a creak
-    playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 900, q: 0.5, gain: 0.14 });
-    playTone({ freq: 190, type: "sawtooth", duration: 0.16, gain: 0.045, slideTo: 140 }); // the oarlock creaks
-    { const cs2 = Math.cos(DRV.h), sn2 = Math.sin(DRV.h); for (const sg2 of [1, -1]) { const rp = br.ripples.reduce((a, b) => (b.age > a.age ? b : a)); rp.age = 0; rp.mesh.position.set(DRV.x + (-cs2 * sg2) * 2.4, -0.32, DRV.z + (sn2 * sg2) * 2.4); rp.mesh.visible = true; } } // a ring spreads from each blade
-    const cs = Math.cos(DRV.h), sn = Math.sin(DRV.h); for (const sg of [1, -1]) burst(DRV.x + (-cs * sg) * 2.3 + sn * -0.3, -0.3, DRV.z + (sn * sg) * 2.3 + cs * -0.3, 0xdff6ff, 2); } }
+  if (pulling) {
+    const c = Math.floor((ph - Math.PI / 2) / (Math.PI * 2)); if (c !== DRV.lastCatch) {
+      DRV.lastCatch = c; // the blades dip: a splash and a creak
+      playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 900, q: 0.5, gain: 0.14 });
+      playTone({ freq: 190, type: "sawtooth", duration: 0.16, gain: 0.045, slideTo: 140 }); // the oarlock creaks
+      { const cs2 = Math.cos(DRV.h), sn2 = Math.sin(DRV.h); for (const sg2 of [1, -1]) { const rp = br.ripples.reduce((a, b) => (b.age > a.age ? b : a)); rp.age = 0; rp.mesh.position.set(DRV.x + (-cs2 * sg2) * 2.4, -0.32, DRV.z + (sn2 * sg2) * 2.4); rp.mesh.visible = true; } } // a ring spreads from each blade
+      const cs = Math.cos(DRV.h), sn = Math.sin(DRV.h); for (const sg of [1, -1]) burst(DRV.x + (-cs * sg) * 2.3 + sn * -0.3, -0.3, DRV.z + (sn * sg) * 2.3 + cs * -0.3, 0xdff6ff, 2);
+    }
+  }
   const sink = -0.73, bob = Math.sin(tNow * 1.5) * 0.06 + Math.sin(tNow * 2.6 + 1) * 0.03;
   const rollTo = launching ? 0 : -steer * 0.07 * THREE.MathUtils.clamp(0.4 + DRV.v / V.maxSpeed, 0, 1);
   DRV.rollK += (rollTo - DRV.rollK) * Math.min(1, dt * 2.5);
@@ -6463,7 +6471,7 @@ document.getElementById("menuNewGame").addEventListener("click", () => showScree
 // The world is rebuilt the same way for the same map; things that only live in the browser (flashlight, torch, spade) have to be found again.
 function continueRun() {
   const v = G.view; if (!v || !v.levelLocked || v.gameOver || G.spectator || loadingBusy) return;
-  if (!isTouch) { try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* started by itself (a friend's lobby), not by a click: the first click on the game captures the mouse */ } }
+  if (!isTouch) { try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => { }); } catch { /* started by itself (a friend's lobby), not by a click: the first click on the game captures the mouse */ } }
   runWithLoader(async () => {
     deathSoundPlayed = false; G.level = v.level; G.difficulty = isDifficulty(v.difficulty) ? v.difficulty : DEFAULT_DIFFICULTY;
     await buildWorld(v.map, v.seed, v.layout, v.partAt); setMenuMode(false); resetExploration();
@@ -6496,11 +6504,13 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
   document.querySelectorAll("#coopChar .pick-btn").forEach((btn) => btn.addEventListener("click", () => pickChar(btn.dataset.char)));
   { // the name: one box in the co-op menu (before making or joining a game) and one in the lobby; both are the same name, kept on this device
     const boxes = [L("coopName"), L("lobbyName")]; let t = 0; try { G.myName = cleanPlayerName(localStorage.getItem("hf:coop:name")); } catch { G.myName = ""; }
-    for (const el of boxes) { el.value = G.myName || ""; el.addEventListener("input", () => {
-      const v = cleanPlayerName(el.value); G.myName = v; for (const o of boxes) if (o !== el) o.value = v;
-      try { localStorage.setItem("hf:coop:name", v); } catch { /* private mode */ }
-      clearTimeout(t); t = setTimeout(() => { if (COOP_ROOM) send(joinMsg()); }, 500); // (the other player sees the new name a moment later)
-    }); el.addEventListener("keydown", (e) => e.stopPropagation()); el.addEventListener("keyup", (e) => e.stopPropagation()); }
+    for (const el of boxes) {
+      el.value = G.myName || ""; el.addEventListener("input", () => {
+        const v = cleanPlayerName(el.value); G.myName = v; for (const o of boxes) if (o !== el) o.value = v;
+        try { localStorage.setItem("hf:coop:name", v); } catch { /* private mode */ }
+        clearTimeout(t); t = setTimeout(() => { if (COOP_ROOM) send(joinMsg()); }, 500); // (the other player sees the new name a moment later)
+      }); el.addEventListener("keydown", (e) => e.stopPropagation()); el.addEventListener("keyup", (e) => e.stopPropagation());
+    }
   }
   if (COOP_ROOM) { let saved = null; try { saved = localStorage.getItem("hf:coop:char"); } catch { /* none */ } if (saved === "castaway" || saved === "castaway2") pickChar(saved); codeEl.value = cleanCode(COOP_ROOM); }
   L("menuCoop").addEventListener("click", () => showScreen(COOP_ROOM ? "screen-lobby" : "screen-coop"));
@@ -6520,47 +6530,51 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
     return origin + location.pathname + "?room=" + encodeURIComponent(cleanCode(COOP_ROOM));
   };
   if (COOP_ROOM) {
-  // ── the lobby: who is here, and the host's Start button ──
-  L("lobbyCode").textContent = cleanCode(COOP_ROOM);
-  inviteLink().then((l) => { L("lobbyLink").value = l; });
-  L("lobbyLink").addEventListener("focus", (e) => e.target.select());
-  L("lobbyCopy").addEventListener("click", async () => { const link = await inviteLink(); L("lobbyLink").value = link; try { await navigator.clipboard.writeText(link); L("lobbyMsg").textContent = "Invite link copied. Send it to your friend." + (isLocal ? " (It works on the same Wi-Fi only.)" : ""); } catch { L("lobbyLink").select(); } });
-  L("lobbyLeave").addEventListener("click", () => { location.href = location.pathname; });
-  const lobbyPick = (sel, set) => document.querySelectorAll(sel + " .pick-btn").forEach((btn) => btn.addEventListener("click", () => { set(btn); document.querySelectorAll(sel + " .pick-btn").forEach((b) => b.classList.toggle("selected", b === btn)); }));
-  lobbyPick("#lobbyMap", (b) => { selectedMap = b.dataset.map; syncDiffCards(); });
-  L("lobbyStart").addEventListener("click", () => { if (!selectedMap || !selectedLevel || loadingBusy) return; refreshBeginState(); L("begin").click(); }); // the same start as New Game; the guest's lobby starts by itself
-  let lobbyInit = false, hadSecond = false, flipped = false;
-  const row = (title, sub, state, good) => '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(0,0,0,.38);border:1px solid ' + (good ? "#9fd45a" : "#5d4a2a") + '"><span><strong>' + title + '</strong><br><span style="opacity:.8;font-size:13px">' + sub + '</span></span><span style="font-weight:700;color:' + (good ? "#d9f26a" : "#c9b48a") + '">' + state + '</span></div>';
-  setInterval(() => {
-    if (L("screen-lobby").classList.contains("hidden")) return; // (not while the game is loading or running)
-    if (!lobbyInit) { // the host starts on the Whispering Forest / Calm Shores unless they choose otherwise
-      lobbyInit = true; selectedMap = selectedMap || "forest"; selectedLevel = selectedLevel || DEFAULT_LEVEL;
-      document.querySelectorAll("#lobbyMap .pick-btn").forEach((b) => b.classList.toggle("selected", b.dataset.map === selectedMap));
-      syncDiffCards(); if (COOP_ROOM) send({ type: "difficulty", value: selectedDifficulty }); // (the server only listens to the host: the joiner's lobby shows what the host has)
-    }
-    const v = G.view, seats = G.seats || [], me = G.you, idx = seats.indexOf(me), online = new Set(G.onlineIds || []), chars = G.chars || {}, msgEl = L("lobbyMsg"), start = L("lobbyStart");
-    const who = (i) => { const id = seats[i], c = NAMES[chars[id]] || "Castaway"; return id ? { name: (nameOf(id) || "Guest").replace(/[<>&"]/g, "") + (i === 0 ? " (host)" : "") + (id === me ? " (you)" : ""), sub: c, on: online.has(id) } : null; };
-    const p1 = who(0), p2 = who(1);
-    { const showInvite = idx === 0 ? "" : "none"; // the game code and the invite link are for the host to send; the friend who joined does not need them
-      if (L("lobbyCodeRow").style.display !== showInvite) { L("lobbyCodeRow").style.display = showInvite; L("lobbyInvite").style.display = showInvite; } }
-    L("lobbyPlayers").innerHTML = (p1 ? row(p1.name, p1.sub, p1.on ? "ready" : "offline", p1.on) : row("Player 1 (host)", "&nbsp;", "connecting...", false)) + (p2 ? row(p2.name, p2.sub, p2.on ? "joined" : "offline", p2.on) : row("Player 2", "&nbsp;", "waiting for your friend...", false));
-    const runActive = !!(v && v.levelLocked && !v.gameOver && G.status === "playing");
-    if (!me || !G.seats) { msgEl.textContent = "Connecting..."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
-    if (idx === -1) { msgEl.textContent = "This game already has two players."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
-    if (runActive) { msgEl.textContent = "Joining the game..."; start.style.display = "none"; L("lobbyHost").style.display = "none"; if (!loadingBusy) continueRun(); return; } // a game is running (the host started it, or you came back): go straight in
-    if (idx === 1 && !flipped && chars[seats[0]] && chars[seats[0]] === chars[me]) { flipped = true; pickChar(chars[me] === "castaway" ? "castaway2" : "castaway"); send(joinMsg()); return; } // both chose the same castaway: the second player gets the other one
-    const host = idx === 0, second = !!(p2 && p2.on);
-    start.style.display = host ? "" : "none"; L("lobbyHost").style.display = host ? "" : "none";
-    { const ro = L("lobbyDiffRO"), d = isDifficulty(G.lobbyDifficulty) ? G.lobbyDifficulty : DEFAULT_DIFFICULTY; // the joiner sees the host's difficulty, read-only
-      ro.style.display = host ? "none" : ""; L("lobbyDiffROName").textContent = DIFFICULTY_CONFIG[d].label; L("lobbyDiffROBlurb").textContent = DIFFICULTY_CONFIG[d].blurb; }
-    if (host) {
-      start.disabled = !second;
-      msgEl.style.color = second ? "#d9f26a" : "";
-      msgEl.textContent = second ? "Player 2 joined the game! Press Start game." : (p2 ? "Player 2 is offline. Waiting for them to come back..." : "Waiting for Player 2 to join. Send them the invite link.");
-    } else { msgEl.style.color = ""; msgEl.style.color = "#d9f26a"; msgEl.textContent = (nameOf(me) || "Guest") + ", you joined the game. Host will start the game soon."; }
-    hadSecond = second;
-  }, 500);
-  void hadSecond;
+    // ── the lobby: who is here, and the host's Start button ──
+    L("lobbyCode").textContent = cleanCode(COOP_ROOM);
+    inviteLink().then((l) => { L("lobbyLink").value = l; });
+    L("lobbyLink").addEventListener("focus", (e) => e.target.select());
+    L("lobbyCopy").addEventListener("click", async () => { const link = await inviteLink(); L("lobbyLink").value = link; try { await navigator.clipboard.writeText(link); L("lobbyMsg").textContent = "Invite link copied. Send it to your friend." + (isLocal ? " (It works on the same Wi-Fi only.)" : ""); } catch { L("lobbyLink").select(); } });
+    L("lobbyLeave").addEventListener("click", () => { location.href = location.pathname; });
+    const lobbyPick = (sel, set) => document.querySelectorAll(sel + " .pick-btn").forEach((btn) => btn.addEventListener("click", () => { set(btn); document.querySelectorAll(sel + " .pick-btn").forEach((b) => b.classList.toggle("selected", b === btn)); }));
+    lobbyPick("#lobbyMap", (b) => { selectedMap = b.dataset.map; syncDiffCards(); });
+    L("lobbyStart").addEventListener("click", () => { if (!selectedMap || !selectedLevel || loadingBusy) return; refreshBeginState(); L("begin").click(); }); // the same start as New Game; the guest's lobby starts by itself
+    let lobbyInit = false, hadSecond = false, flipped = false;
+    const row = (title, sub, state, good) => '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(0,0,0,.38);border:1px solid ' + (good ? "#9fd45a" : "#5d4a2a") + '"><span><strong>' + title + '</strong><br><span style="opacity:.8;font-size:13px">' + sub + '</span></span><span style="font-weight:700;color:' + (good ? "#d9f26a" : "#c9b48a") + '">' + state + '</span></div>';
+    setInterval(() => {
+      if (L("screen-lobby").classList.contains("hidden")) return; // (not while the game is loading or running)
+      if (!lobbyInit) { // the host starts on the Whispering Forest / Calm Shores unless they choose otherwise
+        lobbyInit = true; selectedMap = selectedMap || "forest"; selectedLevel = selectedLevel || DEFAULT_LEVEL;
+        document.querySelectorAll("#lobbyMap .pick-btn").forEach((b) => b.classList.toggle("selected", b.dataset.map === selectedMap));
+        syncDiffCards(); if (COOP_ROOM) send({ type: "difficulty", value: selectedDifficulty }); // (the server only listens to the host: the joiner's lobby shows what the host has)
+      }
+      const v = G.view, seats = G.seats || [], me = G.you, idx = seats.indexOf(me), online = new Set(G.onlineIds || []), chars = G.chars || {}, msgEl = L("lobbyMsg"), start = L("lobbyStart");
+      const who = (i) => { const id = seats[i], c = NAMES[chars[id]] || "Castaway"; return id ? { name: (nameOf(id) || "Guest").replace(/[<>&"]/g, "") + (i === 0 ? " (host)" : "") + (id === me ? " (you)" : ""), sub: c, on: online.has(id) } : null; };
+      const p1 = who(0), p2 = who(1);
+      {
+        const showInvite = idx === 0 ? "" : "none"; // the game code and the invite link are for the host to send; the friend who joined does not need them
+        if (L("lobbyCodeRow").style.display !== showInvite) { L("lobbyCodeRow").style.display = showInvite; L("lobbyInvite").style.display = showInvite; }
+      }
+      L("lobbyPlayers").innerHTML = (p1 ? row(p1.name, p1.sub, p1.on ? "ready" : "offline", p1.on) : row("Player 1 (host)", "&nbsp;", "connecting...", false)) + (p2 ? row(p2.name, p2.sub, p2.on ? "joined" : "offline", p2.on) : row("Player 2", "&nbsp;", "waiting for your friend...", false));
+      const runActive = !!(v && v.levelLocked && !v.gameOver && G.status === "playing");
+      if (!me || !G.seats) { msgEl.textContent = "Connecting..."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
+      if (idx === -1) { msgEl.textContent = "This game already has two players."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
+      if (runActive) { msgEl.textContent = "Joining the game..."; start.style.display = "none"; L("lobbyHost").style.display = "none"; if (!loadingBusy) continueRun(); return; } // a game is running (the host started it, or you came back): go straight in
+      if (idx === 1 && !flipped && chars[seats[0]] && chars[seats[0]] === chars[me]) { flipped = true; pickChar(chars[me] === "castaway" ? "castaway2" : "castaway"); send(joinMsg()); return; } // both chose the same castaway: the second player gets the other one
+      const host = idx === 0, second = !!(p2 && p2.on);
+      start.style.display = host ? "" : "none"; L("lobbyHost").style.display = host ? "" : "none";
+      {
+        const ro = L("lobbyDiffRO"), d = isDifficulty(G.lobbyDifficulty) ? G.lobbyDifficulty : DEFAULT_DIFFICULTY; // the joiner sees the host's difficulty, read-only
+        ro.style.display = host ? "none" : ""; L("lobbyDiffROName").textContent = DIFFICULTY_CONFIG[d].label; L("lobbyDiffROBlurb").textContent = DIFFICULTY_CONFIG[d].blurb;
+      }
+      if (host) {
+        start.disabled = !second;
+        msgEl.style.color = second ? "#d9f26a" : "";
+        msgEl.textContent = second ? "Player 2 joined the game! Press Start game." : (p2 ? "Player 2 is offline. Waiting for them to come back..." : "Waiting for Player 2 to join. Send them the invite link.");
+      } else { msgEl.style.color = ""; msgEl.style.color = "#d9f26a"; msgEl.textContent = (nameOf(me) || "Guest") + ", you joined the game. Host will start the game soon."; }
+      hadSecond = second;
+    }, 500);
+    void hadSecond;
   }
 }
 document.getElementById("menuStory").addEventListener("click", () => showScreen("screen-story"));
@@ -6852,8 +6866,10 @@ function connect() {
       G.prevOnline = G.online; G.partner = msg.partner || null; updatePartnerBanner();
       G.ground = msg.ground || [];
       G.lobbyDifficulty = isDifficulty(msg.difficulty) ? msg.difficulty : DEFAULT_DIFFICULTY; if (G.view && G.view.levelLocked) G.difficulty = isDifficulty(G.view.difficulty) ? G.view.difficulty : DEFAULT_DIFFICULTY;
-      { const had = G.carry; G.corpses = msg.corpses || {}; G.carry = msg.carry || null; remote.syncCorpses(G.corpses, G.carry); // a fallen player's body, and who carries it (the same on both screens)
-        if (G.carry && G.carry.carrier === G.you && !(had && had.carrier === G.you && had.body === G.carry.body)) onCarryStart(G.carry.ago); }
+      {
+        const had = G.carry; G.corpses = msg.corpses || {}; G.carry = msg.carry || null; remote.syncCorpses(G.corpses, G.carry); // a fallen player's body, and who carries it (the same on both screens)
+        if (G.carry && G.carry.carrier === G.you && !(had && had.carrier === G.you && had.body === G.carry.body)) onCarryStart(G.carry.ago);
+      }
     }
     else if (msg.type === "welcome") { if (msg.playerId === playerId() && typeof msg.token === "string") roomToken(msg.token); }
     else if (msg.type === "snap") { // the server did not believe a position (too fast): back to the last one it accepted
@@ -7026,7 +7042,8 @@ function buildMenuScene() {
   menu.dust = new THREE.Points(dg, new THREE.PointsMaterial({ size: 0.16, map: makeDotTexture(), color: 0xffd79a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
   sc.add(menu.dust);
   // a wrecked ship out on the water and a jagged mountain behind it (as in the key art)
-  { const hullM = new THREE.MeshStandardMaterial({ color: 0x2c241c, roughness: 1, flatShading: true }), woodM = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1, flatShading: true });
+  {
+    const hullM = new THREE.MeshStandardMaterial({ color: 0x2c241c, roughness: 1, flatShading: true }), woodM = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1, flatShading: true });
     const ship = new THREE.Group(); ship.position.set(-2, -0.4, -62); ship.rotation.set(0.05, 0.55, 0.32); ship.scale.setScalar(0.85); sc.add(ship);
     const hull = new THREE.Mesh(new THREE.BoxGeometry(11, 2.4, 3.4), hullM); hull.position.y = 1; ship.add(hull);
     const bow = new THREE.Mesh(new THREE.ConeGeometry(1.9, 4, 4), hullM); bow.rotation.set(0, Math.PI / 4, -Math.PI / 2); bow.position.set(7.2, 1.1, 0); bow.scale.set(1, 1, 0.8); ship.add(bow);

@@ -1,5 +1,8 @@
 # Changelog
 
+## Co-op: the torch and the flashlight can be dropped too
+- The torch and the flashlight get a Drop button in the backpack (like the flare gun, spear and shotgun): they lie on the ground until the friend (or you) picks them up. A player carries one light only, so picking one up is refused while you hold the other (`SINGLE_ITEMS` in src/logic.js). Flares and shells already had Drop.
+
 ## Easy / Medium / Hard (Whispering Forest only)
 - The old Calm Shores / Restless Isle / Storm's Fury row is gone from the New Game screen and the lobby; the engine still plays on `DEFAULT_LEVEL = 1` (client.js) for creature damage and storm timing, the same in all three modes. The only difficulty system now is Easy / Medium / Hard, set in ONE file: `public/js/core/difficulty.js` (`DIFFICULTY_CONFIG`: caves, zombie counts and respawn, where each of the 8 parts lies, the floating notes, where the code is, the texts). The Lost Civilization ignores it (the row is hidden) and plays as before.
 - The host picks it (New Game, or the co-op lobby: `{type:"difficulty"}`); the server keeps it in the run (`state.difficulty`), only the first seat can set it, it cannot change once the run has started, and a joiner sees it read-only. A run without one (an old save) is Hard.

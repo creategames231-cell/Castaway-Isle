@@ -225,7 +225,7 @@ function handleDrop(room, playerId, action, now) { // → an error text, or null
   const pos = freshPos(room, playerId, now); if (!pos) return "position unknown";
   const ground = room.ground || (room.ground = []); if (ground.length >= GROUND_MAX) return "too many things on the ground";
   const res = logic.takeFromPack(stateFor(room, playerId), action.item, action.qty); if (res.error) return res.error;
-  const near = ground.find((g) => g.item === action.item && g.c === (pos.c || "") && Math.hypot(g.x - pos.x, g.z - pos.z) < 1.5 && !["gun", "spear", "shotgun"].includes(g.item));
+  const near = ground.find((g) => g.item === action.item && g.c === (pos.c || "") && Math.hypot(g.x - pos.x, g.z - pos.z) < 1.5 && !logic.SINGLE_ITEMS.includes(g.item));
   if (near) near.qty += res.n; else ground.push({ id: "g" + (room.groundSeq = (room.groundSeq || 0) + 1), item: action.item, qty: res.n, x: pos.x, y: pos.y, z: pos.z, c: pos.c || "" });
   commitFor(room, playerId, { ...res.state, message: "You dropped " + (res.n > 1 ? res.n + " " : "") + logic.ITEM_NAMES[action.item] + "." }, false); return null;
 }
