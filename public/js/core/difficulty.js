@@ -22,7 +22,7 @@ export const DIFFICULTY_CONFIG = {
     // outsideMult: scales the zombies that come out of the caves and the night creatures' count; caveMult: the zombies that live inside a cave (0 = none). respawn: the timed Hard-cave respawn.
     zombies: { outsideMult: 0.4, caveMult: 0, respawn: { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 } },
     // Everything that lies in a cave today moves to an open-world spot, easy to find.
-    parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "settlement", "part-3": "circle", "part-4": "lumber", "part-5": "swamp", "part-6": "cabin", "part-7": "station" },
+    parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "settlement", "part-3": "circle", "part-4": "lumber", "part-5": "tower", "part-6": "cabin", "part-7": "station" },
     showAllHints: true, // every part shows a direction and a distance in the parts list from the start
     fuelCan: "hut", // the can of fuel (today in the Hidden cave): in a supply hut
     bane: "open",   // the Warden's Bane (today in the Hidden cave): lies in the open world
@@ -82,7 +82,7 @@ export function zombieSettingsFor(map, difficulty) { return map === "forest" && 
 // Where a spot is, in words (the notes and the parts list). The open-world areas have their own wording in BALANCE.zones.text.partWhere (used first).
 export const SPOT_TEXT = {
   camp: "in the abandoned expedition camp", wreckage: "in the wrecked vehicle out in the wild", settlement: "on the cart in the old settlement", swamp: "in a crate on a mound in the swamp",
-  cabin: "in the hunter's cabin", station: "in a locker in the research station", circle: "on the altar of the ancient stone circle", lumber: "on the workbench at the abandoned lumber camp",
+  cabin: "in the hunter's cabin", station: "in a locker in the research station", circle: "on the altar of the ancient stone circle", lumber: "on the workbench at the abandoned lumber camp", tower: "in a crate beside the radio tower",
   cave1: "in the Hidden cave", cave2: "in the Deep cave (the big entrance in the cliffs)", cave3: "in the Ancient cave, down the stairs at the far end of the Deep cave", cave4: "in the Sealed cave",
 };
 export const spotText = (k) => (B.zones.text.partWhere || {})[k] || SPOT_TEXT[k] || "somewhere out in the wild";

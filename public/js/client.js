@@ -3564,7 +3564,8 @@ function drawBigMap() {
     const s = ZN.spots[k]; drawIcon(ctx, "zone", tx(s.x), tz(s.z), 9); mapLabel(ctx, zoneName(k), tx(s.x), tz(s.z) + 11);
   }
   if (boatSpot) { drawIcon(ctx, "exit", tx(boatSpot.pos.x), tz(boatSpot.pos.z), 12); mapLabel(ctx, B.zones.exitName, tx(boatSpot.pos.x), tz(boatSpot.pos.z) + 13, "#ffd9a0"); }
-  for (const h of hutsInfo()) { drawIcon(ctx, "hut", tx(h.x), tz(h.z), 8); mapLabel(ctx, "Hut", tx(h.x), tz(h.z) + 9); } // after the places, so a hut never hides a place name
+  const fm = fuelMark();
+  for (const h of hutsInfo()) { drawIcon(ctx, "hut", tx(h.x), tz(h.z), 8); if (h.fuel && fm) { drawIcon(ctx, "fuel", tx(h.x) + 15, tz(h.z) - 4, 8); mapLabel(ctx, "Hut: fuel can", tx(h.x), tz(h.z) + 9, "#ff9a8a"); } else mapLabel(ctx, "Hut", tx(h.x), tz(h.z) + 9); } // after
   for (const p of EX.foundParts) drawIcon(ctx, "part", tx(p.x), tz(p.z), 8);
   const built = (G.view && G.view.shelters) || [];
   for (const sp of campSpots) if (built.includes(sp.id)) drawIcon(ctx, "shelter", tx(sp.pos.x), tz(sp.pos.z), 8);
@@ -4152,7 +4153,21 @@ function toggleTips(force) {
     if (G.mapOpen) toggleBigMap(false);
     if (document.exitPointerLock) document.exitPointerLock();
     const src = document.querySelector("#strategiesSrc ul");
-    tipsEl.innerHTML = '<div class="tips-box"><h3>\u{1F4A1} Winning strategies</h3><ul>' + (src ? src.innerHTML : "") + '</ul><button data-close="1">Close</button></div>';
+    let listHtml = src ? src.innerHTML : "";
+    if (src && ((G.map === "forest" && (G.difficulty === "medium" || G.difficulty === "hard")) || G.map === "ruins")) { // Medium / Hard: the parts are only explained by the floating notes in the caves. "Get a light" goes (the cave point below now mentions it) and that clue takes its place
+      const box = document.createElement("ul"); box.innerHTML = listHtml; const lis = Array.from(box.children);
+      const note = G.map === "ruins" // (the Lost Civilization has no floating cave notes: its parts are explained by notes lying around the ruins)
+        ? "<strong>Find the notes.</strong> Most parts show ??? at first. Read the notes lying around the ruins: the <strong>Quarry</strong>, the <strong>Dry riverbed</strong>, the <strong>Watchtower</strong> and the <strong>Buried library</strong> each tell you where a part is, and the note in the <strong>Hidden cave</strong> has the last number of the library code."
+        : G.difficulty === "hard"
+        ? "<strong>Find the cave notes.</strong> The parts list shows ??? at first. The glowing note in the <strong>Hidden cave</strong> tells you where <strong>4 parts</strong> are; the glowing note in the <strong>Sealed cave</strong> tells you where the <strong>other 4</strong>."
+        : "<strong>Find the cave note.</strong> The parts list shows ??? at first. The glowing note in the <strong>Hidden cave</strong> tells you where <strong>all the parts</strong> are.";
+      if (lis[1]) lis[1].remove();
+      const rest = Array.from(box.children); if (rest[3]) rest[3].insertAdjacentHTML("afterend", "<li>" + note + "</li>"); // right after "Plan the parts"
+      Array.from(box.children).forEach((li, i) => { const st = li.querySelector("strong"); if (st) st.textContent = (i + 1) + ". " + st.textContent.replace(/^\d+\.\s*/, ""); }); // renumber 1..6
+      for (const li of box.children) if (/Prepare for the caves/.test(li.textContent)) li.innerHTML = li.innerHTML.replace("Take the Heavy Rock Breaker, then keep", "Take the Heavy Rock Breaker, carry a torch or the flashlight (the shop sells a torch), then keep");
+      listHtml = box.innerHTML;
+    }
+    tipsEl.innerHTML = '<div class="tips-box"><h3>\u{1F4A1} Winning strategies</h3><ul>' + listHtml + '</ul><button data-close="1">Close</button></div>';
   }
 }
 tipsEl.addEventListener("click", (e) => { if (e.target === tipsEl || e.target.closest("button")) toggleTips(false); });
@@ -4982,7 +4997,7 @@ function updatePartsPanel() {
   const showAll = !!(G.map === "forest" && isDifficulty(G.difficulty) && DIFFICULTY_CONFIG[G.difficulty].showAllHints);
   const gate = G.map === "forest" && isDifficulty(G.difficulty) && !!DIFFICULTY_CONFIG[G.difficulty].gateHints, gatedIds = gate ? Object.keys(cfgN).filter((id) => cfgN[id].floating && items.includes(id)).join(",") : ""; // Medium / Hard: a part is "???" until the floating note that explains it is picked up
   const collapsed = !isTouch && !!G.partsHidden;
-  const key = (collapsed ? "folded|" : "") + found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {}) + "|" + gatedIds + "|" + G.worldSeed + "|" + JSON.stringify(ZN.partAt || {}); // a new game (new seed / part layout) must redraw the hints
+  const key = (collapsed ? "folded|" : "") + (v.hasFuel ? "F|" : "") + hutsInfo().length + "|" + found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {}) + "|" + gatedIds + "|" + G.worldSeed + "|" + JSON.stringify(ZN.partAt || {}); // a new game (new seed / part layout) must redraw the hints
   if (key === partsPanelKey) { partsPanel.style.display = "block"; return; } // (position above is refreshed every call)
   partsPanelKey = key;
   if (collapsed) { partsPanel.innerHTML = '<div style="font-weight:700;letter-spacing:.04em;color:#c8fa4b">📋 VEHICLE PARTS ' + found.length + "/" + B.parts.length + ' <span style="font-weight:400;opacity:.7">· press P to show</span></div>'; partsPanel.style.display = "block"; return; }
@@ -4991,9 +5006,12 @@ function updatePartsPanel() {
     const got = found.includes("part-" + i);
     let hint = "";
     const open = !gate || Object.keys(cfgN).some((id) => cfgN[id].floating && items.includes(id) && (cfgN[id].part || []).includes(i)); // (Medium / Hard: only a floating note tells where a part is)
-    if (!got && open) { if (i < 3 || showAll) hint = partVagueHint(p.name) || (/^cave/.test(spotOfPart(ZN.partAt, p.name) || "") ? "" : (i < 3 ? p.hint : "")); for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i].replace("{where}", partWhere(p.name)); } }
+    if (!got && open) { if (showAll && partSpot(p.name)) hint = "This part is " + partWhere(p.name) + "."; else if (i < 3 || showAll) hint = partVagueHint(p.name) || (/^cave/.test(spotOfPart(ZN.partAt, p.name) || "") ? "" : (i < 3 ? p.hint : "")); for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i].replace("{where}", partWhere(p.name)); } }
     html += '<div style="opacity:' + (got ? 1 : 0.85) + '">' + (got ? '<span style="color:#7dff6b">\u2713</span> ' + partLabel(i) : '<span style="opacity:.6">\u25A1</span> ' + (hint ? partLabel(i) : "???")) + (hint ? '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">' + hint + "</div>" : "") + "</div>";
   });
+  { const fm = fuelMark(), fw = isBoatMap() ? "pitch" : "fuel can"; // where the fuel is: Easy a supply hut, Medium / Hard the Hidden cave
+    if (fm) html += '<div style="margin-top:4px;opacity:.85"><span style="opacity:.6">□</span> ' + fw[0].toUpperCase() + fw.slice(1) + '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">The ' + fw + " is in " + fm.where + ": look for the red can marked on the map (M).</div></div>";
+    else if (v.hasFuel) html += '<div style="margin-top:4px"><span style="color:#7dff6b">✓</span> ' + fw[0].toUpperCase() + fw.slice(1) + "</div>"; }
   { // the lock code: the digits you have found so far (a new random code every run)
     const nd = v.noteDigits || {}, cc = codeFor(G.map, G.difficulty);
     const shown = cc.mode === "single" ? (nd[singleCodeNote(cc)] ? String(nd[singleCodeNote(cc)].digit).split("").join(" ") : "? ? ?") : (B.zones.text.codeSlots[G.map] || []).map((id) => (nd[id] ? nd[id].digit : "?")).join(" ");
@@ -5325,7 +5343,13 @@ function updateExploreHint() {
   if (!exHintShown) { exploreHintEl.style.display = "block"; exHintShown = true; }
 }
 
-const MARK = { friend: "#4cc9ff", body: "#ff4d4d", spray: "#ff6a5a", torch: "#ffb13d", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
+const MARK = { friend: "#4cc9ff", body: "#ff4d4d", spray: "#ff6a5a", torch: "#ffb13d", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", fuel: "#ff3b2f", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
+// Where the can of fuel (boat maps: the pitch) is: Easy = one supply hut, otherwise the Hidden cave (its entrance on the island). null once it is found.
+function fuelMark() {
+  if (G.view && G.view.hasFuel) return null;
+  const h = hutsInfo().find((x) => x.fuel); if (h) return { x: h.x, z: h.z, hut: true, where: "a supply hut" };
+  const s = ZN.spots && ZN.spots.hidden; return s ? { x: s.x, z: s.z, hut: false, where: "the Hidden cave" } : null;
+}
 function drawIcon(ctx, kind, x, y, s) {
   if (kind === "hint") { // a faint "?" (the unfound spade is somewhere close)
     ctx.fillStyle = MARK.hint; ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = 2.5; ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -5355,6 +5379,8 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.moveTo(x, y - s * 1.3); ctx.quadraticCurveTo(x + s * 1.0, y - s * 0.1, x, y + s * 0.95); ctx.quadraticCurveTo(x - s * 1.0, y - s * 0.1, x, y - s * 1.3);
   } else if (kind === "zone") { // a discovered area: ring with a dot
     ctx.arc(x, y, s * 0.85, 0, Math.PI * 2); ctx.closePath(); ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, s * 0.3, 0, Math.PI * 2);
+  } else if (kind === "fuel") { // the red jerry can of fuel (Easy: it lies in one supply hut): a can with a spout and a handle notch
+    ctx.moveTo(x - s * 0.7, y + s); ctx.lineTo(x - s * 0.7, y - s * 0.55); ctx.lineTo(x - s * 0.15, y - s * 0.55); ctx.lineTo(x + s * 0.05, y - s); ctx.lineTo(x + s * 0.35, y - s); ctx.lineTo(x + s * 0.35, y - s * 0.55); ctx.lineTo(x + s * 0.7, y - s * 0.55); ctx.lineTo(x + s * 0.7, y + s);
   } else if (kind === "ammo") { // square
     ctx.rect(x - s * 0.7, y - s * 0.7, s * 1.4, s * 1.4);
   } else { // part: diamond
@@ -5501,7 +5527,8 @@ function updateMinimap() {
       if (k === "shipwreck" || false) continue;
       plot("zone", ZN.spots[k].x, ZN.spots[k].z, 4.5, true, zoneName(k));
     }
-    for (const h of hutsInfo()) if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); // huts show up on the map only when you are close
+    { const fm = fuelMark(); if (fm && !fm.hut) plot("fuel", fm.x, fm.z + 3, 5.5, true, "Fuel"); } // Medium / Hard: the Hidden cave entrance
+    for (const h of hutsInfo()) { if (h.fuel && !(G.view && G.view.hasFuel)) plot("fuel", h.x, h.z, 5.5, true, "Fuel"); else if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); } // huts show up on the map only when you are close (the hut with the fuel can always, until the fuel is found)
     if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
     for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && !(ab.inCave && !ab.markAt)) plot(ab.mapKind || "ammo", ab.markAt ? ab.markAt.x : ab.pos.x, ab.markAt ? ab.markAt.z : ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind === "spray" ? 5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : ab.mapKind === "spray" ? "Spray" : undefined);
     if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true, B.zones.exitName);

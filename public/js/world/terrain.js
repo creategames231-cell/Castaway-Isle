@@ -2430,7 +2430,7 @@ const HC = BALANCE.huts;
 let HS = { huts: [], res: null, meds: [] };
 const hutRes = () => HS.res || (HS.res = { geo: [], mat: [] });
 export function hutPositions() { return HS.huts.map((h) => h.pos); }
-export function hutsInfo() { return HS.huts.map((h) => ({ kind: h.kind, x: h.pos.x, z: h.pos.z, h: h.pos.y, yaw: h.yaw })); } // minimap + ?debug=1
+export function hutsInfo() { return HS.huts.map((h) => ({ kind: h.kind, x: h.pos.x, z: h.pos.z, h: h.pos.y, yaw: h.yaw, fuel: !!h.hasFuelCan })); } // minimap + ?debug=1
 export function resetHuts() {
   if (TL) for (const m of HS.meds || []) { TL.scene.remove(m.mesh); const i = TL.ammoBoxes.indexOf(m.entry); if (i !== -1) TL.ammoBoxes.splice(i, 1); }
   if (TL) for (const h of HS.huts) { TL.scene.remove(h.group); for (const e of h.pickups) { const i = TL.ammoBoxes.indexOf(e); if (i !== -1) TL.ammoBoxes.splice(i, 1); } }
@@ -2562,6 +2562,7 @@ function placeHutFuelCan(THREE) {
   const e = { mesh: can, pos: wp, taken: false, hidden: true, label: CT.fuelcan,
     onTake: () => { TL.send({ type: "action", action: { type: "find_fuel" } }); TL.pushToast(CT.fuelcanTaken, true); TL.playTone({ freq: 300, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 600 }); } };
   if (TL.G.view && TL.G.view.hasFuel) { e.taken = true; can.visible = false; }
+  hut.hasFuelCan = true; // (the maps mark this hut with a fuel can until the fuel is found)
   hut.pickups.push(e); TL.ammoBoxes.push(e);
 }
 const medNote = (id) => (BALANCE.huts.medicineAt.includes(id) ? " And a medkit (G)." : ""); // the crates that also hold a medkit (BALANCE.huts.medicineAt)
@@ -3417,6 +3418,7 @@ function buildLumber(K, P, s) { // abandoned lumber camp: the hunter's cabin key
   for (const [x, z, w, d] of [[-6, -3, 3.8, 2], [-6.6, 1.2, 3.8, 1.8], [5.5, -5, 3.8, 1.8]]) solidAt(s, x, z, w, d); // the log piles
   entryAt(s, 3.9, 4.5, 1.0, LT.keyLabel, () => { if (hasItem("key-cabin")) { TLZ.pushToast(LT.crateEmpty, true); return false; } collect("key-cabin"); TLZ.pushToast(LT.keyTaken, true); TLZ.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 700 }); return false; });
   noteEntry(s, 3.0, 4.9, 1.0, "n-lumber"); crateEntry(s, -3.6, 5.2, 0.7, "loc-lumber");
+  if (TLZ.G.map === "forest" && TLZ.G.difficulty === "easy") return; // Easy: there is no cave to break open, so no Heavy Rock Breaker
   breakerItem(K, s, -0.9, 2.9, 0); // the Heavy Rock Breaker that opens the sealed cave
   if (TLZ.G.seats && TLZ.G.seats.length > 1 && !TLZ.G.spectator) breakerItem(K, s, 5.0, 4.6, 1); // two players: a second hammer a few steps away, on the ground beside the workbench with the red toolbox, one for each
 }
@@ -3497,7 +3499,9 @@ function buildTower(K, P, s) { // radio tower: a steel mast with a blinking ligh
   box(g, 0.1, 6, 0.1, steel, 0, 19, 0);
   const beacon = new THREE.Mesh(K.geo("bcn", () => new THREE.SphereGeometry(0.25, 8, 6)), red); beacon.position.y = 22.3; g.add(beacon);
   box(g, 3.2, 2.4, 2.6, shed, 4, 1.2, 1); box(g, 3.4, 0.16, 2.8, K.mat(0x4a4e48, 0.9), 4, 2.5, 1); box(g, 0.6, 1.0, 0.4, K.mat(0x2a2d2f, 0.5, 0.4), 4, 1.0, 2.1); box(g, 0.3, 0.1, 0.05, K.basic(0x38ff7a), 4, 1.3, 2.32);
+  box(g, 0.9, 0.5, 0.9, K.mat(0x6b5636, 0.9), 6.6, 0.25, 1); // (Easy: a vehicle part can lie in this crate beside the shed)
   placeGroup(g, s);
+  anchor("tower", s, 6.6, 1, 0.75);
   ZN.anims.push((t) => { beacon.visible = Math.sin(t * 3.2) > 0; });
   solidAt(s, 4, 1, 3.2, 2.6); solidAt(s, 0, 0, 2.7, 2.7); // the shed and the mast
   entryAt(s, 4, 3.0, 1.0, LT.radioLabel, () => {
