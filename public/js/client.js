@@ -1850,7 +1850,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   for (let i = 0; i < B.parts.length; i++) {
     const pd = B.parts[i], ring = isRuins && pd.ringRuins ? pd.ringRuins : pd.ring, a0 = sectorOffset + (i / B.parts.length) * Math.PI * 2;
     const at = partSpot(pd.name) || cavePartSpot(pd.name); // Battery: abandoned camp, Engine part: wreckage, Wheel: settlement, Fuel component: cliffs, Starter: stone circle (forest)
-    if (at) { const mesh = createVehiclePart(i); mesh.position.copy(at); scene.add(mesh); artifacts.push({ mesh, id: "part-" + i, pos: at.clone(), locked: partGate(pd.name) }); } // locked: a gate (cabin door, keypad) keeps it out of reach until it is opened
+    if (at) { const mesh = createVehiclePart(i), pg = partGate(pd.name); mesh.position.copy(at); scene.add(mesh); artifacts.push({ mesh, id: "part-" + i, pos: at.clone(), locked: () => partNoteGated(i) || !!(pg && pg()) }); } // locked: a gate (cabin door, keypad) keeps it out of reach until it is opened; Medium / Hard: the part does not even appear until its note is picked up
     else placeArtifact("part-" + i, () => createVehiclePart(i), { a0, a1: a0 + (Math.PI * 2) / B.parts.length * 0.8, r0: ring[0], r1: ring[1] });
   }
 
@@ -4409,6 +4409,16 @@ function refreshMenuBest() {
     '<span class="mb">' + ic('<circle cx="14" cy="5" r="2"/><path d="M10 21 L12 14 L9 12 L11 8 L15 10 L18 13 M12 14 L15 21 M8 9 L5 12"/>') + b.runs + " run" + (b.runs === 1 ? "" : "s") + "</span>"
     : "";
 }
+// why the run ended (for the defeat screen): the Warden / a creature (it bit us in the last few seconds), the storm, or the body giving out (thirst, hunger, or nothing in particular)
+function deathCauseOf(v) {
+  const bit = performance.now() - (G.lastHitAtMs || 0) < 6000, kind = G.lastHitKind;
+  if (bit && kind === "warden") return { title: "KILLED BY THE HOLLOW WARDEN", why: B.warden.deathText };
+  if (bit) return { title: "KILLED BY A CREATURE", why: "A creature caught you." };
+  if (v.weather === "storm") return { title: "KILLED BY THE STORM", why: "The storm was too much for you. Find shelter next time." };
+  if (v.thirst <= 0) return { title: "YOU DIED", why: "You died of thirst." };
+  if (v.hunger <= 0) return { title: "YOU DIED", why: "You starved." };
+  return { title: "YOU DIED", why: "Your health ran out." };
+}
 function finishRun(v) {
   if (runSaved) return;
   runSaved = true;
@@ -4426,6 +4436,18 @@ function finishRun(v) {
     tile("Creatures defeated", RUN.kills) +
     tile("Distance travelled", Math.round(RUN.dist) + " m") +
     tile("Shelters built", RUN.shelters);
+  { // the winners' board ("Escape achieved!"): the same numbers, shown as a summary
+    const two = (G.seats || []).length > 1, row = (l, val, yes) => '<div class="row"><span>' + l + "</span><b" + (yes ? ' class="yes"' : "") + ">" + val + "</b></div>";
+    const wm = document.getElementById("winRows"), ws = document.getElementById("winSub");
+    const win = !!v.win, dc = G.deathCause || { title: "YOU DIED", why: "" }, sw = document.getElementById("screen-win"), wc = document.getElementById("winCause");
+    if (sw) sw.classList.toggle("lose", !win);
+    document.getElementById("winTitle").textContent = win ? "ESCAPE ACHIEVED!" : dc.title;
+    if (wc) { wc.textContent = win ? "" : dc.why; wc.style.display = win ? "none" : "block"; }
+    document.getElementById("winContinue").innerHTML = win ? "CONTINUE &#9654;" : "RETRY &#9654;"; document.getElementById("winMenu").style.display = win ? "none" : "";
+    if (ws) ws.textContent = win ? (two ? "Great work, Survivors! You built your way home!" : "Great work, Survivor! You built your way home!") : (two ? "Great effort, Survivors! Try again to conquer the island!" : "Great effort, Survivor! Try again to conquer the island!");
+    const ok = (yes, text) => '<div class="row"><span>' + text[0] + "</span><b" + (yes ? ' class="yes"' : ' class="no"') + ">" + text[1] + "</b></div>";
+    if (wm) wm.innerHTML = row("Total days survived", daysSurvived + (daysSurvived === 1 ? " Day" : " Days")) + (win ? row("Vehicle parts found", v.artifactsFound + "/" + v.artifactsTotal, v.artifactsFound >= v.artifactsTotal) : ok(v.artifactsFound >= v.artifactsTotal, ["Vehicle parts found", v.artifactsFound + "/" + v.artifactsTotal])) + row("Resources stockpiled", RUN.wood + RUN.food + RUN.water) + (win ? row(isBoatMap() ? "Boat completed" : "Vehicle repaired", "✓ Yes", true) : ok(false, [isBoatMap() ? "Boat completed" : "Vehicle repaired", "No ✗"])) + row("Survivors escaped", win ? (two ? 2 : 1) : 0) + row("Creatures defeated", RUN.kills);
+  }
   const best = loadBest();
   document.getElementById("bestRun").textContent = "Best so far: " + best.days + " day" + (best.days === 1 ? "" : "s") + " · " + best.parts + "/" + v.artifactsTotal + " parts";
   refreshMenuBest();
@@ -4982,6 +5004,12 @@ function partVagueHint(name) {
   const dx = at.x - o.x, dz = at.z - o.z;
   return B.zones.text.partVague.replace("{dir}", EX_SECTORS[sectorOf(bearingOf(dx, dz))]).replace("{m}", String(Math.max(10, Math.round(Math.hypot(dx, dz) / 10) * 10)));
 }
+// Medium / Hard: a part is not on the land (not seen, not to be taken) until the floating note that tells where it lies has been picked up (the Hidden cave's note, and on Hard the Sealed cave's note for the other four)
+function partNoteGated(i) {
+  if (G.map !== "forest" || !isDifficulty(G.difficulty) || !DIFFICULTY_CONFIG[G.difficulty].gateHints) return false;
+  const items = (G.view && G.view.items) || [], cfgN = G.cfgNotes || {};
+  return !Object.keys(cfgN).some((id) => cfgN[id].floating && items.includes(id) && (cfgN[id].part || []).includes(i));
+}
 function updatePartsPanel() {
   const v = G.view; if (!v || G.menuMode || v.gameOver || !document.getElementById("app").classList.contains("playing") || (isTouch && !G.partsOpen)) { if (partsPanel.style.display !== "none") partsPanel.style.display = "none"; return; }
   if (isTouch) { // phones: the list is a centred card opened with the 📋 button (it used to sit over the joystick); tap it to close
@@ -5041,7 +5069,7 @@ function openCode(title, check, onOk, onBad) {
   const digits = [0, 0, 0], els = [];
   const btn = (txt, fn) => { const b = document.createElement("button"); b.textContent = txt; b.style.cssText = "background:#222a2c;color:#eee;border:1px solid #556;border-radius:8px;padding:6px 14px;font-size:16px;cursor:pointer"; b.addEventListener("click", fn); return b; };
   for (let i = 0; i < 3; i++) { const col = document.createElement("div"); const num = document.createElement("div"); num.style.cssText = "font:700 34px ui-monospace,monospace;margin:4px 0"; num.textContent = "0"; els.push(num); col.append(btn("\u25B2", () => { digits[i] = (digits[i] + 1) % 10; num.textContent = digits[i]; }), num, btn("\u25BC", () => { digits[i] = (digits[i] + 9) % 10; num.textContent = digits[i]; })); row.appendChild(col); }
-  const close = () => { G.codeOpen = false; ov.remove(); window.removeEventListener("keydown", onKey, true); if (!isTouch && !G.paused) renderer.domElement.requestPointerLock(); };
+  const close = () => { G.codeOpen = false; ov.remove(); window.removeEventListener("keydown", onKey, true); if (!isTouch && !G.paused) lockPointer(); };
   let busy = false, enterBtn = null;
   const submit = async () => {
     if (busy) return; busy = true;
@@ -5228,11 +5256,11 @@ function updateHud() {
   if (v.dead && !G.deadFx) { G.deadFx = true; sfxDeath(); } else if (!v.dead) G.deadFx = false; // co-op: I fell, the game goes on
   const overlay = document.getElementById("overlay");
   if (v.gameOver) {
-    if (!deathSoundPlayed) { G.deathByWarden = !v.win && G.lastHitKind === "warden" && performance.now() - (G.lastHitAtMs || 0) < 6000; deathSoundPlayed = true; if (!v.win) sfxDeath(); } // (a win has no sound: the escape banner is the notification)
+    if (!deathSoundPlayed) { G.deathByWarden = !v.win && G.lastHitKind === "warden" && performance.now() - (G.lastHitAtMs || 0) < 6000; deathSoundPlayed = true; if (!v.win) { sfxDeath(); G.deathCause = deathCauseOf(v); } } // (a win has no sound: the escape banner is the notification)
     finishRun(v);
     app.classList.remove("playing"); // hide the in-game HUD behind the end screen
     overlay.classList.remove("hidden");
-    showScreen("screen-gameover");
+    showScreen("screen-win");
     const titleEl = document.getElementById("overlayTitle");
     const byWarden = G.deathByWarden; // latched on the first game-over frame
     titleEl.textContent = v.win ? "You Escaped the Island!" : byWarden ? "Killed by the Hollow Warden" : "Game Over";
@@ -5240,6 +5268,8 @@ function updateHud() {
     document.getElementById("overlayText").textContent = v.win
       ? (v.message || "You made it off Castaway Isle.")
       : byWarden ? B.warden.deathText : "You were unable to survive. " + (v.message || "");
+    document.getElementById("winMenu").onclick = () => { send({ type: "reset" }); selectedMap = null; selectedLevel = DEFAULT_LEVEL; resetDifficultyPick(); document.getElementById("begin").disabled = true; showScreen("screen-menu"); document.getElementById("app").classList.remove("playing"); };
+    document.getElementById("winContinue").onclick = () => document.getElementById("playAgain").click(); // (Continue: the same as Play again)
     document.getElementById("playAgain").onclick = () => {
       send({ type: "reset" });
       document.querySelectorAll(".pick-btn").forEach((b) => b.classList.remove("selected"));
@@ -6124,6 +6154,8 @@ function startDrive() {
   if (pairOn()) { // co-op: I am the driver; the car (boat) waits for the friend to get in (if they are around) so they are not left behind
     G.rideRole = "driver"; G.friendSeated = false; G.rideTgt = null; DRV.snapAt = 0;
     sendEvt("car", { t: "d" });
+    const friendId = (G.seats || []).find((id) => id !== G.you), nearC = partnerPos();
+    if (friendId && nearC && nearC.c === "" && Math.hypot(nearC.x - boatSpot.pos.x, nearC.z - boatSpot.pos.z) < 40 && !(G.seatedIds || []).includes(friendId)) seatAvatar(friendId, -1); // (a friend by the car is shown in the passenger seat at once: nobody stands outside while they get in)
     const f = partnerPos();
     if (f && f.c === "" && Math.hypot(f.x - boatSpot.pos.x, f.z - boatSpot.pos.z) < 60) { G.driveWait = { until: performance.now() + 40000, hintAt: 0 }; showHint("Waiting for your friend to get in the " + (isBoatMap() ? "boat" : "car") + "..."); }
   }
@@ -6132,6 +6164,7 @@ function driveWaiting() { // co-op: true while the vehicle holds for the friend 
   if (!G.driveWait) return false;
   const nowW = performance.now(), what = isBoatMap() ? "boat" : "car";
   if (G.friendSeated || nowW > G.driveWait.until || !partnerPos()) { const seated = G.friendSeated; G.driveWait = null; showHint(seated ? "Your friend is seated. " + vehicleText("drive") : vehicleText("drive")); return false; }
+  if (nowW > (G.driveWait.callAt || 0)) { G.driveWait.callAt = nowW + 2000; sendEvt("car", { t: "d" }); } // (asked again every two seconds: a friend who comes near is seated at once)
   if (nowW > G.driveWait.hintAt) { G.driveWait.hintAt = nowW + 5000; showHint("Waiting for your friend to get in the " + what + " (they walk to it and press E)..."); }
   return true;
 }
@@ -6173,6 +6206,7 @@ function poseCar(br, dt) {
   const bump = Math.sin(performance.now() / 1000 * 22) * 0.015 * THREE.MathUtils.clamp(DRV.v / 10, 0, 1), y = (DRV.s > br.length - 8 ? 0.6 : Math.max(0.45, islandHeight(x, z))) + bump; // the road is flat; on the beach follow the ground; the safe island is a little higher
   car.visible = true; boatSpot.frame.visible = false; car.position.set(x, y, z); car.rotation.y = Math.atan2(d.x, d.z) + DRV.yawOff;
   for (const w of car.userData.car.wheelSpin) w.rotation.x += DRV.v * dt / 0.43;
+  if (player) { const st = carSeatPose(G.rideRole === "passenger" ? -1 : 1); if (st) { player.visible = true; player.position.set(st.x, st.y, st.z); player.rotation.set(0, st.yaw, 0); } } // you are seen in your seat too: the driver at the wheel, the passenger on the right (in every mode)
   { // the chase camera; once the barrier is down and the crowd stands behind, it swings round in front of the car and looks back at them
     const k = crowd.on ? easeK(THREE.MathUtils.clamp((performance.now() - crowd.t0 - 700) / 1600, 0, 1)) : 0, L = THREE.MathUtils.lerp;
     const cx = x - d.x * 9 + rx * DRV.lat * 0.4, cy = y + 3.5, cz = z - d.z * 9 + rz * DRV.lat * 0.4, lx = x + d.x * 6, ly = y + 1.2, lz = z + d.z * 6;
@@ -6249,8 +6283,12 @@ function onCarEvt(from, d) { // the friend's news about the car
       if (from < G.you && G.driveWait) { endDrive(true); G.friendDriving = true; G.driverId = from; startRide(); }
       return;
     }
-    G.friendDriving = true; G.driverId = from; seatAvatar(from, 1);
-    if (!G.escaping) showHint("Your friend is in the car! Go to it and press E to sit beside them.");
+    G.friendDriving = true; G.driverId = from; if (!(G.seatedIds || []).includes(from)) seatAvatar(from, 1);
+    if (!G.escaping) {
+      const near = player && boatSpot && !G.inCave && !(G.view && (G.view.dead || G.view.gameOver)) && Math.hypot(player.position.x - boatSpot.pos.x, player.position.z - boatSpot.pos.z) < 40;
+      if (near) startRide(); // (you are by the car: you are seated beside your friend at once, nobody is left standing outside)
+      else showHint("Your friend is in the " + (isBoatMap() ? "boat" : "car") + "! Go to it and press E to sit beside them.");
+    }
   } else if (d.t === "p") { // the friend took the passenger seat
     G.friendSeated = true;
     if (G.rideRole === "driver") { seatAvatar(from, -1); showHint("Your friend is seated beside you."); }
@@ -6580,7 +6618,7 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("keyup", (e) => { G.keys[e.key.toLowerCase()] = false; if (e.key === "Shift") G.sprint = false; });
 renderer.domElement.addEventListener("click", () => {
   if (isTouch) return;
-  if (!G.pointerLocked) { renderer.domElement.requestPointerLock(); return; }
+  if (!G.pointerLocked) { lockPointer(); return; }
   triggerAttack();
 });
 if (isTouch) {
@@ -6680,7 +6718,7 @@ document.getElementById("menuNewGame").addEventListener("click", () => showScree
 // The world is rebuilt the same way for the same map; things that only live in the browser (flashlight, torch, spade) have to be found again.
 function continueRun() {
   const v = G.view; if (!v || !v.levelLocked || v.gameOver || G.spectator || loadingBusy) return;
-  if (!isTouch) { try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => { }); } catch { /* started by itself (a friend's lobby), not by a click: the first click on the game captures the mouse */ } }
+  if (!isTouch) { try { lockPointer(); } catch { /* started by itself (a friend's lobby), not by a click: the first click on the game captures the mouse */ } }
   runWithLoader(async () => {
     deathSoundPlayed = false; G.level = v.level; G.difficulty = isDifficulty(v.difficulty) ? v.difficulty : DEFAULT_DIFFICULTY;
     await buildWorld(v.map, v.seed, v.layout, v.partAt); setMenuMode(false); resetExploration();
@@ -6825,7 +6863,7 @@ function closePauseMenu() {
   G.paused = false;
   document.getElementById("overlay").classList.add("hidden");
   document.getElementById("app").classList.add("playing");
-  if (!isTouch) renderer.domElement.requestPointerLock();
+  if (!isTouch) lockPointer();
 }
 function togglePauseMenu() { if (G.paused) closePauseMenu(); else openPauseMenu(); }
 document.getElementById("btnPauseMenu").addEventListener("click", togglePauseMenu);
@@ -6999,7 +7037,7 @@ function runWithLoader(work) {
 document.getElementById("begin").addEventListener("click", () => {
   if (!selectedMap || !selectedLevel || loadingBusy) return;
   if (new URLSearchParams(location.search).get("room") && G.seats && G.seats.length > 1 && G.view && G.view.levelLocked && !G.view.gameOver && !confirm("A shared game is already running. A new expedition restarts it for BOTH players. Start a new one?")) return;
-  if (!isTouch) renderer.domElement.requestPointerLock(); // asked now, while the click still counts as a user gesture
+  if (!isTouch) lockPointer(); // asked now, while the click still counts as a user gesture
   runWithLoader(async () => {
     deathSoundPlayed = false;
     G.level = selectedLevel;
@@ -7035,10 +7073,13 @@ function roomToken(set) {
 }
 const joinMsg = () => ({ type: "join", playerId: playerId(), token: roomToken(), ch: G.character || "castaway", name: G.myName || "" });
 // The names of the two players (typed in the co-op menu or the lobby; nobody typed one: "Guest" for you, "Friend" for the other player).
+function lockPointer() { // asks for the mouse; skipped quietly when the page is in a background tab / not focused / not allowed (WrongDocumentError, SecurityError), the next click on the game captures it
+  try { if (document.pointerLockElement === renderer.domElement || !document.hasFocus() || document.visibilityState !== "visible") return; const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => { }); } catch { /* not allowed right now */ }
+}
 function cleanPlayerName(s) { return String(s || "").normalize("NFC").replace(/[^\p{L}\p{N} _.'-]/gu, "").replace(/\s+/g, " ").slice(0, 16).trim(); }
 try { G.myName = cleanPlayerName(localStorage.getItem("hf:coop:name")); } catch { G.myName = ""; }
 // a player's name: from the server's list, or (when the server is older and does not keep names) from the player's own message in the game ("nm")
-function nameOf(id) { return (G.names || {})[id] || (G.evtNames || {})[id] || ""; }
+function nameOf(id) { if (id && id === G.you) return G.myName || ""; return (G.names || {})[id] || (G.evtNames || {})[id] || ""; } // (our own name is always what is typed in the box right now, not the server's older copy)
 function friendName() { const other = (G.seats || []).find((id) => id !== G.you); return (other && nameOf(other)) || "Friend"; }
 function playerId() {
   const key = "hf:game:playerId";
@@ -7478,6 +7519,7 @@ function animate() {
     updateWardenStory(dt); // its banner / flash timers must keep running (and are cleared when the game is over)
     { const pe = document.getElementById("prompt"); if (pe && pe.style.display !== "none") pe.style.display = "none"; } // no stale "[E] get in" while driving
     if (G.view) updateToasts(G.view); // hints and toasts keep fading while you drive
+    if (pairOn()) remote.update(dt, G.inCave || "", player && player.position, bodyCtx()); // the friend is drawn too (in the car's seat), not left standing where they were
     if (G.view && G.view.gameOver) { // the server ended the game (you escaped): show the end screen over the last view
       const eb = document.getElementById("escapeBanner"); if (eb) eb.classList.remove("show");
       updateHud();
@@ -7590,6 +7632,7 @@ if (DEBUG) {
     },
     // ── Warden story test hooks ──
     stage: () => G.view && { day: G.view.day, stage: G.view.wardenStage, reason: G.view.wardenEscapeReason, hp: G.view.wardenHp, dead: G.view.wardenDead, debug: !!G.view.debugEnabled },
+    view: () => G.view, act: (action) => send({ type: "action", action }), // tests: the server's state, and any action
     story: storyDebug, storyTrigger: debugStoryTrigger, skipCine,
     sound: { carStart() { initAudioGraph(); startCarEngine(); }, carSpeed: carEngineUpdate, carStop: stopCarEngine, escape() { initAudioGraph(); sfxEscape(); } }, // replaces the old sound-test.html: __dbg.sound.carStart(), .carSpeed(0..1), .carStop(), .escape()
     escape(reason = "door") { send({ type: "action", action: reason === "door" ? { type: "warden_door" } : { type: "debug", parts: 3 } }); }, // frees the Warden through the real server rules

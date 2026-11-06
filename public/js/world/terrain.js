@@ -3499,7 +3499,6 @@ function buildTower(K, P, s) { // radio tower: a steel mast with a blinking ligh
   box(g, 0.1, 6, 0.1, steel, 0, 19, 0);
   const beacon = new THREE.Mesh(K.geo("bcn", () => new THREE.SphereGeometry(0.25, 8, 6)), red); beacon.position.y = 22.3; g.add(beacon);
   box(g, 3.2, 2.4, 2.6, shed, 4, 1.2, 1); box(g, 3.4, 0.16, 2.8, K.mat(0x4a4e48, 0.9), 4, 2.5, 1); box(g, 0.6, 1.0, 0.4, K.mat(0x2a2d2f, 0.5, 0.4), 4, 1.0, 2.1); box(g, 0.3, 0.1, 0.05, K.basic(0x38ff7a), 4, 1.3, 2.32);
-  box(g, 0.9, 0.5, 0.9, K.mat(0x6b5636, 0.9), 6.6, 0.25, 1); // (Easy: a vehicle part can lie in this crate beside the shed)
   placeGroup(g, s);
   anchor("tower", s, 6.6, 1, 0.75);
   ZN.anims.push((t) => { beacon.visible = Math.sin(t * 3.2) > 0; });

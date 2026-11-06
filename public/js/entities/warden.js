@@ -831,6 +831,20 @@ function bossTurn(B, bone, angle, axis) { // turn `bone` by `angle` (radians, ri
   _m4.copy(B.inv).multiply(bone.parent.matrixWorld).decompose(_wp, _qp, _ws); // the parent's orientation in model space
   _qi.copy(_qp).invert(); _qa.setFromAxisAngle(axis || _ax, angle).premultiply(_qi).multiply(_qp); // P^-1 * R * P
   bone.quaternion.premultiply(_qa);
+  // (remembered, so the next frame can take it off again: see bossUndo)
+  const bt = bone.userData.bt || (bone.userData.bt = { d: new THREE_NS.Quaternion(), dInv: new THREE_NS.Quaternion(), after: new THREE_NS.Quaternion(), on: false });
+  if (!bt.on) { bt.d.identity(); bt.on = true; }
+  bt.d.premultiply(_qa); bt.dInv.copy(bt.d).invert(); bt.after.copy(bone.quaternion);
+}
+// The turns above are laid on the bones AFTER the clip has posed them. The animation mixer only writes a bone when the clip value changed; a still pose (a Warden that stands or lies dead) is NOT
+// written again, so the turns of the last frame would still be on the bone and a new one added every frame: the body twisted further and further until it spread over the whole sky.
+// So the last frame's turns are taken off first (unless the mixer did write the bone since: then it is fresh).
+function bossUndo(B) {
+  for (const k in B.bones) {
+    const b = B.bones[k], bt = b && b.userData.bt; if (!bt || !bt.on) continue;
+    if (b.quaternion.equals(bt.after)) b.quaternion.premultiply(bt.dInv);
+    bt.on = false;
+  }
 }
 function bossBody(B, dt, now, w, s) {
   const st = S.state, rg = S.rig;
@@ -841,6 +855,7 @@ function bossBody(B, dt, now, w, s) {
   const walking = S.vs > 0.25, shuffle = !walking && Math.abs(S.dy) > 0.6 && st !== DEAD;
   if (walking || shuffle) S.phase += dt * (walking ? Math.min(BOSS.maxRate, Math.max(0.4, S.vs / BOSS.naturalSpeed)) : 0.55) * Math.PI / BOSS.step;
   else { const tgt = (Math.round(S.phase / Math.PI - BOSS.passing) + BOSS.passing) * Math.PI; S.phase += (tgt - S.phase) * Math.min(1, dt * 5); } // stands in the passing pose
+  bossUndo(B);
   if (B.act) { const dur = B.act.getClip().duration; B.act.time = (((S.phase / Math.PI) * BOSS.step + BOSS.t0) % dur + dur) % dur; B.mixer.update(0); }
   // fall: it topples backwards over its heels once it is dead
   if (st === DEAD) S.fall = Math.min(1, (S.fall || 0) + dt * 0.8); else S.fall = 0;
@@ -1667,7 +1682,13 @@ export function updateWardenStory(dt) {
   const G = SC.G, v = G.view;
   if (!v) return; // no state from the server yet
   if (v.gameOver || v.win || G.menuMode) { if (SS.built || SS.cine || SS.flash) resetWardenStory(); return; }
-  if (G.paused || G.escaping) return;
+  if (G.paused) return;
+  if (G.escaping) { // the car / boat is leaving: the Warden's escape scene must not hang on the screen (its banner is only faded by the scene's own clock, which does not run now)
+    if (SS.cine) { SS.cine = null; breakDoor(false); }
+    if (SS.banner && SS.banner.style.opacity !== "0") SS.banner.style.opacity = "0";
+    if (SS.flash && SS.flash.style.opacity !== "0") SS.flash.style.opacity = "0";
+    return;
+  }
   if (dt > 0.1) dt = 0.1;
   SS.clock += dt;
   const stage = stageNow(), pl = SC.player; if (!pl) return;

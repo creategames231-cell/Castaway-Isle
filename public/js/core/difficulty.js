@@ -22,7 +22,7 @@ export const DIFFICULTY_CONFIG = {
     // outsideMult: scales the zombies that come out of the caves and the night creatures' count; caveMult: the zombies that live inside a cave (0 = none). respawn: the timed Hard-cave respawn.
     zombies: { outsideMult: 0.4, caveMult: 0, respawn: { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 } },
     // Everything that lies in a cave today moves to an open-world spot, easy to find.
-    parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "settlement", "part-3": "circle", "part-4": "lumber", "part-5": "tower", "part-6": "cabin", "part-7": "station" },
+    parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "settlement", "part-3": "circle", "part-4": "lumber", "part-5": "swamp", "part-6": "cabin", "part-7": "station" },
     showAllHints: true, // every part shows a direction and a distance in the parts list from the start
     fuelCan: "hut", // the can of fuel (today in the Hidden cave): in a supply hut
     bane: "open",   // the Warden's Bane (today in the Hidden cave): lies in the open world
@@ -44,7 +44,7 @@ export const DIFFICULTY_CONFIG = {
     bane: "cave1",
     // A floating note (bobbing, slowly turning, glowing) in the Hidden cave: once picked up it tells where the cave-hidden parts are (fills their "???" slots). Hidden until collected.
     gateHints: true, // a part shows "???" until a floating note that explains it has been picked up (no hint at the start)
-    notes: [{ id: "n-hidden-parts", cave: "hidden", position: "floating", revealParts: [0, 1, 2, 3, 4, 5, 6, 7], text: "A page, glowing faintly in the dark: \"I wrote down where every part lies. {parts}\"" }],
+    notes: [{ id: "n-hidden-parts", cave: "hidden", position: "floating", revealParts: [0, 1, 2, 3, 4, 5, 6, 7], text: "A page, glowing faintly in the dark: \"I wrote down where every part lies. {parts} The research station's lock code is written in the radio log at the radio tower.\"" }],
     code: { mode: "single", location: "tower" },
     noteOverrides: {
       "n-waterfall": { text: "Scratched into the rock: \"The hunter's key is in the lumber camp toolbox. The rudder is in his cabin.\"" },
@@ -58,14 +58,14 @@ export const DIFFICULTY_CONFIG = {
     blurb: "All three caves. Heavy zombie encounters. Eight parts spread across locations. Two hidden notes. Three-digit code hidden across three locations.",
     caves: { sealed: true, hidden: true, cliff: true, cliffLoot: true },
     zombies: { outsideMult: 1, caveMult: 1, respawn: { enabled: true, intervalSec: 90, maxAlive: 12, perCaveCap: 6, minDistFromPlayer: 18, nearRadius: 60 } }, // Hard: a killed cave's zombies slowly come back (timer, caps, never next to you, paused while nobody is near)
-    // The parts are spread over the open world (camp, wreckage, cabin, station), the Hidden cave (Wheel), the Cliff caves (Fuel component, Starter) and the Sealed cave (Spark plugs).
+    // The parts are spread over the open world (camp, wreckage, cabin, station), the Hidden cave (Wheel), the Cliff caves (Fuel component, Starter) and the swamp (Spark plugs).
     // The note in the Hidden cave tells where four of them are, the one in the Sealed cave the other four.
-    parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "cave1", "part-3": "cave2", "part-4": "cave3", "part-5": "cave4", "part-6": "cabin", "part-7": "station" },
+    parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "cave1", "part-3": "cave2", "part-4": "cave3", "part-5": "swamp", "part-6": "cabin", "part-7": "station" },
     fuelCan: "cave1",
     bane: "cave1",
     gateHints: true,
     notes: [
-      { id: "n-hidden-parts", cave: "hidden", position: "floating", revealParts: [0, 1, 2, 3], text: "A page, glowing faintly in the dark: \"The first four, as far as I remember them. {parts}\"" },
+      { id: "n-hidden-parts", cave: "hidden", position: "floating", revealParts: [0, 1, 2, 3], text: "A page, glowing faintly in the dark: \"The first four, as far as I remember them. {parts} The research station's lock code has three digits: one is scratched into the rock at the waterfall, one is in the radio log at the radio tower, and the last one is here in this cave.\"" },
       { id: "n-sealed-parts", cave: "sealed", position: "floating", revealParts: [4, 5, 6, 7], text: "A page, glowing faintly in the dark: \"And the other four. {parts}\"" },
     ],
     code: { mode: "three", location: null }, // digits at the waterfall, the radio tower and the Hidden cave (BALANCE.zones.text.codeSlots)
