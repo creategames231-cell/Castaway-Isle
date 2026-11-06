@@ -192,7 +192,7 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
       const S = p.snaps; if (!S.length) continue;
       const wantD = Math.min(0.6, Math.max(DELAY, (p.maxGap || 0.1) * 1.25)); p.delay = (p.delay || DELAY) + (wantD - (p.delay || DELAY)) * Math.min(1, dt * 1.2); const tt = now - p.delay;
       if (!p.model) { p.model = takeModel(p.ch); if (!p.model) continue; scene.add(p.model.group); p.model.group.visible = false; }
-      const M = p.model, show = p.c === here && now - p.lastAt < STALE && !corpses.has(p.id); // (a fallen player is drawn as a body, not as a walking avatar)
+      const seated = !!p.seat, M = p.model, show = seated || (p.c === here && now - p.lastAt < STALE && !corpses.has(p.id)); // (a fallen player is drawn as a body, not as a walking avatar; a player sitting in the escape car is drawn where the car puts them)
       if (M.group.visible !== show) { M.group.visible = show; if (!show) p.disp = null; }
       if (!show) continue;
       // where the avatar should be: between the two news items around "now minus DELAY"; when the news is late it carries on at the last speed for a moment (a late packet must not freeze it)
@@ -216,12 +216,14 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
       if (!p.disp || Math.hypot(tgt.x - p.disp.x, tgt.z - p.disp.z) > SNAP) p.disp = { x: tgt.x, y: tgt.y, z: tgt.z, yaw: tgt.yaw };
       else { const d = p.disp; d.x += (tgt.x - d.x) * sm; d.y += (tgt.y - d.y) * sm; d.z += (tgt.z - d.z) * sm; d.yaw += shortest(d.yaw, tgt.yaw) * sm; }
       M.group.position.set(p.disp.x, p.disp.y, p.disp.z); M.group.rotation.y = p.disp.yaw;
+      if (seated) { const st = p.seat(); if (st) { M.group.position.set(st.x, st.y, st.z); M.group.rotation.y = st.yaw; } } // in the car: exactly where the car's seat is this frame (no smoothing, so it never lags behind the car)
       { const nm = (getName && getName(p.id)) || "Friend", tg = M.tag.userData; if (tg.text !== nm) { tg.text = nm; drawTag(tg.cv, nm); M.tag.material.map.needsUpdate = true; } } // (their name, as they typed it in the lobby)
       if (M.gear && p.carry) M.gear.apply(p.carry); // (only changes when they pick something up, put it away or switch)
       const far = phone && viewer ? Math.hypot(p.disp.x - viewer.x, p.disp.z - viewer.z) : 0; // (phones only: a friend more than 20 m away is animated every other frame, and 35 m away has no name tag)
       if (phone && M.tag.visible !== far < 35) M.tag.visible = far < 35;
+      if (seated) M.tag.visible = false; else if (!M.tag.visible && !phone) M.tag.visible = true; // (no floating name inside the car)
       // animation: idle / walk / run, cross-faded like the local player's; without a run clip a run is a faster walk
-      const sprintFx = p.a === 2 && !M.acts.run, want = sprintFx ? "walk" : p.a === 2 ? "run" : p.a === 1 ? "walk" : "idle";
+      const pa = seated ? 0 : p.a, sprintFx = pa === 2 && !M.acts.run, want = sprintFx ? "walk" : pa === 2 ? "run" : pa === 1 ? "walk" : "idle";
       if (want !== M.state) { const from = M.acts[M.state], to = M.acts[want]; if (from && to) { to.enabled = true; from.crossFadeTo(to, 0.2, false); } M.state = want; }
       if (M.acts.walk) M.acts.walk.setEffectiveTimeScale(sprintFx ? 1.7 : THREE.MathUtils.clamp(p.sp / 3.6, 0.55, 1.4));
       if (M.acts.run) M.acts.run.setEffectiveTimeScale(THREE.MathUtils.clamp(p.sp / 7, 0.7, 1.25));
@@ -264,5 +266,6 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
   }
   const debug = () => [...peers.values()].map((p) => { const m = p.model, l = p.snaps[p.snaps.length - 1] || {}; return { id: p.id, act: p.act, lean: m && +(m.lean || 0).toFixed(2), nBones: m && m.bones.length, tag: m && m.tag.userData.text, q1: m && m.bones[1] && m.bones[1].b.quaternion.toArray().map((v) => +v.toFixed(3)), ch: p.ch, c: p.c, built: !!m, visible: !!(m && m.group.visible), state: m && m.state, size: m && (() => { const b = new THREE.Box3().setFromObject(m.group), v = new THREE.Vector3(); b.getSize(v); let meshes = 0, vis = 0; m.group.traverse((o) => { if (o.isMesh) { meshes++; if (o.visible) vis++; } }); return { h: +v.y.toFixed(3), w: +v.x.toFixed(3), meshes, vis, scale: +m.group.children[0].scale.x.toFixed(4) }; })(), gear: m && m.gear && m.gear.state(), shown: m && [+m.group.position.x.toFixed(2), +m.group.position.y.toFixed(2), +m.group.position.z.toFixed(2)], latest: [l.x, l.y, l.z], snaps: p.snaps.length }; });
   const bodyDebug = () => [...corpses.values()].map((c) => ({ id: c.id, built: !!c.built, visible: !!(c.root && c.root.visible), k: +(c.k || 0).toFixed(2), fall: +(c.fall || 0).toFixed(2), carrier: c.carrier || null, H: c.H, pos: c.root && c.root.position.toArray().map((v) => +v.toFixed(2)), rec: c.rec }));
-  return { onPeer, onLeft, update, clear, prebuild, partner, syncCorpses, carrierPose, hasBody: (id) => corpses.has(id), count: () => peers.size, debug, bodyDebug };
+  function seat(id, fn) { const p = peers.get(id); if (p) { p.seat = fn || null; if (!fn) p.disp = null; } } // fn() -> { x, y, z, yaw } puts that player in the escape car (null: they walk about again)
+  return { onPeer, onLeft, update, clear, prebuild, partner, seat, syncCorpses, carrierPose, hasBody: (id) => corpses.has(id), count: () => peers.size, debug, bodyDebug };
 }

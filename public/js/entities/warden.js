@@ -34,6 +34,13 @@ export function wardenWarmGroup() {
   if (!BOSS.tpl) return null;
   const hold = new THREE_NS.Group(); hold.position.set(0, -4000, 0); hold.add(SkeletonUtils.clone(BOSS.tpl.scene)); return hold;
 }
+// A standing copy of the boss for the ending: the Hollow Warden watching the car drive away. null until the model has arrived (the caller leaves it out). Posed with its legs passing, no animation.
+export function wardenWatcherModel() {
+  if (!BOSS.tpl) return null;
+  const model = SkeletonUtils.clone(BOSS.tpl.scene); model.scale.setScalar(BOSS.height); // (the model is one unit tall: the root of the real Warden is scaled by BOSS.height / k and then by k)
+  if (BOSS.tpl.clip) { const mixer = new THREE_NS.AnimationMixer(model), act = mixer.clipAction(BOSS.tpl.clip); act.play(); act.time = BOSS.passing; act.timeScale = 0; mixer.update(0); }
+  const g = new THREE_NS.Group(); g.add(model); g.userData.noCull = true; return g;
+}
 // states: PATROL (roams the land along a waypoint loop, spots the player by sight / hearing), ALERT (spotted, grace period),
 // STALK (hunts the player), WINDUP (900 ms telegraph), STRIKE (claw sweep, one hit check), COOLDOWN (backs away, no attacks), DEAD
 const DEAD = "dead", PATROL = "patrol", ALERT = "alert", STALK = "stalk", WINDUP = "windup", STRIKE = "strike", COOLDOWN = "cooldown";

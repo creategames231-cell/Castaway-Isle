@@ -13,7 +13,7 @@ import { initCaves, buildCaves, cavePoint, randomCavePoint, resetCaves, enterCav
 import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, setConfigNotes, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/js/world/terrain.js";
 import { setOutdoorsVisible, updateNearPlants, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/js/world/terrain.js";
 import { forestHeight, solidBetween, sealedRemoteStrike } from "/js/world/terrain.js";
-import { debugForceAttack, wardenWarmGroup, initWarden, updateWarden, resetWarden, hitWarden, flareShot, applyWardenSnapshot, friendHitWarden, friendTookCache, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/js/entities/warden.js";
+import { debugForceAttack, wardenWarmGroup, wardenWatcherModel, initWarden, updateWarden, resetWarden, hitWarden, flareShot, applyWardenSnapshot, friendHitWarden, friendTookCache, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/js/entities/warden.js";
 import { wardenStageFor } from "/js/core/balance.js";
 import { zombieVoice, setZombieEcho, prepareZombieVoice } from "/js/entities/zombie-voice.js";
 import { createHealthBar } from "/js/entities/healthbar.js";
@@ -1717,7 +1717,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   const bwT0 = performance.now();
   const stage = (label) => { if (DEBUG) console.log("[build] " + label + " +" + Math.round(performance.now() - bwT0) + "ms"); return new Promise((r) => setTimeout(r, 0)); };
   resetIndoor();
-  G.escaping = false; G.driving = false; escapeState = null; escapeWatchers.length = 0; // (a run that ended in the car must not leave the next one driving)
+  G.escaping = false; G.driving = false; escapeState = null; escapeWatchers.length = 0; rideCleanup(); // (a run that ended in the car must not leave the next one driving)
   { const eb = document.getElementById("escapeBanner"); if (eb) eb.classList.remove("show"); document.body.classList.remove("ending"); camera.fov = 62; camera.updateProjectionMatrix(); }
   G.worldSeed = worldSeed > 0 ? Math.floor(worldSeed) : 0;
   G.map = mapId; seed = G.worldSeed || 1337;
@@ -2515,7 +2515,7 @@ function updateInteraction() {
   G.nearBoat = null; G.nearBoatSpot = null;
   if (boatSpot) {
     const bd = player.position.distanceTo(boatSpot.pos);
-    if (G.view && G.view.boatBuilt) { if (bd < 5) G.nearBoat = boatSpot; }
+    if (G.view && G.view.boatBuilt) { if (bd < (friendInCar() ? 9 : 5)) G.nearBoat = boatSpot; } // (the friend is already at the wheel: the passenger seat can be reached from a little further)
     else if (bd < 5.5) G.nearBoatSpot = boatSpot;
   }
 
@@ -2540,7 +2540,7 @@ function updateInteraction() {
     promptEl.textContent = G.nearAmmo.label ? (typeof G.nearAmmo.label === "function" ? G.nearAmmo.label() : G.nearAmmo.label) : G.nearAmmo.isWardenCache ? "[E] Open Warden's Cache (+" + G.nearAmmo.amount + ")" : "[E] Pick Up Ammo (+5)";
     promptEl.style.display = "block";
   } else if (G.nearBoat) {
-    promptEl.textContent = isBoatMap() ? (isTouch ? B.vehicle.boatText.pressTouch : B.vehicle.boatText.press) : isTouch ? "Tap E to get in and drive out" : "[E] Get in and drive out";
+    promptEl.textContent = isBoatMap() && !pairOn() ? (isTouch ? B.vehicle.boatText.pressTouch : B.vehicle.boatText.press) : pairOn() ? (friendInCar() && isBoatMap() ? (isTouch ? "Tap E to sit in the boat" : "[E] Sit in the boat") : isBoatMap() ? (isTouch ? "Tap E to row the boat out" : "[E] Row the boat out") : friendInCar() ? (isTouch ? "Tap E to sit in the passenger seat" : "[E] Sit in the passenger seat") : (isTouch ? "Tap E to drive the car" : "[E] Drive the car")) : isTouch ? "Tap E to get in and drive out" : "[E] Get in and drive out";
     promptEl.style.display = "block";
   } else if (G.nearNode) {
     const label = { wood: "Gather Wood", food: "Gather Food", water: "Collect Water" }[G.nearNode.type];
@@ -2716,6 +2716,7 @@ function onEvt(msg) { // the friend's news
   const d = msg.d;
   try {
     if (msg.k === "zr") { if (d && pairOn() && !simOwner()) buildRespawned(d); } // a zombie came back in a cave (the computer that runs the zombies tells us)
+    else if (msg.k === "car") onCarEvt(msg.from, d); // the escape car: who drives, who sits beside them, where the car is
     else if (msg.k === "sst") { if (d && typeof d.s === "string" && Number.isInteger(d.n)) sealedRemoteStrike(d.s, d.n); }
     else if (msg.k === "nm") { if (typeof msg.from === "string" && d && typeof d.n === "string") (G.evtNames || (G.evtNames = {}))[msg.from] = cleanPlayerName(d.n); } // the friend tells us their name
     else if (msg.k === "nd") { if (d && typeof d.id === "string" && Number.isFinite(d.c)) { const n = nodes.find((q) => nodeId(q) === d.id); if (n) nodeLeft(n, Math.min(n.type === "wood" ? n.charges : 1, d.c)); } } // the friend gathered it
@@ -5637,7 +5638,7 @@ function triggerInteract() {
     if (ab.carry && carryBlock(ab.carry)) { openSwap(ab.carry, CARRY_DEFS[ab.carryKey].name.toLowerCase(), () => takeAmmoItem(ab)); sfxDenied(); return; } // weapon / light limit: swap or leave it
     takeAmmoItem(ab);
   } else if (G.nearBoat) {
-    startDrive();
+    if (friendInCar()) startRide(); else startDrive(); // co-op: the friend is already driving, so I sit beside them
   } else if (G.nearBoatSpot) {
     triggerBuild();
   } else if (G.nearNode) {
@@ -6020,10 +6021,11 @@ function updateSail(dt, br) {
   const S = B.vehicle.sea, V = S, k = G.keys, boat = boatSpot.boat, U = boat.userData.car, tNow = performance.now() / 1000;
   let fwd = k["w"] || k["arrowup"], back = k["s"] || k["arrowdown"], steer = (k["d"] || k["arrowright"] ? 1 : 0) - (k["a"] || k["arrowleft"] ? 1 : 0);
   if (isTouch) { if (-joystickVec.y > 0.3) fwd = true; if (-joystickVec.y < -0.3) back = true; if (Math.abs(joystickVec.x) > 0.2) steer = Math.sign(joystickVec.x); }
+  const waiting = driveWaiting(); if (waiting) { fwd = false; back = false; steer = 0; } // co-op: the boat waits on the beach for the friend
   const toTip = Math.hypot(br.pierTip.x - DRV.x, br.pierTip.z - DRV.z);
   const launching = DRV.launchT < S.launchSecs;
   const arriving = !DRV.done && !launching && toTip < 16; // close to the pier: you ship the oars and glide in
-  if (launching) { // the boat slides down the beach into the water
+  if (launching && waiting) { /* still on the beach */ } else if (launching) { // the boat slides down the beach into the water
     DRV.launchT += dt; const u = Math.min(1, DRV.launchT / S.launchSecs), e = u * u * (3 - 2 * u);
     DRV.x = DRV.launchFrom.x + (DRV.launchTo.x - DRV.launchFrom.x) * e; DRV.z = DRV.launchFrom.z + (DRV.launchTo.z - DRV.launchFrom.z) * e; DRV.v = 1.5 + 2.5 * e;
     if (u > 0.55 && DRV.launchT - dt <= S.launchSecs * 0.55) playNoiseBurst({ duration: 0.6, filterType: "lowpass", freq: 1400, q: 0.5, gain: 0.3 });
@@ -6059,9 +6061,23 @@ function updateSail(dt, br) {
       const cs = Math.cos(DRV.h), sn = Math.sin(DRV.h); for (const sg of [1, -1]) burst(DRV.x + (-cs * sg) * 2.3 + sn * -0.3, -0.3, DRV.z + (sn * sg) * 2.3 + cs * -0.3, 0xdff6ff, 2);
     }
   }
-  const sink = -0.73, bob = Math.sin(tNow * 1.5) * 0.06 + Math.sin(tNow * 2.6 + 1) * 0.03;
   const rollTo = launching ? 0 : -steer * 0.07 * THREE.MathUtils.clamp(0.4 + DRV.v / V.maxSpeed, 0, 1);
   DRV.rollK += (rollTo - DRV.rollK) * Math.min(1, dt * 2.5);
+  poseBoat(dt, br, launching, toTip, true);
+  if (G.rideRole === "driver" && pairOn()) { // co-op: tell the passenger where the boat is and how the oars move (about ten times a second)
+    const nowS = performance.now();
+    if (nowS - (DRV.snapAt || 0) > 90) { DRV.snapAt = nowS; sendEvt("car", { t: "s", x: +DRV.x.toFixed(2), z: +DRV.z.toFixed(2), h: +DRV.h.toFixed(3), v: +DRV.v.toFixed(2), ra: +DRV.rowAmt.toFixed(2), rk: +DRV.rollK.toFixed(3), lt: +DRV.launchT.toFixed(2), d: DRV.done ? 1 : 0 }); }
+  }
+  if (!DRV.done && !launching && toTip < S.mooredAt && DRV.v <= 0.5) finishEscape(); // tied up at the pier: you made it
+}
+function swingOars() { // the oars at the stroke DRV.row / DRV.rowAmt (the passenger's screen: the same swing as the rower's)
+  const U = boatSpot.boat.userData.car, ph = DRV.row, th = 0.5 * Math.cos(ph) * DRV.rowAmt + 0.15 * (1 - DRV.rowAmt), al = (0.22 * Math.sin(ph)) * DRV.rowAmt + 0.14 * (1 - DRV.rowAmt);
+  if (U && U.oarL) { U.oarL.rotation.set(0, th, al); U.oarR.rotation.set(0, -th, -al); }
+}
+// The boat on the water, the oars' foam and the chase camera for the current DRV (the rower's own numbers, or the rower's numbers as the passenger gets them). driver: false = the passenger on the stern thwart.
+function poseBoat(dt, br, launching, toTip, driver) {
+  const S = B.vehicle.sea, V = S, boat = boatSpot.boat, U = boat.userData.car, tNow = performance.now() / 1000;
+  const sink = -0.73, bob = Math.sin(tNow * 1.5) * 0.06 + Math.sin(tNow * 2.6 + 1) * 0.03;
   const y = launching ? THREE.MathUtils.lerp(boatSpot.pos.y + 0.15, sink, THREE.MathUtils.clamp(DRV.launchT / S.launchSecs * 1.4, 0, 1)) + bob : sink + bob;
   boat.visible = true; boatSpot.frame.visible = false;
   boat.position.set(DRV.x, y, DRV.z);
@@ -6076,20 +6092,26 @@ function updateSail(dt, br) {
   const fx_ = Math.sin(DRV.h), fz_ = Math.cos(DRV.h);
   // you: sitting on the middle seat, facing the stern, pulling the oars
   if (player && U && U.seat) {
-    const sx = 0, sz = U.seat.z + 0.02, c = Math.cos(DRV.h), s = Math.sin(DRV.h);
+    const sx = 0, sz = driver ? U.seat.z + 0.02 : -1.1, c = Math.cos(DRV.h), s = Math.sin(DRV.h);
     player.position.set(DRV.x + sx * c + sz * s, y + 0.5, DRV.z - sx * s + sz * c);
-    player.rotation.set(0, DRV.h + Math.PI, 0);
-    G.rowPose.phase = ph; G.rowPose.amt = DRV.rowAmt * 0.8 + 0.2;
+    player.rotation.set(0, driver ? DRV.h + Math.PI : DRV.h, 0); // (the rower faces the stern, the passenger faces the bow)
+    G.rowPose.phase = DRV.row; G.rowPose.amt = driver ? DRV.rowAmt * 0.8 + 0.2 : 0.2;
     const curTpl = characterTemplates[attachedCharacterKey];
     if (playerMixer && curTpl && curTpl.acts) { setLocomotion(curTpl, "idle", 0); playerMixer.update(dt); updateLocomotionFx(curTpl, dt); applyJumpPose(curTpl, dt); }
     else if (playerMixer) playerMixer.update(dt);
   }
   DRV.wake -= dt; if (DRV.wake <= 0 && Math.abs(DRV.v) > 1.0) { DRV.wake = 0.12; burst(DRV.x - fx_ * 2.9, -0.3, DRV.z - fz_ * 2.9, 0xdff6ff, 1); if (DRV.v > 4.5) burst(DRV.x + fx_ * 2.9, -0.3, DRV.z + fz_ * 2.9, 0xffffff, 1); } // the wake and a little bow spray
-  camera.position.set(DRV.x - fx_ * 9.5, y + 4.0 + Math.sin(tNow * 1.1) * 0.05, DRV.z - fz_ * 9.5); camera.lookAt(DRV.x + fx_ * 6, y + 1.2, DRV.z + fz_ * 6);
+  if (!launching && !crowd.on) spawnEscapeCrowd(br); // the boat is on the water: the crowd gathers on the beach behind it
+  { // the chase camera; for the first seconds at sea it swings round in front of the boat to show the crowd on the shore, then it comes back
+    const ms = performance.now() - crowd.t0, k = crowd.on ? easeK(THREE.MathUtils.clamp((ms - 500) / 1500, 0, 1)) * (1 - easeK(THREE.MathUtils.clamp((ms - 9000) / 2200, 0, 1))) : 0, L = THREE.MathUtils.lerp;
+    const cx = DRV.x - fx_ * 9.5, cy = y + 4.0 + Math.sin(tNow * 1.1) * 0.05, cz = DRV.z - fz_ * 9.5, lx = DRV.x + fx_ * 6, ly = y + 1.2, lz = DRV.z + fz_ * 6;
+    if (k > 0) { camera.position.set(L(cx, DRV.x + fx_ * 10, k), L(cy, y + 3.4, k), L(cz, DRV.z + fz_ * 10, k)); camera.lookAt(L(lx, crowd.cx, k), L(ly, 2.6, k), L(lz, crowd.cz, k)); }
+    else { camera.position.set(cx, cy, cz); camera.lookAt(lx, ly, lz); }
+  }
+  updateEscapeCrowd(dt, boat.position);
   camera.rotateZ(Math.sin(tNow * 0.9) * 0.01 + DRV.rollK * 0.4); // a slight sway with the swell
   if (DRV.shake > 0) { DRV.shake = Math.max(0, DRV.shake - dt); const a = DRV.shake * 1.0; camera.position.x += (Math.random() - 0.5) * a; camera.position.y += (Math.random() - 0.5) * a; }
   const fov = 62 + Math.abs(DRV.v) * 0.3; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
-  if (!DRV.done && !launching && toTip < S.mooredAt && DRV.v <= 0.5) finishEscape(); // tied up at the pier: you made it
 }
 // driving out: W / S accelerate and brake, A / D steer, along the causeway to the gate
 const DRV = { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: 62, shake: 0 };
@@ -6099,6 +6121,19 @@ function startDrive() {
   if (player) player.visible = false; if (boatSpot.pillar) boatSpot.pillar.visible = false; // the exit light would blind the camera
   showHint(vehicleText("drive")); sfxBuild();
   if (boatSpot.bridge.sea) startSail(boatSpot.bridge);
+  if (pairOn()) { // co-op: I am the driver; the car (boat) waits for the friend to get in (if they are around) so they are not left behind
+    G.rideRole = "driver"; G.friendSeated = false; G.rideTgt = null; DRV.snapAt = 0;
+    sendEvt("car", { t: "d" });
+    const f = partnerPos();
+    if (f && f.c === "" && Math.hypot(f.x - boatSpot.pos.x, f.z - boatSpot.pos.z) < 60) { G.driveWait = { until: performance.now() + 40000, hintAt: 0 }; showHint("Waiting for your friend to get in the " + (isBoatMap() ? "boat" : "car") + "..."); }
+  }
+}
+function driveWaiting() { // co-op: true while the vehicle holds for the friend to get in the passenger seat (until they are seated, have not come in a while, or are gone)
+  if (!G.driveWait) return false;
+  const nowW = performance.now(), what = isBoatMap() ? "boat" : "car";
+  if (G.friendSeated || nowW > G.driveWait.until || !partnerPos()) { const seated = G.friendSeated; G.driveWait = null; showHint(seated ? "Your friend is seated. " + vehicleText("drive") : vehicleText("drive")); return false; }
+  if (nowW > G.driveWait.hintAt) { G.driveWait.hintAt = nowW + 5000; showHint("Waiting for your friend to get in the " + what + " (they walk to it and press E)..."); }
+  return true;
 }
 function updateDrive(dt) {
   const br = boatSpot && boatSpot.bridge; if (!br) { G.escaping = false; G.driving = false; return; }
@@ -6106,6 +6141,7 @@ function updateDrive(dt) {
   const V = B.vehicle, k = G.keys, car = boatSpot.boat, d = br.dir;
   let fwd = k["w"] || k["arrowup"], back = k["s"] || k["arrowdown"], steer = (k["d"] || k["arrowright"] ? 1 : 0) - (k["a"] || k["arrowleft"] ? 1 : 0);
   if (isTouch) { if (-joystickVec.y > 0.3) fwd = true; if (-joystickVec.y < -0.3) back = true; if (Math.abs(joystickVec.x) > 0.2) steer = Math.sign(joystickVec.x); }
+  if (driveWaiting()) { fwd = false; back = false; steer = 0; } // co-op: the car waits for the friend
   const arriving = DRV.s >= br.landS; // on the safe island: the car brakes by itself and the game ends when it has stopped
   if (arriving) { fwd = false; back = false; steer = 0; DRV.v = Math.max(0, DRV.v - 10 * dt); }
   if (fwd) DRV.v += V.accel * dt; else if (back) DRV.v -= V.brake * dt; else DRV.v -= Math.sign(DRV.v) * Math.min(Math.abs(DRV.v), 3 * dt);
@@ -6122,15 +6158,113 @@ function updateDrive(dt) {
     }
   }
   updateBarrierDebris(wall, dt);
+  poseCar(br, dt);
+  if (!carEng && !DRV.done) startCarEngine(); carEngineUpdate(THREE.MathUtils.clamp(Math.abs(DRV.v) / V.maxSpeed, 0, 1));
+  if (G.rideRole === "driver" && pairOn()) { // co-op: tell the passenger where the car is (about ten times a second); the same few numbers put the car and the camera in the same place on their screen
+    const nowS = performance.now();
+    if (nowS - (DRV.snapAt || 0) > 90) { DRV.snapAt = nowS; sendEvt("car", { t: "s", s: +DRV.s.toFixed(2), l: +DRV.lat.toFixed(2), y: +DRV.yawOff.toFixed(3), v: +DRV.v.toFixed(2), w: wall.broken ? 1 : 0, d: DRV.done ? 1 : 0 }); }
+  }
+  if (!DRV.done && arriving && DRV.v <= 0.15) finishEscape(); // stopped on safe land: you made it
+}
+// The car and the chase camera for the current DRV (s: how far along the causeway, lat: sideways, yawOff: the turn of the nose, v: speed). The driver's own numbers, or the driver's numbers as the passenger gets them.
+function poseCar(br, dt) {
+  const car = boatSpot.boat, d = br.dir;
   const rx = -d.z, rz = d.x, x = br.start.x + d.x * DRV.s + rx * DRV.lat, z = br.start.z + d.z * DRV.s + rz * DRV.lat;
   const bump = Math.sin(performance.now() / 1000 * 22) * 0.015 * THREE.MathUtils.clamp(DRV.v / 10, 0, 1), y = (DRV.s > br.length - 8 ? 0.6 : Math.max(0.45, islandHeight(x, z))) + bump; // the road is flat; on the beach follow the ground; the safe island is a little higher
   car.visible = true; boatSpot.frame.visible = false; car.position.set(x, y, z); car.rotation.y = Math.atan2(d.x, d.z) + DRV.yawOff;
   for (const w of car.userData.car.wheelSpin) w.rotation.x += DRV.v * dt / 0.43;
-  camera.position.set(x - d.x * 9 + rx * DRV.lat * 0.4, y + 3.5, z - d.z * 9 + rz * DRV.lat * 0.4); camera.lookAt(x + d.x * 6, y + 1.2, z + d.z * 6);
+  { // the chase camera; once the barrier is down and the crowd stands behind, it swings round in front of the car and looks back at them
+    const k = crowd.on ? easeK(THREE.MathUtils.clamp((performance.now() - crowd.t0 - 700) / 1600, 0, 1)) : 0, L = THREE.MathUtils.lerp;
+    const cx = x - d.x * 9 + rx * DRV.lat * 0.4, cy = y + 3.5, cz = z - d.z * 9 + rz * DRV.lat * 0.4, lx = x + d.x * 6, ly = y + 1.2, lz = z + d.z * 6;
+    if (k > 0) { camera.position.set(L(cx, x + d.x * 10 + rx * DRV.lat * 0.4, k), L(cy, y + 3.2, k), L(cz, z + d.z * 10 + rz * DRV.lat * 0.4, k)); camera.lookAt(L(lx, crowd.cx, k), L(ly, 2.4, k), L(lz, crowd.cz, k)); }
+    else { camera.position.set(cx, cy, cz); camera.lookAt(lx, ly, lz); }
+  }
+  updateEscapeCrowd(dt, car.position);
   if (DRV.shake > 0) { DRV.shake = Math.max(0, DRV.shake - dt); const a = DRV.shake * 1.1; camera.position.x += (Math.random() - 0.5) * a; camera.position.y += (Math.random() - 0.5) * a; } // the crash shakes the view
   const fov = 62 + Math.abs(DRV.v) * 0.45; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
-  if (!carEng && !DRV.done) startCarEngine(); carEngineUpdate(THREE.MathUtils.clamp(Math.abs(DRV.v) / V.maxSpeed, 0, 1));
-  if (!DRV.done && arriving && DRV.v <= 0.15) finishEscape(); // stopped on safe land: you made it
+}
+// ── Co-op: two players in the escape car ─────────────────────────────────────────────────────────────────────
+// The first one to press E drives. The car waits a little for the friend (who is offered "Sit in the passenger seat"); the friend's screen then follows the very same car: the driver tells the numbers
+// above ten times a second ("car" / "s"), the barrier breaks on both screens, and both see the ending together (the driver's board_boat ends the run for both). Each avatar sits in its seat on the other's screen.
+var rideBanner = document.createElement("div"); rideBanner.id = "rideBanner";
+rideBanner.style.cssText = "position:fixed;left:50%;bottom:12%;transform:translateX(-50%);padding:10px 22px;border-radius:12px;background:rgba(10,14,12,.72);border:1px solid rgba(200,250,75,.35);color:#e8efe0;font:600 17px/1.3 ui-sans-serif,system-ui,sans-serif;z-index:30;pointer-events:none;display:none;text-align:center";
+document.body.appendChild(rideBanner);
+function carSeatPose(side) { // side +1: the driver's seat (left; the boat: the rowing thwart), -1: the passenger's (right; the boat: the stern thwart). The avatar sits low so that only the head and shoulders show
+  const car = boatSpot && boatSpot.boat; if (!car) return null;
+  if (isBoatMap()) { const yaw = car.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw), lz = side > 0 ? 0.22 : -1.1; return { x: car.position.x + lz * s, y: car.position.y - 0.1, z: car.position.z + lz * c, yaw: side > 0 ? yaw + Math.PI : yaw }; }
+  const yaw = car.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw), lx = side * 0.45, lz = -0.3;
+  return { x: car.position.x + lx * c + lz * s, y: car.position.y + 0.12, z: car.position.z - lx * s + lz * c, yaw };
+}
+function seatAvatar(id, side) { if (!id) return; remote.seat(id, () => carSeatPose(side)); (G.seatedIds || (G.seatedIds = [])).push(id); }
+function rideCleanup() { clearEscapeCrowd(); for (const id of G.seatedIds || []) remote.seat(id, null); G.seatedIds = []; G.riding = false; G.rideRole = null; G.driveWait = null; G.friendDriving = false; G.friendSeated = false; G.rideTgt = null; if (rideBanner) rideBanner.style.display = "none"; }
+const friendInCar = () => pairOn() && !!G.friendDriving && (G.onlineIds || []).length > 1; // the friend is the driver (the car is a car, not the boat of the Lost Civilization)
+function startRide() { // the passenger seat
+  if (!boatSpot || !boatSpot.bridge || G.escaping || !friendInCar()) return;
+  G.escaping = true; G.riding = true; G.rideRole = "passenger"; G.rideLast = performance.now();
+  Object.assign(DRV, { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: camera.fov, shake: 0, snapAt: 0, doneAt: 0, rideInit: false });
+  if (player) player.visible = false; if (boatSpot.pillar) boatSpot.pillar.visible = false;
+  boatSpot.boat.position.copy(boatSpot.pos); boatSpot.boat.rotation.y = 0;
+  if (boatSpot.bridge.sea) startSail(boatSpot.bridge); // the boat: the same start as the rower's (the passenger is seen on the stern thwart)
+  seatAvatar(G.driverId, 1);
+  rideBanner.textContent = isBoatMap() ? "You are seated in the boat" : "You are seated in the car"; rideBanner.style.display = "block";
+  sendEvt("car", { t: "p" }); sfxBuild();
+}
+function endRide(msg) { // the driver left, or went quiet: back on the beach
+  const was = G.riding; rideCleanup(); if (was) { endDrive(true); if (msg) showHint(msg); }
+}
+function updateRideSea(dt, br) { // the passenger in the boat: the rower's numbers (position, heading, oars) as the news comes in
+  const S = B.vehicle.sea, T = G.rideTgt, now = performance.now();
+  if (T) {
+    const k = 1 - Math.exp(-10 * dt), age = Math.min(0.3, (now - T.at) / 1000), px = T.x + Math.sin(T.h) * T.v * age, pz = T.z + Math.cos(T.h) * T.v * age;
+    let dh = (T.h - DRV.h) % (Math.PI * 2); if (dh > Math.PI) dh -= Math.PI * 2; else if (dh < -Math.PI) dh += Math.PI * 2;
+    if (!DRV.rideInit || Math.hypot(px - DRV.x, pz - DRV.z) > 25) { DRV.x = px; DRV.z = pz; DRV.h = T.h; DRV.rideInit = true; } else { DRV.x += (px - DRV.x) * k; DRV.z += (pz - DRV.z) * k; DRV.h += dh * k; }
+    DRV.v += (T.v - DRV.v) * k; DRV.rowAmt += (T.ra - DRV.rowAmt) * k; DRV.rollK += (T.rk - DRV.rollK) * k;
+    DRV.launchT = T.lt >= S.launchSecs ? T.lt : DRV.launchT + (T.lt - DRV.launchT) * k;
+    if (T.d && !DRV.done) { DRV.done = true; DRV.doneAt = now; showEscapeEnding(); rideBanner.style.display = "none"; }
+  }
+  DRV.row += dt * Math.PI * 2 * 0.75 * (DRV.rowAmt > 0.08 ? 1 : 0); swingOars(); // the oars keep the rower's stroke
+  poseBoat(dt, br, DRV.launchT < S.launchSecs, Math.hypot(br.pierTip.x - DRV.x, br.pierTip.z - DRV.z), false);
+  if (DRV.done && now - DRV.doneAt > 9000 && !(G.view && G.view.gameOver)) { const el = document.getElementById("escapeBanner"); if (el) el.classList.remove("show"); document.body.classList.remove("ending"); endRide("Could not finish the escape. Try again."); }
+}
+function updateRide(dt) {
+  const br = boatSpot && boatSpot.bridge, now = performance.now(); if (!br) { endRide(); return; }
+  if (br.sea) { if (!DRV.done && now - G.rideLast > 6000) { endRide("Your friend left the boat."); return; } return updateRideSea(dt, br); }
+  const T = G.rideTgt, V = B.vehicle;
+  if (!DRV.done && now - G.rideLast > 6000) { endRide("Your friend left the car."); return; } // no news from the driver: they are gone
+  if (T) {
+    const age = Math.min(0.3, (now - T.at) / 1000), pred = T.s + T.v * age, k = 1 - Math.exp(-12 * dt), jump = Math.abs(pred - DRV.s) > 15;
+    DRV.s = jump ? pred : DRV.s + (pred - DRV.s) * k; DRV.lat += (T.l - DRV.lat) * k; DRV.yawOff += (T.y - DRV.yawOff) * k; DRV.v += (T.v - DRV.v) * k;
+    if (T.w && !br.wall.broken) breakBarrier(br); // the driver hit the barrier: it flies apart here too
+    if (T.d && !DRV.done) { DRV.done = true; DRV.doneAt = now; showEscapeEnding(); rideBanner.style.display = "none"; }
+  }
+  updateBarrierDebris(br.wall, dt);
+  poseCar(br, dt);
+  if (!carEng && !DRV.done) startCarEngine(); if (!DRV.done) carEngineUpdate(THREE.MathUtils.clamp(Math.abs(DRV.v) / V.maxSpeed, 0, 1));
+  if (DRV.done && now - DRV.doneAt > 9000 && !(G.view && G.view.gameOver)) { const el = document.getElementById("escapeBanner"); if (el) el.classList.remove("show"); document.body.classList.remove("ending"); endRide("Could not finish the escape. Try again."); } // the end never came
+}
+function onCarEvt(from, d) { // the friend's news about the car
+  if (!d || typeof d.t !== "string" || !pairOn() || typeof from !== "string") return;
+  if (d.t === "d") { // the friend sits down to drive
+    if (G.rideRole === "driver") { // both pressed E at once: the one with the smaller id keeps the wheel, the other becomes the passenger
+      if (from < G.you && G.driveWait) { endDrive(true); G.friendDriving = true; G.driverId = from; startRide(); }
+      return;
+    }
+    G.friendDriving = true; G.driverId = from; seatAvatar(from, 1);
+    if (!G.escaping) showHint("Your friend is in the car! Go to it and press E to sit beside them.");
+  } else if (d.t === "p") { // the friend took the passenger seat
+    G.friendSeated = true;
+    if (G.rideRole === "driver") { seatAvatar(from, -1); showHint("Your friend is seated beside you."); }
+  } else if (d.t === "s") { // where the car is
+    const sea = isBoatMap(), nums = sea ? [d.x, d.z, d.h, d.v, d.ra, d.rk, d.lt] : [d.s, d.l, d.y, d.v];
+    if (!nums.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) < 1e5)) return;
+    G.rideTgt = sea ? { x: d.x, z: d.z, h: d.h, v: d.v, ra: d.ra, rk: d.rk, lt: d.lt, d: d.d ? 1 : 0, at: performance.now() } : { s: d.s, l: d.l, y: d.y, v: d.v, w: d.w ? 1 : 0, d: d.d ? 1 : 0, at: performance.now() }; G.rideLast = performance.now();
+    if (!G.friendDriving) { G.friendDriving = true; G.driverId = from; }
+    if (!G.riding && !G.escaping && !G.inCave && (sea ? d.lt > 0.3 : d.s > 0.5) && !(G.view && (G.view.dead || G.view.gameOver))) startRide(); // the car has left with the friend at the wheel: you are in it, so you see the same ending
+  } else if (d.t === "x") { // the driver got out again
+    G.friendDriving = false; G.friendSeated = false;
+    for (const id of G.seatedIds || []) remote.seat(id, null); G.seatedIds = [];
+    if (G.riding) endRide(isBoatMap() ? "Your friend left the boat." : "Your friend left the car.");
+  }
 }
 function breakBarrier(br) { // the car hits the barrier fast enough: every block flies apart
   const wall = br.wall; wall.broken = true;
@@ -6143,6 +6277,48 @@ function breakBarrier(br) { // the car hits the barrier fast enough: every block
   DRV.v *= 0.8; DRV.shake = 0.7; pulseHitFlash(0.55, 450);
   playNoiseBurst({ duration: 0.7, filterType: "lowpass", freq: 900, q: 0.6, gain: 0.55 }); playTone({ freq: 140, type: "sawtooth", duration: 0.6, gain: 0.35, slideTo: 40 });
   showHint(B.vehicle.text.crash);
+  spawnEscapeCrowd(br);
+}
+// ── The crowd that watches the car leave ─────────────────────────────────────────────────────────────────────────
+// The moment the barrier is down every zombie, creature and the Hollow Warden stand on the road behind the car, turned towards it, growling; the camera swings in front of the car to show them. It is laid out from fixed numbers
+// (no dice), so both players in a co-op game see the same crowd in the same places. They are only shown: nothing here hunts, bites or counts.
+var crowd = { list: [], on: false, t0: 0, nextGrowl: 0, cx: 0, cz: 0, far: 1e9 };
+function easeK(u) { return u * u * (3 - 2 * u); }
+function clearEscapeCrowd() { if (!crowd) return; for (const m of crowd.list) if (m.obj.parent) m.obj.parent.remove(m.obj); crowd.list.length = 0; crowd.on = false; }
+function spawnEscapeCrowd(br) {
+  if (crowd.on) return;
+  const sea = !!br.sea, d = br.dir, rx = -d.z, rz = d.x, half = sea ? 9 : B.vehicle.bridgeWidth / 2 - 1.4, s0 = sea ? 4 : br.wallS, at = (s, lat) => ({ x: br.start.x + d.x * s + rx * lat, z: br.start.z + d.z * s + rz * lat });
+  crowd.on = true; crowd.t0 = performance.now(); crowd.nextGrowl = crowd.t0 + 600;
+  crowd.far = sea ? 140 : 1e9; // (the boat: the growls fade out once it is far from the shore)
+  const kinds = ["walker", "stalker", "runner", "brute", "heavy", "stalker", "walker", "runner"], N = PHONE ? 9 : 15, ROAD_Y = 0.47;
+  const gy = (x, z) => (sea ? Math.max(islandHeight(x, z), boatSpot.pos.y - 0.3) : ROAD_Y); // the road is flat; on the beach the crowd stands on the ground
+  for (let i = 0; i < N; i++) {
+    const row = Math.floor(i / 5), col = i % 5, kind = kinds[i % kinds.length], isC = kind === "stalker" || kind === "brute";
+    const lat = THREE.MathUtils.clamp((col - 2) * (half / 2.1) + (row % 2 ? half / 4.2 : 0), -half, half), p = at(s0 - 5 - row * 3.6 - (col % 2) * 0.9, lat), py = gy(p.x, p.z);
+    let o, type;
+    if (isC) { o = createCreature(kind); type = "c"; o.userData.baseY = py + 0.02; o.userData.bobPhase = i * 1.3; }
+    else { o = createZombie(kind, "esc" + i); type = "z"; if (o.userData.bar) o.userData.bar.sprite.visible = false; o.userData.phase = i * 0.9; }
+    o.position.set(p.x, py + 0.02, p.z); scene.add(o); crowd.list.push({ obj: o, type });
+  }
+  const wm = wardenWatcherModel(), wp = at(s0 - 17, 0), wy = gy(wp.x, wp.z); // the Hollow Warden stands behind them all, head and shoulders above the rest
+  if (wm) { wm.position.set(wp.x, wy, wp.z); scene.add(wm); crowd.list.push({ obj: wm, type: "w" }); }
+  else { const o = createCreature("brute"); o.scale.setScalar(2.2); o.position.set(wp.x, wy, wp.z); o.userData.baseY = wy; scene.add(o); crowd.list.push({ obj: o, type: "c" }); }
+  const mid = at(s0 - 10, 0); crowd.cx = mid.x; crowd.cz = mid.z;
+  sfxEscapeGrowls(300); // the first chorus
+}
+function updateEscapeCrowd(dt, carPos) { // everyone turned to the car, standing (the zombies reach out for it), the creatures breathing, and a growl every so often
+  if (!crowd.on) return;
+  const now = performance.now();
+  for (const m of crowd.list) {
+    const o = m.obj; o.rotation.y = Math.atan2(carPos.x - o.position.x, carPos.z - o.position.z);
+    if (m.type === "z") animateZombie(o, dt, false, 0, now);
+    else if (m.type === "c") { const ud = o.userData, ph = ud.bobPhase || 0; o.position.y = (ud.baseY || o.position.y) + Math.sin(now * 0.004 + ph) * 0.04; }
+  }
+  if (now > crowd.nextGrowl && Math.hypot(carPos.x - crowd.cx, carPos.z - crowd.cz) < crowd.far) {
+    crowd.nextGrowl = now + 550 + Math.random() * 800;
+    const pick = crowd.list[(Math.random() * crowd.list.length) | 0];
+    sfxGrowl(pick && pick.type === "w" ? 1.7 : 0.9); if (Math.random() < 0.4) setTimeout(() => sfxGrowl(0.7 + Math.random() * 0.5), 140);
+  }
 }
 function updateBarrierDebris(wall, dt) {
   if (!wall.broken) return;
@@ -6156,11 +6332,15 @@ function updateBarrierDebris(wall, dt) {
   }
 }
 // the ending: the car has stopped on safe land
-function finishEscape() {
-  DRV.done = true; pulseHitFlash(0.35, 900); stopCarEngine(); sfxEscape();
+function showEscapeEnding() { // the flash, the music and the banner (the driver and the passenger both play it)
+  pulseHitFlash(0.35, 900); stopCarEngine(); sfxEscape();
   document.body.classList.add("ending"); // the HUD panels fade away behind the message
   const el = document.getElementById("escapeBanner"); if (el) el.classList.add("show");
   { const sub = el && el.querySelector("p"); if (sub) sub.textContent = isBoatMap() ? B.vehicle.boatText.escapedSub : "Safe at last."; }
+  return el;
+}
+function finishEscape() {
+  DRV.done = true; const el = showEscapeEnding();
   setTimeout(() => {
     send({ type: "action", action: { type: "board_boat" } });
     setTimeout(() => { // the server did not end the game: try once more, then bring you back to the car (so the game can never hang on the road)
@@ -6175,7 +6355,9 @@ function finishEscape() {
     }, 1500);
   }, 2600);
 }
-function endDrive() {
+function endDrive(quiet) {
+  if (!quiet && G.rideRole === "driver") sendEvt("car", { t: "x" }); // co-op: the passenger is told the driver got out
+  rideCleanup();
   G.escaping = false; G.driving = false; stopCarEngine(); camera.fov = DRV.fov; camera.updateProjectionMatrix(); G.rowPose = null; DRV.sail = false;
   if (player) player.rotation.set(0, player.rotation.y, 0);
   if (boatSpot) { boatSpot.boat.position.copy(boatSpot.pos); boatSpot.boat.rotation.set(0, 0, 0); if (player) player.position.set(boatSpot.pos.x + 3, islandHeight(boatSpot.pos.x + 3, boatSpot.pos.z), boatSpot.pos.z); }
@@ -7291,7 +7473,7 @@ function animate() {
   }
   if (G.paused) { composer.render(); return; }
   if (G.escaping) {
-    if (G.driving) updateDrive(dt); else updateEscapeSequence();
+    if (G.driving) updateDrive(dt); else if (G.riding) updateRide(dt); else updateEscapeSequence();
     updateSky(dt);
     updateWardenStory(dt); // its banner / flash timers must keep running (and are cleared when the game is over)
     { const pe = document.getElementById("prompt"); if (pe && pe.style.display !== "none") pe.style.display = "none"; } // no stale "[E] get in" while driving
