@@ -218,6 +218,35 @@
       #screen-instructions { max-width:720px; width:100%; }
       .howto { display:flex; flex-direction:column; gap:12px; width:100%; text-align:left; }
       .howto section { background:#14161a; border:1px solid #262a30; border-radius:12px; padding:12px 16px; }
+      .howto-tabs { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px; padding:5px; margin:2px 0 16px; width:100%; box-sizing:border-box; background:rgba(14,16,20,.78); border:1px solid rgba(255,255,255,.1); border-radius:16px; backdrop-filter:blur(6px); box-shadow:0 6px 22px rgba(0,0,0,.35); }
+      .howto-tab { --tc:#c8fa4b; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; min-width:0; box-sizing:border-box; text-align:center; background:transparent; color:rgba(255,255,255,.72); border:1px solid transparent; border-radius:12px; padding:9px 6px; font:inherit; font-size:14px; font-weight:600; letter-spacing:.01em; line-height:1.15; cursor:pointer; transition:background .15s, color .15s, border-color .15s, transform .1s; }
+      .howto-tab small { font-size:10px; font-weight:500; letter-spacing:.08em; text-transform:uppercase; opacity:.7; }
+      .howto-tab[data-mode="easy"] { --tc:#6fe38a; } .howto-tab[data-mode="medium"] { --tc:#ffc94a; } .howto-tab[data-mode="hard"] { --tc:#ff6a5c; } .howto-tab[data-mode="ruins"] { --tc:#e6a86a; }
+      .howto-tab:hover { background:rgba(255,255,255,.07); color:#fff; }
+      .howto-tab:active { transform:scale(.97); }
+      .howto-tab:focus-visible { outline:2px solid var(--tc); outline-offset:1px; }
+      .howto-tab.on { background:color-mix(in srgb, var(--tc) 18%, #14161a); color:var(--tc); border-color:var(--tc); box-shadow:0 0 14px color-mix(in srgb, var(--tc) 35%, transparent), inset 0 -3px 0 var(--tc); }
+      .howto-tab.on small { opacity:.9; }
+      
+      .howto-pick-sub { margin:0 0 14px; opacity:.8; font-size:14px; }
+      .howto-pick { display:flex; flex-direction:column; gap:12px; width:min(440px, 92vw); margin-bottom:16px; }
+      .howto-card { display:flex; flex-direction:column; align-items:flex-start; gap:4px; text-align:left; padding:16px 20px; background:rgba(14,16,20,.78); color:#fff; border:1px solid color-mix(in srgb, var(--tc) 45%, transparent); border-left:5px solid var(--tc); border-radius:14px; font:inherit; cursor:pointer; box-shadow:0 6px 22px rgba(0,0,0,.35); transition:background .15s, transform .1s, box-shadow .15s; }
+      .howto-card b { font-size:18px; color:var(--tc); letter-spacing:.02em; }
+      .howto-card span { font-size:13px; opacity:.78; }
+      .howto-card:hover { background:color-mix(in srgb, var(--tc) 14%, #14161a); box-shadow:0 0 16px color-mix(in srgb, var(--tc) 30%, transparent); transform:translateY(-1px); }
+      .howto-card:active { transform:scale(.98); }
+      #backFromInstructions, #backFromHowToPick { position:relative; isolation:isolate; display:inline-flex; align-items:center; justify-content:center; gap:10px; min-width:190px; height:44px; margin-top:6px; padding:0 30px; border:0; border-radius:0; color:#f4ead2; background:#a77c33; font:700 20px/1 "Cormorant Garamond", Georgia, serif; letter-spacing:.03em; cursor:pointer; clip-path:polygon(16px 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 16px 100%, 0 50%); transition:filter .15s ease, transform .15s ease; }
+      #backFromInstructions::before, #backFromHowToPick::before { content:""; position:absolute; inset:2px; z-index:-1; background:linear-gradient(180deg, #181b21 0%, #0c0e12 100%); clip-path:polygon(15px 0, calc(100% - 15px) 0, 100% 50%, calc(100% - 15px) 100%, 15px 100%, 0 50%); }
+      #backFromInstructions::after, #backFromHowToPick::after { content:"←"; order:-1; color:#e0a93f; font-size:22px; line-height:1; transform:translateY(-1px); transition:transform .15s ease; }
+      #backFromInstructions:hover, #backFromHowToPick:hover { filter:brightness(1.25); transform:translateY(-1px); border-color:transparent; }
+      #backFromInstructions:hover::after, #backFromHowToPick:hover::after { transform:translate(-3px, -1px); }
+      #backFromInstructions:active, #backFromHowToPick:active { transform:scale(.97); }
+      #backFromInstructions:focus-visible, #backFromHowToPick:focus-visible { outline:2px solid #e0a93f; outline-offset:3px; }
+      #screen-howto-pick .ng-sign, #screen-instructions .ng-sign { align-self:center; width:min(420px, 100%); margin:0 0 12px; text-align:center; }
+      #screen-howto-pick .ng-sign h1, #screen-instructions .ng-sign h1 { margin:0; font-family:"Kaushan Script", "Brush Script MT", cursive; font-weight:400; font-size:38px; line-height:1.15; letter-spacing:.02em; transform:rotate(-1.5deg); background:linear-gradient(180deg, #fff1b8 0%, #ffd25a 45%, #d28a1e 100%); -webkit-background-clip:text; background-clip:text; color:transparent; filter:drop-shadow(0 2px 2px rgba(0,0,0,.75)); }
+      .howto-pick-sub { font-family:"Cormorant Garamond", Georgia, serif; font-size:19px !important; color:#e0a93f; letter-spacing:.04em; text-shadow:0 1px 3px rgba(0,0,0,.8); opacity:1 !important; }
+      .howto-tabs.locked { display:none; }
+      .howto section.hidden { display:none; }
       .howto h3 { margin:0 0 6px; font-size:15px; color:var(--accent); letter-spacing:.02em; }
       .howto h4 { margin:12px 0 6px; font-size:13px; opacity:.9; }
       .howto p { margin:0 0 6px; max-width:none; font-size:13px; line-height:1.6; opacity:.9; }
@@ -808,7 +837,45 @@
       }
       /* Phones stay on the light graphics preset; desktop retains all three quality choices. */
       html.touch #qualHigh, html.touch #qualMedium { display:none !important; }
-    </style>
+          /* How to Play (island picker + the mode pages) on phones and small windows: everything stays inside the screen, scrolls inside its own box, and the tap targets stay big */
+      @media (max-width:700px), (max-height:560px) {
+        #screen-howto-pick, #screen-instructions { width:100%; max-width:100%; box-sizing:border-box; padding:12px 12px calc(16px + env(safe-area-inset-bottom)); gap:10px; max-height:100vh; max-height:100dvh; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+        #screen-howto-pick .ng-sign, #screen-instructions .ng-sign { width:100%; box-sizing:border-box; margin:0 0 6px; padding:4px 12px 6px; }
+        #screen-howto-pick .ng-sign h1, #screen-instructions .ng-sign h1 { font-size:28px; }
+        .howto-pick-sub { font-size:16px !important; text-align:center; max-width:100%; }
+        .howto-pick { width:100%; }
+        .howto-card { padding:14px 16px; } .howto-card b { font-size:17px; } .howto-card span { font-size:12.5px; }
+        .howto-tabs { gap:3px; padding:4px; margin:0 0 10px; }
+        .howto-tab { padding:9px 2px; font-size:13px; } .howto-tab small { font-size:9px; letter-spacing:.05em; }
+        .howto { gap:10px; } .howto section { padding:10px 12px; box-sizing:border-box; } .howto h3 { font-size:14px; }
+        .howto p, .howto ul { font-size:12.5px; line-height:1.55; overflow-wrap:anywhere; }
+        .howto .keys { grid-template-columns:minmax(0, 1fr); gap:2px; }
+        .howto .keys > div { flex-wrap:wrap; gap:4px 10px; } .howto .keys em { text-align:left; }
+        #backFromInstructions, #backFromHowToPick { min-width:min(190px, 70vw); height:46px; flex-shrink:0; }
+      }
+      @media (max-width:700px), (max-height:560px) { .howto-tabs { position:sticky; top:0; z-index:5; background:rgba(14,16,20,.96); } } /* the mode tabs stay visible while the page scrolls */
+      @media (max-height:500px) { /* a phone held sideways: very little height, so the page is made compact: the title shrinks to a thin strip, the tabs lose their second line, text is smaller */
+        #screen-howto-pick, #screen-instructions { padding:6px 12px calc(10px + env(safe-area-inset-bottom)); gap:6px; }
+        #screen-howto-pick .ng-sign, #screen-instructions .ng-sign { margin:0 0 2px; padding:1px 12px 2px; }
+        #screen-howto-pick .ng-sign h1, #screen-instructions .ng-sign h1 { font-size:20px; line-height:1.1; }
+        .howto-pick-sub { display:none; } .howto-pick { flex-direction:row; gap:10px; margin-bottom:8px; } .howto-card { flex:1 1 0; min-width:0; padding:10px 12px; }
+        .howto-tabs { margin:0 0 4px; padding:3px; border-radius:12px; }
+        .howto-tab { padding:5px 2px; font-size:12px; border-radius:9px; } .howto-tab small { display:none; }
+        .howto-tab.on { box-shadow:inset 0 -2px 0 var(--tc); }
+        .howto { gap:6px; } .howto section { padding:7px 10px; border-radius:10px; } .howto h3 { font-size:13px; margin-bottom:3px; }
+        .howto p, .howto ul { font-size:11.5px; line-height:1.45; } .howto li { margin-bottom:2px; } .howto kbd { font-size:10px; padding:0 4px; min-width:0; margin:0 1px; }
+        #backFromInstructions, #backFromHowToPick { height:38px; min-width:150px; font-size:17px; margin-top:2px; }
+      }
+      /* island picker + How to Play pages on a phone: the panel floats with a margin from the screen edge (it touched it), the title board is a centred plaque, the cards are centred */
+      @media (max-width:700px), (max-height:560px) {
+        #screen-howto-pick, #screen-instructions { width:calc(100% - 24px); max-width:720px; margin:0 auto; border-radius:18px; }
+        #screen-howto-pick { max-width:620px; justify-content:center; }
+        #screen-howto-pick .ng-sign, #screen-instructions .ng-sign { width:min(300px, 80%); align-self:center; }
+        .howto-card { align-items:center; text-align:center; border-left-width:1px; border-top:4px solid var(--tc); }
+        .howto-pick { align-self:stretch; }
+      }
+      @media (max-height:500px) { #screen-howto-pick { padding-bottom:calc(8px + env(safe-area-inset-bottom)); } .howto-card { padding:12px 10px; } .howto-card b { font-size:16px; } .howto-card span { font-size:12px; } }
+</style>
   </head>
   <body>
     <div id="app" class="menu-bg">
@@ -889,17 +956,42 @@
           <div id="lobbyMsg" style="min-height:1.6em;font-weight:700"></div>
           <div class="row"><button class="menu-btn primary" id="lobbyStart" disabled>Start game</button><button class="menu-btn primary" id="lobbyReady" style="display:none">Ready</button><button class="menu-btn" id="lobbyLeave">Leave game</button></div>
         </div>
+        <div class="screen hidden" id="screen-howto-pick">
+          <div class="ng-sign"><h1>How to Play</h1></div>
+          <p class="howto-pick-sub">Which island do you want to read about?</p>
+          <div class="howto-pick">
+            <button class="howto-card" data-map="forest" style="--tc:#6fe38a"><b>Whispering Forest</b><span>Escape by car. Easy, Medium and Hard modes.</span></button>
+            <button class="howto-card" data-map="ruins" style="--tc:#e6a86a"><b>Lost Civilization</b><span>Escape by boat. Easy, Medium and Hard modes.</span></button>
+          </div>
+          <button class="menu-btn" id="backFromHowToPick">Back</button>
+        </div>
         <div class="screen hidden" id="screen-instructions">
-          <h1>How to Play</h1>
-          <div class="howto">
-            <section>
+          <div class="ng-sign"><h1>How to Play</h1></div>
+          <div class="howto-tabs" id="howtoTabs">
+            <button class="howto-tab" data-mode="easy">Easy<small>Forest</small></button>
+            <button class="howto-tab" data-mode="medium">Medium<small>Forest</small></button>
+            <button class="howto-tab" data-mode="hard">Hard<small>Forest</small></button>
+          </div>
+          <div class="howto" id="howtoBody">
+            <section data-modes="easy medium hard">
               <h3>🎯 Goal</h3>
               <ul>
-                <li><strong>Repair the vehicle and drive off the island</strong> &mdash; a boat on Whispering Forest, a car on Lost Civilization. You need <strong>all 8 parts + a can of fuel</strong>. Go to the broken vehicle on the beach (marked from the start), press <kbd>E</kbd> (or <kbd>B</kbd>) to build it, then <kbd>E</kbd> again to get in. Hold <kbd>W</kbd> to drive down the causeway, steer with <kbd>A</kbd> / <kbd>D</kbd> and <strong>smash through the stone wall</strong> at full speed. Beyond it lies safe land: you have escaped.</li>
+                <li><strong>Repair the car and drive off the island.</strong> You need <strong>all 8 parts + a can of fuel</strong>. Go to the broken car on the beach (marked from the start), press <kbd>E</kbd> (or <kbd>B</kbd>) to build it, then <kbd>E</kbd> again to get in. Hold <kbd>W</kbd> to drive down the causeway, steer with <kbd>A</kbd> / <kbd>D</kbd> and <strong>smash through the stone wall</strong> at full speed. Beyond it lies safe land: you have escaped.</li>
                 <li>Survive the nights while you search: gather wood, food and water, build shelters before dark and storms.</li>
                 <li>Something sealed in the <strong>Ancient cave</strong> will get out. See <em>The Hollow Warden</em> below.</li>
               </ul>
             </section>
+            <section data-modes="ruins">
+              <h3>🎯 Goal</h3>
+              <ul>
+                <li><strong>Repair the boat and sail off the island.</strong> You need <strong>all 8 boat parts + a can of pitch</strong>. Go to the broken boat on the beach (marked from the start), press <kbd>E</kbd> (or <kbd>B</kbd>) to build it, then <kbd>E</kbd> again to get in. Hold <kbd>W</kbd> to sail, steer with <kbd>A</kbd> / <kbd>D</kbd> and head out over the open water to the other land: you have escaped.</li>
+                <li>Survive the nights while you search: gather wood, food and water, build shelters before dark and storms.</li>
+                <li>Something sealed in the <strong>Ancient cave</strong> will get out. See <em>The Hollow Warden</em> below.</li>
+              </ul>
+            </section>
+            <section data-modes="ruins-easy"><h3>🎚 Easy mode</h3><ul><li>Far fewer zombies: about <strong>40%</strong> of the ones outside, and <strong>none inside the caves</strong>. Good to learn the island.</li></ul></section>
+            <section data-modes="ruins-medium"><h3>🎚 Medium mode</h3><ul><li><strong>75%</strong> of the zombies, outside and inside the caves. A killed zombie does not come back.</li></ul></section>
+            <section data-modes="ruins-hard"><h3>🎚 Hard mode</h3><ul><li><strong>Every zombie</strong>, outside and in the caves: the Lost Civilization as it always was.</li></ul></section>
             <section>
               <h3>🎮 Controls</h3>
               <div class="keys">
@@ -945,26 +1037,74 @@
                 <div class="touch-only"><span><kbd>Minimap</kbd></span><em>Tap the round map in the corner for the big map</em></div>
               </div>
             </section>
-            <section>
+            <section data-modes="easy">
               <h3>🔧 Finding the 8 parts</h3>
               <ul>
                 <li><strong>Battery</strong> &mdash; abandoned camp. <strong>Engine part</strong> &mdash; wreckage. <strong>Wheel</strong> &mdash; old settlement.</li>
                 <li><strong>Fuel component</strong> &mdash; Deep cave. <strong>Starter / alternator</strong> &mdash; Ancient cave (stairs at the far end of the Deep cave). The <strong>can of fuel</strong> is in the Small (hidden) cave. Bring a light.</li>
-                <li><strong>Spark plugs</strong> &mdash; the swamp (forest) or the caravan wreck (ruins).</li>
-                <li><strong>Steering wheel / rudder</strong> &mdash; the hunter&rsquo;s cabin, locked: find the key in the lumber camp (forest); the collapsed temple next to the Warden&rsquo;s cave (ruins).</li>
-                <li><strong>Toolkit</strong> &mdash; the research station (forest) or buried library (ruins), behind a <strong>3-digit code</strong>. Press <kbd>E</kbd> at the keypad, set the digits (<kbd>0</kbd>&ndash;<kbd>9</kbd> or the arrows), <kbd>Enter</kbd>.</li>
-                <li><strong>Read every note</strong> (<kbd>E</kbd>): each one is saved in the <strong>VEHICLE PARTS</strong> list (left, under your stats) and tells you where a part is. <strong>The code is new every game.</strong> Its 3 digits are on the notes at the <strong>waterfall</strong>, the <strong>radio tower</strong> and the <strong>hidden cave</strong> (forest), or the <strong>dry riverbed</strong>, the <strong>watchtower</strong> and the <strong>hidden cave</strong> (ruins). Digits you have found show under <em>LOCK CODE</em> in the list, in order: first, second, third.</li>
-                <li>The <strong>radio tower</strong> and the <strong>watchtower</strong> (climb with <kbd>E</kbd>) show every place on your map.</li>
+                <li><strong>Spark plugs</strong> &mdash; the swamp.</li>
+                <li><strong>Steering wheel / rudder</strong> &mdash; the hunter&rsquo;s cabin, locked: find the key in the lumber camp.</li>
+                <li><strong>Toolkit</strong> &mdash; the research station, behind a code lock. Press <kbd>E</kbd> at the keypad, set the digits (<kbd>0</kbd>&ndash;<kbd>9</kbd> or the arrows), <kbd>Enter</kbd>.</li>
+                <li><strong>Read every note</strong> (<kbd>E</kbd>): each one is saved in the <strong>VEHICLE PARTS</strong> list (left, under your stats) and tells you where a part is. <strong>The toolkit code is new every game.</strong> It is on the note at the <strong>waterfall</strong>. The digit you find shows under <em>LOCK CODE</em> in the list.</li>
+                <li>The <strong>radio tower</strong> (climb with <kbd>E</kbd>) shows every place on your map.</li>
               </ul>
             </section>
-            <section>
+            <section data-modes="medium">
+              <h3>🔧 Finding the 8 parts</h3>
+              <ul>
+                <li><strong>Battery</strong> &mdash; abandoned camp. <strong>Engine part</strong> &mdash; wreckage. <strong>Wheel</strong> &mdash; old settlement.</li>
+                <li><strong>Fuel component</strong> &mdash; Deep cave. <strong>Starter / alternator</strong> &mdash; Ancient cave (stairs at the far end of the Deep cave). The <strong>can of fuel</strong> is in the Small (hidden) cave. Bring a light.</li>
+                <li><strong>Spark plugs</strong> &mdash; the swamp.</li>
+                <li><strong>Steering wheel / rudder</strong> &mdash; the hunter&rsquo;s cabin, locked: find the key in the lumber camp.</li>
+                <li><strong>Toolkit</strong> &mdash; the research station, behind a code lock. Press <kbd>E</kbd> at the keypad, set the digits (<kbd>0</kbd>&ndash;<kbd>9</kbd> or the arrows), <kbd>Enter</kbd>.</li>
+                <li>Parts show as <strong>???</strong> in the <strong>VEHICLE PARTS</strong> list until you find the <strong>glowing note in the Hidden cave</strong>: it shows where every part is, and where the code is. <strong>The toolkit code is new every game.</strong> It is in the radio log at the <strong>radio tower</strong>. The digit shows under <em>LOCK CODE</em> in the list.</li>
+                <li>The <strong>radio tower</strong> (climb with <kbd>E</kbd>) shows every place on your map.</li>
+              </ul>
+            </section>
+            <section data-modes="hard">
+              <h3>🔧 Finding the 8 parts</h3>
+              <ul>
+                <li><strong>Battery</strong> &mdash; abandoned camp. <strong>Engine part</strong> &mdash; wreckage. <strong>Wheel</strong> &mdash; old settlement.</li>
+                <li><strong>Fuel component</strong> &mdash; Deep cave. <strong>Starter / alternator</strong> &mdash; Ancient cave (stairs at the far end of the Deep cave). The <strong>can of fuel</strong> is in the Small (hidden) cave. Bring a light.</li>
+                <li><strong>Spark plugs</strong> &mdash; the swamp.</li>
+                <li><strong>Steering wheel / rudder</strong> &mdash; the hunter&rsquo;s cabin, locked: find the key in the lumber camp.</li>
+                <li><strong>Toolkit</strong> &mdash; the research station, behind a code lock. Press <kbd>E</kbd> at the keypad, set the digits (<kbd>0</kbd>&ndash;<kbd>9</kbd> or the arrows), <kbd>Enter</kbd>.</li>
+                <li>Parts show as <strong>???</strong> until you find the glowing notes. The <strong>Hidden cave</strong> note shows 4 parts, the <strong>Sealed cave</strong> note the other 4. <strong>The toolkit code is new every game</strong> and has 3 digits: one at the <strong>waterfall</strong>, one in the radio log at the <strong>radio tower</strong> and one in the <strong>Hidden cave</strong>. They show under <em>LOCK CODE</em> in the list, in order: first, second, third.</li>
+                <li>The <strong>radio tower</strong> (climb with <kbd>E</kbd>) shows every place on your map.</li>
+              </ul>
+            </section>
+            <section data-modes="ruins">
+              <h3>🔧 Finding the 8 boat parts</h3>
+              <ul>
+                <li><strong>Left oar</strong> &mdash; oasis camp. <strong>Right oar</strong> &mdash; wreckage. <strong>Oarlocks</strong> &mdash; old village.</li>
+                <li><strong>Hull planks</strong> &mdash; Deep cave (under the mesa). <strong>Keel beam</strong> &mdash; Ancient cave (stairs at the far end of the Deep cave). The <strong>can of pitch</strong> is in the Hidden cave. Bring a light.</li>
+                <li><strong>Mooring rope</strong> &mdash; the caravan wreck. <strong>Seat plank</strong> &mdash; the collapsed temple next to the Warden&rsquo;s cave.</li>
+                <li><strong>Caulking kit</strong> &mdash; the buried library, behind a <strong>3-digit code</strong>. Press <kbd>E</kbd> at the keypad, set the digits (<kbd>0</kbd>&ndash;<kbd>9</kbd> or the arrows), <kbd>Enter</kbd>.</li>
+                <li><strong>Read every note</strong> (<kbd>E</kbd>): each one is saved in the <strong>VEHICLE PARTS</strong> list and tells you where a part is. <strong>The code is new every game.</strong> Its 3 digits are on the notes at the <strong>dry riverbed</strong>, the <strong>watchtower</strong> and the <strong>Hidden cave</strong>. They show under <em>LOCK CODE</em> in the list, in order.</li>
+                <li>The <strong>watchtower</strong> (climb with <kbd>E</kbd>) shows every place on your map.</li>
+              </ul>
+            </section>
+            <section data-modes="easy medium hard">
               <h3>🏝️ The island</h3>
               <ul>
-                <li>Both islands are big. Named places announce themselves when you get close and then appear on the compass and minimap. <kbd>M</kbd> opens the big map.</li>
-                <li>Each island has 6 places beyond the old camps: forest &mdash; lumber camp, research station, hunter&rsquo;s cabin, swamp, waterfall, radio tower; ruins &mdash; collapsed temple, buried library, quarry, watchtower, dry riverbed, caravan wreck. Most hold supplies, a note or a part.</li>
+                <li>The island is big. Named places announce themselves when you get close and then appear on the compass and minimap. <kbd>M</kbd> opens the big map.</li>
+                <li>Places beyond the old camps: lumber camp, research station, hunter&rsquo;s cabin, swamp, waterfall, radio tower. Most hold supplies, a note or a part.</li>
                 <li><strong>Swamp:</strong> mud slows you and drains stamina fast. <strong>Cliffs</strong> are too steep: use the long ramp.</li>
                 <li><strong>Caves:</strong> <kbd>E</kbd> at an entrance. You need the flashlight (crate on the beach, <kbd>L</kbd>) or a lit torch. Dark, echoing, no storms inside.</li>
               </ul>
+            </section>
+            <section data-modes="ruins">
+              <h3>🏝️ The island</h3>
+              <ul>
+                <li>The island is big. Named places announce themselves when you get close and then appear on the compass and minimap. <kbd>M</kbd> opens the big map.</li>
+                <li>Places beyond the old camps: collapsed temple, buried library, quarry, watchtower, dry riverbed, caravan wreck. Most hold supplies, a note or a part.</li>
+                <li><strong>Cliffs</strong> are too steep: use the long ramp.</li>
+                <li><strong>Caves:</strong> <kbd>E</kbd> at an entrance. You need the flashlight (crate on the beach, <kbd>L</kbd>) or a lit torch. Dark, echoing, no storms inside.</li>
+              </ul>
+            </section>
+            <section id="howtoStrategies">
+              <h3>🏆 Winning strategies</h3>
+              <ul></ul>
             </section>
             <section>
               <h3>🎒 Items &amp; survival</h3>
@@ -984,17 +1124,6 @@
                 <li><strong>It breaks free</strong> when you take the <strong>3rd part</strong>, when you <strong>force the stone door</strong> (<kbd>E</kbd> twice), or when <strong>Day 7</strong> starts. It then hunts you for good.</li>
                 <li>It <strong>sees</strong> you in a cone (less at night, more if you carry a lit torch or the flashlight) and <strong>hears</strong> sprinting and flares. Lose it and it searches, checks your shelters and <strong>tears them down</strong>. It waits outside caves but never goes in.</li>
                 <li><strong>Fight back:</strong> only the hidden <strong>Warden&rsquo;s Bane</strong> blade hurts it (8 hits). A <strong>flare</strong> that hits it slows and blinds it; one landing nearby lures it away. A lit torch held close makes it flinch. Trees and cave mouths slow it. Run, hide in a cave, break line of sight.</li>
-              </ul>
-            </section>
-            <section id="strategiesSrc">
-              <h3>🏆 Winning strategies</h3>
-              <ul>
-                <li><strong>1. Wood first, then a shelter.</strong> Gather wood, water and food on day 1 and build a shelter (<kbd>B</kbd>, 10 wood) before dusk. It protects you from the night, from storms and from creatures.</li>
-                <li><strong>2. Get a light.</strong> Dig up the torch with the spade, or find the flashlight on the beach. You need one for the night and for the caves. You can carry a torch <em>or</em> a flashlight, not both. The shop (<kbd>U</kbd>) sells a torch if you have UC.</li>
-                <li><strong>3. Arm yourself before you explore.</strong> Craft a spear (15 wood, <kbd>V</kbd>) or find the flare gun and ammo boxes. No weapon? Buy one in the shop, or buy the Unlimited Backpack to carry more than 2 weapons. The shop also sells the <strong>shotgun</strong> and shells: it hits every zombie in front of you.</li>
-                <li><strong>4. Plan the parts.</strong> You need all 8 parts and the can of fuel. Use the map and the compass, read the notes for the toolkit code, and remember that the 3rd part wakes the Warden: be ready first.</li>
-                <li><strong>5. Prepare for the caves.</strong> Take the Heavy Rock Breaker, then keep flares, the blinding spray and a medkit ready before the sealed cave opens. The Warden only dies to the hidden Bane: get it early.</li>
-                <li><strong>6. Co-op: split the work.</strong> One player holds off the zombies while the other collects parts. Each of you carries your own pack, so share what you find. If one of you falls, the game goes on: walk up to the body and press <kbd>E</kbd> to carry your teammate (<kbd>E</kbd> again puts them down). The game is only over when both of you are dead.</li>
               </ul>
             </section>
             <section>

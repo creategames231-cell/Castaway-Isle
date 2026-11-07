@@ -1,5 +1,5 @@
 // The ONE place for everything the Easy / Medium / Hard modes change. Pure data (no THREE, no DOM): the server (src/logic.js, server.js) and the client import the same file.
-// Applies to the Whispering Forest only (it has the Sealed, Hidden and Cliff caves). The Lost Civilization ignores it and is always played as "hard" (= exactly as before).
+// The Whispering Forest uses all of it (caves, parts, notes, code, zombies). The Lost Civilization has no Sealed cave and keeps its own parts and notes: there Easy / Medium / Hard only change the zombies (Hard = exactly as before).
 // "hard" reproduces the game as it was; "easy" and "medium" are overrides on top of it. Phase 1 only STORES and SYNCS the choice: nothing reads the settings below yet
 // (the caves, zombies, parts, notes and code are switched over in the next phases), so every mode still plays as Hard until then.
 //
@@ -20,7 +20,7 @@ export const DIFFICULTY_CONFIG = {
     // story lives there), but holds no part and no note when cliffLoot is false.
     caves: { sealed: false, hidden: false, cliff: true, cliffLoot: false },
     // outsideMult: scales the zombies that come out of the caves and the night creatures' count; caveMult: the zombies that live inside a cave (0 = none). respawn: the timed Hard-cave respawn.
-    zombies: { outsideMult: 0.4, caveMult: 0, respawn: { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 } },
+    zombies: { minHealth: 0, outsideMult: 0.4, caveMult: 0, respawn: { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 } },
     // Everything that lies in a cave today moves to an open-world spot, easy to find.
     parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "settlement", "part-3": "circle", "part-4": "lumber", "part-5": "swamp", "part-6": "cabin", "part-7": "station" },
     showAllHints: true, // every part shows a direction and a distance in the parts list from the start
@@ -36,9 +36,9 @@ export const DIFFICULTY_CONFIG = {
   },
   medium: {
     label: "Medium",
-    blurb: "Two dangerous caves. More zombies. Some parts hidden inside caves. Floating location note.",
+    blurb: "Two dangerous caves. 10 zombies roam outside and 10 wait inside, and each takes 4+ hits. Some parts hidden inside caves. Floating location note.",
     caves: { sealed: true, hidden: true, cliff: true, cliffLoot: false },
-    zombies: { outsideMult: 0.75, caveMult: 0.75, respawn: { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 } },
+    zombies: { minHealth: 8, outsideMult: 1, caveMult: 1, respawn: { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 } },
     parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "settlement", "part-3": "cave4", "part-4": "cave1", "part-5": "swamp", "part-6": "cabin", "part-7": "station" },
     fuelCan: "cave1",
     bane: "cave1",
@@ -55,9 +55,9 @@ export const DIFFICULTY_CONFIG = {
   },
   hard: {
     label: "Hard",
-    blurb: "All three caves. Heavy zombie encounters. Eight parts spread across locations. Two hidden notes. Three-digit code hidden across three locations.",
+    blurb: "All three caves. 10 zombies roam outside and 10 wait inside (4+ hits each), more come back. Eight parts spread across locations. Two hidden notes. Three-digit code hidden across three locations.",
     caves: { sealed: true, hidden: true, cliff: true, cliffLoot: true },
-    zombies: { outsideMult: 1, caveMult: 1, respawn: { enabled: true, intervalSec: 90, maxAlive: 12, perCaveCap: 6, minDistFromPlayer: 18, nearRadius: 60 } }, // Hard: a killed cave's zombies slowly come back (timer, caps, never next to you, paused while nobody is near)
+    zombies: { minHealth: 8, outsideMult: 1, caveMult: 1, respawn: { enabled: true, intervalSec: 90, maxAlive: 12, perCaveCap: 6, minDistFromPlayer: 18, nearRadius: 60 } }, // Hard: a killed cave's zombies slowly come back (timer, caps, never next to you, paused while nobody is near)
     // The parts are spread over the open world (camp, wreckage, cabin, station), the Hidden cave (Wheel), the Cliff caves (Fuel component, Starter) and the swamp (Spark plugs).
     // The note in the Hidden cave tells where four of them are, the one in the Sealed cave the other four.
     parts: { "part-0": "camp", "part-1": "wreckage", "part-2": "cave1", "part-3": "cave2", "part-4": "cave3", "part-5": "swamp", "part-6": "cabin", "part-7": "station" },
@@ -78,7 +78,14 @@ export const DIFFICULTY_CONFIG = {
 const ALL_CAVES = { sealed: true, hidden: true, cliff: true, cliffLoot: true }, NO_RESPAWN = { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 };
 // What the Whispering Forest builds this game. Any other island (and any unknown value) is the game as it always was.
 export function cavesFor(map, difficulty) { return map === "forest" && isDifficulty(difficulty) ? DIFFICULTY_CONFIG[difficulty].caves : ALL_CAVES; }
-export function zombieSettingsFor(map, difficulty) { return map === "forest" && isDifficulty(difficulty) ? DIFFICULTY_CONFIG[difficulty].zombies : { outsideMult: 1, caveMult: 1, respawn: NO_RESPAWN }; }
+export function zombieSettingsFor(map, difficulty) { // the Lost Civilization never had the timed respawn: there only the counts change
+  if (!isDifficulty(difficulty)) return { minHealth: 0, outsideMult: 1, caveMult: 1, respawn: NO_RESPAWN };
+  const z = DIFFICULTY_CONFIG[difficulty].zombies; if (map === "forest") return z;
+  return Object.assign({}, z, { respawn: NO_RESPAWN, minHealth: 0 }, difficulty === "medium" ? { outsideMult: 0.75, caveMult: 0.75 } : {}); // (the Lost Civilization keeps its own zombies: Hard as before, Medium 75%, Easy 40% outside)
+}
+// What the difficulty cards say on each island (the Lost Civilization only changes the zombies).
+export const RUINS_BLURB = { easy: "Beginner-friendly. Far fewer zombies, and the caves are free of them.", medium: "Fewer zombies than Hard, in the open and in the caves.", hard: "The full Lost Civilization: every zombie, as always." };
+export const blurbFor = (map, d) => (map === "ruins" ? RUINS_BLURB[d] : DIFFICULTY_CONFIG[d].blurb);
 // Where a spot is, in words (the notes and the parts list). The open-world areas have their own wording in BALANCE.zones.text.partWhere (used first).
 export const SPOT_TEXT = {
   camp: "in the abandoned expedition camp", wreckage: "in the wrecked vehicle out in the wild", settlement: "on the cart in the old settlement", swamp: "in a crate on a mound in the swamp",

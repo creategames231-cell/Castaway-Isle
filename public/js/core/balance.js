@@ -385,7 +385,7 @@ export const BALANCE = {
     kinds: {                 // lightweight variations of the same body
       walker: { health: 4, speed: 1.9, bite: [8, 14], scale: 1, tint: 0x6f7a5c },
       runner: { health: 2, speed: 3.5, bite: [6, 10], scale: 0.94, tint: 0x7d6f5c },
-      heavy: { health: 7, speed: 1.35, bite: [14, 22], scale: 1.2, tint: 0x5b6358 },
+      heavy: { health: 12, speed: 1.35, bite: [14, 22], scale: 1.2, tint: 0x5b6358 },
     },
     // The zombie bodies (public/js/entities/zombie-models.js, files in public/models/zombies/). rig "bones": a rigged body, legs = leg swing (rad), lean = forward hunch (rad), armDown = how far a T-pose arm comes
     // down, elbows = bend the forearms, bright = brightens a dark texture (all rigs). rig "shader": no skeleton, hip / knee / shoulder = heights on a unit-tall body, armX = where the arms start (half the body width), legs = leg swing (0: a long dress, the legs stay hidden).
@@ -405,15 +405,17 @@ export const BALANCE = {
         { id: "z0", kind: "walker", at: 1.8, role: "chase" }, { id: "z2", kind: "runner", at: 4.2, role: "chase" },
         { id: "z5", kind: "walker", at: 8, role: "door", dist: 6 },
         { id: "z8", kind: "walker", at: 13, role: "forest", ang: 40, dist: 38 },
+        { id: "z9", kind: "walker", at: 15, role: "forest", ang: -75, dist: 70 }, { id: "z10", kind: "runner", at: 17, role: "forest", ang: 115, dist: 85 }, // Medium / Hard: more of them roam the land, far apart
       ], inside: [ // cells of the sealed cave's plan (caves.js planCave4): antechamber, the big main chamber, the small chamber with the cache
         { id: "z1", kind: "walker", cell: [12, 14] }, { id: "z3", kind: "walker", cell: [24, 11] }, { id: "z4", kind: "runner", cell: [30, 14] },
         { id: "z6", kind: "heavy", cell: [28, 12] }, { id: "z7", kind: "walker", cell: [27, 25] },
       ] },
-      hidden: { cave: "cave1", zombies: [ // 15 zombies in all: sealed 4 out + 5 in, hidden 2 out + 4 in (at least 4 stay inside each cave)
+      hidden: { cave: "cave1", zombies: [ // 20 zombies in all: 10 come out (sealed 6, hidden 4) and 10 live inside (sealed 5, hidden 5)
         { id: "h0", kind: "walker", at: 1.8, role: "chase" },
         { id: "h3", kind: "walker", at: 7, role: "door", dist: 6 },
+        { id: "h4", kind: "runner", at: 11, role: "forest", ang: -40, dist: 60 }, { id: "h5", kind: "walker", at: 14, role: "forest", ang: 80, dist: 95 },
       ], inside: [
-        { id: "i0", kind: "walker", cell: [14, 10] }, { id: "i1", kind: "walker", cell: [14, 5] }, { id: "i2", kind: "runner", cell: [24, 16] }, { id: "i3", kind: "heavy", cell: [26, 19] },
+        { id: "i0", kind: "walker", cell: [14, 10] }, { id: "i1", kind: "walker", cell: [14, 5] }, { id: "i2", kind: "runner", cell: [24, 16] }, { id: "i3", kind: "heavy", cell: [26, 19] }, { id: "i4", kind: "walker", cell: [15, 10] },
       ] },
     },
     text: {

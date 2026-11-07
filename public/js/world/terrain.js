@@ -3742,6 +3742,11 @@ function buildSealedSite(K, P, s, key) {
 function buildCliffMouth(K, P, x, z, h, outX, outZ) { // the Deep cave: the same hill and arch as the sealed caves, but open (no boulders)
   const { THREE } = K, g = new THREE.Group(), R = mkRand(67), s = { x, z, h, yaw: Math.atan2(outX, outZ) }, fc = caveFacade(K, g, R, { noHill: true });
   placeGroup(g, s);
+  // The mud, puddles and ferns in front of the arch are flat and sit at the height of the mouth, but the ground below the cliff slopes away: they hung in the air. Each one is put on the ground under it.
+  for (const c of g.children) {
+    if (c.position.z <= 1.0 || c.position.y >= 1.0) continue; // only what lies in front of the arch, low down (not the arch, rocks, vines)
+    const w = c.getWorldPosition(new THREE.Vector3()); c.position.y += TLZ.islandHeight(w.x, w.z) - h;
+  }
   solidAt(s, -5.4, -0.8, 6, 3.4); solidAt(s, 5.4, -0.8, 6, 3.4); solidAt(s, 0, -2.2, 5.2, 2.6);
   const open = new THREE.Mesh(K.geo("open", () => new THREE.BoxGeometry(1, 1, 1)), K.basic(0x000000, { transparent: true, opacity: 0 })); // invisible mesh for the pickup entry
   open.position.set(x + outX * 1.6, h + 1, z + outZ * 1.6); TLZ.scene.add(open); ZN.groups.push(open);

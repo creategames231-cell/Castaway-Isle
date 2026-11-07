@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DEFAULT_DIFFICULTY, DIFFICULTIES, DIFFICULTY_CONFIG, isDifficulty, cavesFor, zombieSettingsFor, notesFor, codeFor, singleCodeNote, spotOfPart } from "/js/core/difficulty.js";
+import { DEFAULT_DIFFICULTY, DIFFICULTIES, DIFFICULTY_CONFIG, blurbFor, isDifficulty, cavesFor, zombieSettingsFor, notesFor, codeFor, singleCodeNote, spotOfPart } from "/js/core/difficulty.js";
 import { GLTFLoader } from "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js";
 import { EffectComposer } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js";
@@ -2632,6 +2632,7 @@ function sendEvt(k, d) { if (pairOn()) send({ type: "evt", k, d }); }
 const sealedInfos = {}; // site key -> where its cave mouth is (terrain.js tells us when the site is built)
 let zidIdx = null, zsitesKey = "", zsitesVal = null, respawnSeq = 0;
 const respawnClock = {}; // site key -> seconds of "somebody is near" since its last respawn
+function zombieHp(K) { return Math.max(K.health, zombieSettingsFor((G.view && G.view.map) || G.map, G.difficulty).minHealth || 0); } // Medium / Hard: every zombie takes at least 4 spear hits (spear = 2 damage)
 function zsites() { // BALANCE.sealedCave.sites with this difficulty's zombie counts: outsideMult for the ones that come out of the cave, caveMult for the ones that live inside (Hard: all of them, as always)
   const map = (G.view && G.view.map) || G.map || "forest", key = map + ":" + G.difficulty;
   if (zsitesKey === key && zsitesVal) return zsitesVal;
@@ -2832,7 +2833,7 @@ function createZombiePrimitive(kindName, id) { // the simple figure, used only w
     const kn = new THREE.Group(); kn.position.y = -0.5; hp.add(kn); add(kn, g.shin, skin, 0, -0.24, 0); return { hp, kn };
   });
   root.scale.setScalar(K.scale);
-  root.userData = { isZombie: true, id, kind: kindName, health: K.health, maxHealth: K.health, speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, rig: { body, hips, torso, head, arms, legs }, eyeM, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
+  root.userData = { isZombie: true, id, kind: kindName, health: zombieHp(K), maxHealth: zombieHp(K), speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, rig: { body, hips, torso, head, arms, legs }, eyeM, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
   return root;
 }
 // The zombies wear the survivor's own body (the castaway rig, cloned per zombie, so they walk with the same animation) but look like public/assets/zombie.png: pale grey-green skin,
@@ -2940,7 +2941,7 @@ function createZombieBody(kindName, id) {
   const zb = buildZombieBody(kindName, id); // one of the zombie bodies (public/js/entities/zombie-models.js), once they have arrived
   if (zb) {
     const K = B.sealedCave.kinds[kindName] || B.sealedCave.kinds.walker, root = new THREE.Group(); root.add(zb.group); root.scale.setScalar(K.scale);
-    root.userData = { isZombie: true, id, kind: kindName, health: K.health, maxHealth: K.health, speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, body: zb.rig, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
+    root.userData = { isZombie: true, id, kind: kindName, health: zombieHp(K), maxHealth: zombieHp(K), speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, body: zb.rig, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
     return root;
   }
   const tpl = characterTemplates.castaway;
@@ -2960,7 +2961,7 @@ function createZombieBody(kindName, id) {
     const face = new THREE.Mesh(F.geo, F.mat); face.position.copy(jb.hd.worldToLocal(hw.clone().add(new THREE.Vector3(0, 0.36 * H, 0.475 * H)))); face.quaternion.copy(hq); face.scale.setScalar(1.08 * H / hs); face.frustumCulled = false; jb.hd.add(face);
   }
   const root = new THREE.Group(); root.add(clone); root.scale.set(K.scale, K.scale, K.scale);
-  root.userData = { isZombie: true, id, kind: kindName, health: K.health, maxHealth: K.health, speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, skinned: { mixer, walk, jb, tPass: tpl.acts.idle ? tpl.acts.idle.time : 0, dur: walk.getClip().duration }, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
+  root.userData = { isZombie: true, id, kind: kindName, health: zombieHp(K), maxHealth: zombieHp(K), speed: K.speed * (0.9 + Math.random() * 0.2), bite: K.bite, state: "wander", role: "door", home: new THREE.Vector3(), phase: Math.random() * 6, skinned: { mixer, walk, jb, tPass: tpl.acts.idle ? tpl.acts.idle.time : 0, dur: walk.getClip().duration }, windupAt: 0, nextAttackAt: 0, stunUntil: 0, nextWanderAt: 0, target: null, growlAt: 0, side: 0, stuckT: 0, hitFlash: 0 };
   return root;
 }
 const _zq = new THREE.Quaternion();
@@ -4143,6 +4144,38 @@ shopEl.addEventListener("click", (e) => {
 });
 { const sb = document.getElementById("shopBtn"); if (sb) sb.addEventListener("click", (e) => { e.stopPropagation(); toggleShop(); }); }
 // ── Winning strategies (key H / the bulb in the HUD). The text is the "Winning strategies" list of the How to Play page, so there is one copy. ──
+// Short per-mode tips (max 2 lines each): used by the H panel and by the How to Play page.
+const K = (s) => "<kbd>" + s + "</kbd>";
+const MODE_TIPS = { // short per-mode tips (max 2 lines each)
+  easy: [
+    "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk.",
+    "<strong>2. Get a light.</strong> Dig up the torch or find the flashlight for the night.",
+    "<strong>3. Arm yourself.</strong> Craft a spear (" + K("V") + ") or find the flare gun. " + K("Q") + " reloads.",
+    "<strong>4. Collect the parts.</strong> Find all 8 parts and the fuel. Check the map and compass.",
+    "<strong>5. Watch the Warden.</strong> The 3rd part wakes it, so be ready first."
+  ],
+  medium: [
+    "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk.",
+    "<strong>2. Get a light.</strong> Carry a torch or flashlight. You need it in the caves.",
+    "<strong>3. Find the cave note.</strong> The glowing note in the <strong>Hidden cave</strong> shows where all parts are.",
+    "<strong>4. Prepare for the caves.</strong> Take the Heavy Rock Breaker, flares and a medkit.",
+    "<strong>5. Watch the Warden.</strong> The 3rd part wakes it. The hidden Bane kills it."
+  ],
+  hard: [
+    "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk.",
+    "<strong>2. Get a light and a weapon.</strong> Torch or flashlight, plus a spear, flare gun or shotgun.",
+    "<strong>3. Find both cave notes.</strong> <strong>Hidden cave</strong> = 4 parts, <strong>Sealed cave</strong> = the other 4.",
+    "<strong>4. Prepare for the caves.</strong> Rock Breaker, flares, blinding spray and a medkit.",
+    "<strong>5. Watch the Warden.</strong> The 3rd part wakes it. Only the hidden Bane kills it."
+  ],
+  ruins: [
+    "<strong>1. Shelter and light.</strong> Build a shelter (" + K("B") + ") and carry a torch or flashlight.",
+    "<strong>2. Arm yourself.</strong> Spear, flare gun or shotgun. " + K("Q") + " reloads.",
+    "<strong>3. Read the notes.</strong> Quarry, Riverbed, Watchtower and Library notes show where parts are.",
+    "<strong>4. Library code.</strong> The note in the <strong>Hidden cave</strong> has its last number.",
+    "<strong>5. Build the boat.</strong> Put all 8 parts on the hull and sail to the other land."
+  ]
+};
 var tipsEl = document.createElement("div");
 tipsEl.id = "tips";
 document.getElementById("app").appendChild(tipsEl);
@@ -4153,21 +4186,9 @@ function toggleTips(force) {
   if (open) {
     if (G.mapOpen) toggleBigMap(false);
     if (document.exitPointerLock) document.exitPointerLock();
-    const src = document.querySelector("#strategiesSrc ul");
-    let listHtml = src ? src.innerHTML : "";
-    if (src && ((G.map === "forest" && (G.difficulty === "medium" || G.difficulty === "hard")) || G.map === "ruins")) { // Medium / Hard: the parts are only explained by the floating notes in the caves. "Get a light" goes (the cave point below now mentions it) and that clue takes its place
-      const box = document.createElement("ul"); box.innerHTML = listHtml; const lis = Array.from(box.children);
-      const note = G.map === "ruins" // (the Lost Civilization has no floating cave notes: its parts are explained by notes lying around the ruins)
-        ? "<strong>Find the notes.</strong> Most parts show ??? at first. Read the notes lying around the ruins: the <strong>Quarry</strong>, the <strong>Dry riverbed</strong>, the <strong>Watchtower</strong> and the <strong>Buried library</strong> each tell you where a part is, and the note in the <strong>Hidden cave</strong> has the last number of the library code."
-        : G.difficulty === "hard"
-        ? "<strong>Find the cave notes.</strong> The parts list shows ??? at first. The glowing note in the <strong>Hidden cave</strong> tells you where <strong>4 parts</strong> are; the glowing note in the <strong>Sealed cave</strong> tells you where the <strong>other 4</strong>."
-        : "<strong>Find the cave note.</strong> The parts list shows ??? at first. The glowing note in the <strong>Hidden cave</strong> tells you where <strong>all the parts</strong> are.";
-      if (lis[1]) lis[1].remove();
-      const rest = Array.from(box.children); if (rest[3]) rest[3].insertAdjacentHTML("afterend", "<li>" + note + "</li>"); // right after "Plan the parts"
-      Array.from(box.children).forEach((li, i) => { const st = li.querySelector("strong"); if (st) st.textContent = (i + 1) + ". " + st.textContent.replace(/^\d+\.\s*/, ""); }); // renumber 1..6
-      for (const li of box.children) if (/Prepare for the caves/.test(li.textContent)) li.innerHTML = li.innerHTML.replace("Take the Heavy Rock Breaker, then keep", "Take the Heavy Rock Breaker, carry a torch or the flashlight (the shop sells a torch), then keep");
-      listHtml = box.innerHTML;
-    }
+    const co = "<strong>Co-op:</strong> One of you guards, the other collects parts. If a teammate falls, press " + K("E") + " on them to carry them.";
+    const mode = G.map === "ruins" ? "ruins" : (G.difficulty === "hard" ? "hard" : G.difficulty === "medium" ? "medium" : "easy");
+    const listHtml = MODE_TIPS[mode].map((t) => "<li>" + t + "</li>").join("") + (pairOn() ? "<li>" + co + "</li>" : "");
     tipsEl.innerHTML = '<div class="tips-box"><h3>\u{1F4A1} Winning strategies</h3><ul>' + listHtml + '</ul><button data-close="1">Close</button></div>';
   }
 }
@@ -5037,8 +5058,8 @@ function partNoteGated(i) {
 }
 function updatePartsPanel() {
   const v = G.view; if (!v || G.menuMode || v.gameOver || !document.getElementById("app").classList.contains("playing") || (isTouch && !G.partsOpen)) { if (partsPanel.style.display !== "none") partsPanel.style.display = "none"; return; }
-  if (isTouch) { // phones: the list is a centred card opened with the 📋 button (it used to sit over the joystick); tap it to close
-    Object.assign(partsPanel.style, { left: "50%", right: "auto", top: "8%", transform: "translateX(-50%)", width: "min(340px, 90vw)", maxHeight: "80vh", overflow: "auto", pointerEvents: "auto", zIndex: "40", background: "rgba(10,14,12,.92)" });
+  if (isTouch) { // phones: the list is a centred card opened with the 📋 button (it used to sit over the joystick); it stays open until its X is pressed (or 📋 again), so it can be scrolled and read
+    Object.assign(partsPanel.style, { left: "50%", right: "auto", top: "8px", transform: "translateX(-50%)", width: "min(340px, 90vw)", maxHeight: "calc(100vh - 16px)", overflowY: "auto", overflowX: "hidden", touchAction: "pan-y", overscrollBehavior: "contain", webkitOverflowScrolling: "touch", pointerEvents: "auto", zIndex: "40", background: "rgba(10,14,12,.94)", paddingTop: "0" }); // (scrolls up and down inside itself; it only closes with its X button)
   } else { // on the left, right under the health / stamina / hunger / thirst box (or under the tutorial objectives while they are showing)
     const nowMs = performance.now(); if (nowMs - (partsPanel._posAt || 0) < 300) { /* position refreshed 3x a second is plenty */ } else {
       partsPanel._posAt = nowMs;
@@ -5055,7 +5076,9 @@ function updatePartsPanel() {
   if (key === partsPanelKey) { partsPanel.style.display = "block"; return; } // (position above is refreshed every call)
   partsPanelKey = key;
   if (collapsed) { partsPanel.innerHTML = '<div style="font-weight:700;letter-spacing:.04em;color:#c8fa4b">📋 VEHICLE PARTS ' + found.length + "/" + B.parts.length + ' <span style="font-weight:400;opacity:.7">· press P to show</span></div>'; partsPanel.style.display = "block"; return; }
-  let html = '<div style="font-weight:700;letter-spacing:.04em;margin-bottom:4px;color:#c8fa4b">VEHICLE PARTS ' + found.length + "/" + B.parts.length + (isTouch ? "" : ' <span style="font-weight:400;opacity:.6">· P to hide</span>') + "</div>";
+  let html = isTouch
+    ? '<div style="position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 -10px 4px;padding:6px 6px 6px 10px;background:rgba(10,14,12,.98);border-bottom:1px solid rgba(200,250,75,.25)"><span style="font-weight:700;letter-spacing:.04em;color:#c8fa4b">VEHICLE PARTS ' + found.length + "/" + B.parts.length + '</span><button data-pclose="1" aria-label="Close" style="flex:none;width:34px;height:34px;border-radius:50%;border:1px solid rgba(200,250,75,.5);background:rgba(255,255,255,.08);color:#e8efe0;font:700 18px/1 system-ui,sans-serif;cursor:pointer;padding:0">×</button></div>'
+    : '<div style="font-weight:700;letter-spacing:.04em;margin-bottom:4px;color:#c8fa4b">VEHICLE PARTS ' + found.length + "/" + B.parts.length + ' <span style="font-weight:400;opacity:.6">· P to hide</span></div>';
   B.parts.forEach((p, i) => {
     const got = found.includes("part-" + i);
     let hint = "";
@@ -5069,7 +5092,9 @@ function updatePartsPanel() {
   { // the lock code: the digits you have found so far (a new random code every run)
     const nd = v.noteDigits || {}, cc = codeFor(G.map, G.difficulty);
     const shown = cc.mode === "single" ? (nd[singleCodeNote(cc)] ? String(nd[singleCodeNote(cc)].digit).split("").join(" ") : "? ? ?") : (B.zones.text.codeSlots[G.map] || []).map((id) => (nd[id] ? nd[id].digit : "?")).join(" ");
-    html += '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15)">LOCK CODE <b style="letter-spacing:.15em;color:#ffd24a">' + shown + "</b></div>";
+    const where = G.map === "forest" && items.includes("n-hidden-parts") // the glowing cave note says where the code is: shown here as a hint
+      ? (cc.mode === "single" ? (cc.location === "tower" ? "The code is in the radio log at the radio tower." : "The code is at the " + cc.location + ".") : "One digit at the waterfall, one in the radio log at the radio tower, one in the Hidden cave.") : "";
+    html += '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15)">LOCK CODE <b style="letter-spacing:.15em;color:#ffd24a">' + shown + "</b>" + (where ? '<div style="margin:2px 0 0;font-size:11px;opacity:.7">' + where + "</div>" : "") + "</div>";
   }
   partsPanel.innerHTML = html; partsPanel.style.display = "block";
 }
@@ -5263,6 +5288,10 @@ function updateHud() {
   }
   if (boatSpot) {
     boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt; refreshCarParts(v);
+    if (G.sitAfterBuild) { // co-op: the one who built the car sits down at the wheel at once (the friend has to walk to it and press E)
+      if (performance.now() - G.sitAfterBuild > 8000) G.sitAfterBuild = 0;
+      else if (v.boatBuilt && !G.escaping && !G.inCave && !v.dead && !v.gameOver) { G.sitAfterBuild = 0; if (friendInCar()) startRide(); else startDrive(); }
+    }
     if (boatSpot.pillar) { const ready = v.artifactsFound >= v.artifactsTotal; boatSpot.pillar.userData.shaft.material.opacity = (ready ? B.exit.pillarOpacityReady : B.exit.pillarOpacityIdle) * (0.85 + 0.15 * Math.sin(performance.now() * 0.003)); }
   }
   const phase = v.isNight ? "Night" : v.time < 0.3 ? "Morning" : v.time < 0.6 ? "Midday" : "Evening";
@@ -5784,6 +5813,7 @@ function triggerBuild() {
     if (found < total) { showHint(vehicleText("needParts") + " (" + found + "/" + total + ")."); sfxDenied(); return; }
     if (!(G.view && G.view.hasFuel)) { showHint(vehicleText("needFuel")); sfxDenied(); return; }
     send({ type: "action", action: { type: "build_boat" } });
+    if (pairOn()) G.sitAfterBuild = performance.now(); // (two players: the builder takes the driver's seat as soon as the car stands)
     sfxBuild();
   }
 }
@@ -6181,10 +6211,8 @@ function startDrive() {
   if (pairOn()) { // co-op: I am the driver; the car (boat) waits for the friend to get in (if they are around) so they are not left behind
     G.rideRole = "driver"; G.friendSeated = false; G.rideTgt = null; DRV.snapAt = 0;
     sendEvt("car", { t: "d" });
-    const friendId = (G.seats || []).find((id) => id !== G.you), nearC = partnerPos();
-    if (friendId && nearC && nearC.c === "" && Math.hypot(nearC.x - boatSpot.pos.x, nearC.z - boatSpot.pos.z) < 40 && !(G.seatedIds || []).includes(friendId)) seatAvatar(friendId, -1); // (a friend by the car is shown in the passenger seat at once: nobody stands outside while they get in)
-    const f = partnerPos();
-    if (f && f.c === "" && Math.hypot(f.x - boatSpot.pos.x, f.z - boatSpot.pos.z) < 60) { G.driveWait = { until: performance.now() + 40000, hintAt: 0 }; showHint("Waiting for your friend to get in the " + (isBoatMap() ? "boat" : "car") + "..."); }
+    // the friend is NOT put in the seat: however far away they are, they walk to the car and press E themselves (then they are seated, here and on their screen). The car waits for them.
+    if (partnerPos()) { G.driveWait = { until: performance.now() + 240000, hintAt: 0 }; showHint("Waiting for your friend: they walk to the " + (isBoatMap() ? "boat" : "car") + " and press E..."); }
   }
 }
 function driveWaiting() { // co-op: true while the vehicle holds for the friend to get in the passenger seat (until they are seated, have not come in a while, or are gone)
@@ -6311,11 +6339,7 @@ function onCarEvt(from, d) { // the friend's news about the car
       return;
     }
     G.friendDriving = true; G.driverId = from; if (!(G.seatedIds || []).includes(from)) seatAvatar(from, 1);
-    if (!G.escaping) {
-      const near = player && boatSpot && !G.inCave && !(G.view && (G.view.dead || G.view.gameOver)) && Math.hypot(player.position.x - boatSpot.pos.x, player.position.z - boatSpot.pos.z) < 40;
-      if (near) startRide(); // (you are by the car: you are seated beside your friend at once, nobody is left standing outside)
-      else showHint("Your friend is in the " + (isBoatMap() ? "boat" : "car") + "! Go to it and press E to sit beside them.");
-    }
+    if (!G.escaping) showHint("Your friend is in the " + (isBoatMap() ? "boat" : "car") + "! Go to it and press E to sit beside them."); // (never seated automatically, however near: you walk to it and press E yourself)
   } else if (d.t === "p") { // the friend took the passenger seat
     G.friendSeated = true;
     if (G.rideRole === "driver") { seatAvatar(from, -1); showHint("Your friend is seated beside you."); }
@@ -6699,7 +6723,8 @@ if (isTouch) {
   document.getElementById("btnCraft").addEventListener("touchstart", (e) => { e.preventDefault(); triggerCraftSpear(); });
   document.getElementById("btnSit").addEventListener("touchstart", (e) => { e.preventDefault(); G.sitting = !G.sitting; });
   document.getElementById("btnParts").addEventListener("touchstart", (e) => { e.preventDefault(); G.partsOpen = !G.partsOpen; });
-  partsPanel.addEventListener("touchstart", (e) => { e.preventDefault(); G.partsOpen = false; });
+  partsPanel.addEventListener("click", (e) => { if (e.target.closest("[data-pclose]")) G.partsOpen = false; });
+  partsPanel.addEventListener("touchstart", (e) => { if (e.target.closest("[data-pclose]")) { e.preventDefault(); G.partsOpen = false; } }, { passive: false }); // only the X closes it: a touch anywhere else is a scroll
   document.getElementById("btnJump").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) G.jumpReq = true; });
   document.getElementById("btnDodge").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) triggerDodge(); });
   document.getElementById("btnFlash").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) toggleFlashlight(); });
@@ -6768,7 +6793,6 @@ setInterval(() => { // show Continue only when the server holds a running game
   continueBtn.style.display = can ? "" : "none";
   continueBtn.textContent = G.spectator ? "Take over the running game" : "Continue (day " + (v ? v.day : 1) + ")";
 }, 700);
-document.getElementById("menuHowTo").addEventListener("click", () => showScreen("screen-instructions"));
 // ── Play with a friend: a shared game code is the room name (?room=CODE). The first player in the room is the host, the second one joins; the host starts the game for both. ──
 const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this tab is in a shared two-player game
 {
@@ -6841,7 +6865,7 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
       start.style.display = host ? "" : "none"; L("lobbyHost").style.display = host ? "" : "none";
       {
         const ro = L("lobbyDiffRO"), d = isDifficulty(G.lobbyDifficulty) ? G.lobbyDifficulty : DEFAULT_DIFFICULTY; // the joiner sees the host's difficulty, read-only
-        ro.style.display = host ? "none" : ""; L("lobbyDiffROName").textContent = DIFFICULTY_CONFIG[d].label; L("lobbyDiffROBlurb").textContent = DIFFICULTY_CONFIG[d].blurb;
+        ro.style.display = host ? "none" : ""; L("lobbyDiffROName").textContent = DIFFICULTY_CONFIG[d].label; L("lobbyDiffROBlurb").textContent = blurbFor(selectedMap, d);
       }
       if (host) {
         const friendReady = second && !!(G.readyMap && G.readyMap[seats[1]]);
@@ -6873,9 +6897,29 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
 }
 document.getElementById("menuStory").addEventListener("click", () => showScreen("screen-story"));
 document.getElementById("backFromNewGame").addEventListener("click", () => showScreen("screen-menu"));
-// When opened from the in-game pause menu, Back returns to the pause menu (game stays paused).
-document.getElementById("backFromInstructions").addEventListener("click", () => showScreen(G.paused ? "screen-pause" : "screen-menu"));
-document.getElementById("btnPauseHowTo").addEventListener("click", () => showScreen("screen-instructions"));
+// How to Play is per mode: from the main menu you pick Easy / Medium / Hard / Lost Civilization; from the pause menu it shows the mode you are playing.
+let howToMap = "forest", howToDiff = "easy";
+function setHowToMode(map, diff) {
+  howToMap = map; howToDiff = diff;
+  const keys = map === "ruins" ? ["ruins", "ruins-" + diff] : [diff];
+  document.querySelectorAll("#howtoBody > section[data-modes]").forEach((el) => el.classList.toggle("hidden", !el.dataset.modes.split(" ").some((m) => keys.includes(m))));
+  document.querySelectorAll("#howtoTabs .howto-tab").forEach((t) => { t.classList.toggle("on", t.dataset.mode === diff); const sm = t.querySelector("small"); if (sm) sm.textContent = map === "ruins" ? "Ruins" : "Forest"; });
+  const ul = document.querySelector("#howtoStrategies ul"); if (ul) ul.innerHTML = MODE_TIPS[map === "ruins" ? "ruins" : diff].map((t) => "<li>" + t + "</li>").join("");
+}
+let howToFromPick = false; // main menu: How to Play > pick the island > pick Easy / Medium / Hard. Pause menu: straight to the mode you are playing.
+function openHowTo(inGame, map) {
+  howToFromPick = !inGame;
+  const tabs = document.getElementById("howtoTabs"); tabs.classList.toggle("locked", inGame);
+  const m = inGame ? G.map : map, d = inGame ? (isDifficulty(G.difficulty) ? G.difficulty : "easy") : (tabs.dataset.last || "easy");
+  setHowToMode(m === "ruins" ? "ruins" : "forest", d);
+  showScreen("screen-instructions");
+}
+document.getElementById("howtoTabs").addEventListener("click", (e) => { const t = e.target.closest(".howto-tab"); if (!t) return; e.currentTarget.dataset.last = t.dataset.mode; setHowToMode(howToMap, t.dataset.mode); });
+document.getElementById("menuHowTo").addEventListener("click", () => showScreen("screen-howto-pick"));
+document.querySelectorAll(".howto-card").forEach((c) => c.addEventListener("click", () => openHowTo(false, c.dataset.map)));
+document.getElementById("backFromInstructions").addEventListener("click", () => showScreen(G.paused ? "screen-pause" : howToFromPick ? "screen-howto-pick" : "screen-menu"));
+document.getElementById("backFromHowToPick").addEventListener("click", () => showScreen("screen-menu"));
+document.getElementById("btnPauseHowTo").addEventListener("click", () => openHowTo(true));
 document.getElementById("backFromStory").addEventListener("click", () => showScreen("screen-menu"));
 document.getElementById("menuSettings").addEventListener("click", () => showScreen("screen-settings"));
 // Full screen (phones / tablets): hides the browser bars. Android Chrome and iPad can do it from a button; an iPhone cannot, there the game has to be
@@ -7013,12 +7057,12 @@ document.querySelectorAll("#mapPick .pick-btn").forEach((btn) => {
     syncDiffCards(); refreshBeginState();
   });
 });
-// ── Easy / Medium / Hard (Whispering Forest only): the cards are made from DIFFICULTY_CONFIG (the texts live there); the Lost Civilization hides the row and is always played as before ──
+// ── Easy / Medium / Hard: the cards are made from DIFFICULTY_CONFIG (the texts live there); on the Lost Civilization the modes only change the zombies (blurbFor) ──
 function syncDiffCards() {
-  const forest = selectedMap !== "ruins";
-  for (const id of ["diffBox", "lobbyDiffBox"]) { const el = document.getElementById(id); if (el) el.style.display = forest ? "" : "none"; }
+  for (const id of ["diffBox", "lobbyDiffBox"]) { const el = document.getElementById(id); if (el) el.style.display = ""; }
+  document.querySelectorAll("#levels .pick-btn").forEach((b) => { const sp = b.querySelector("span"); if (sp) sp.textContent = blurbFor(selectedMap, b.dataset.diff); });
   for (const sel of ["#levels .pick-btn", "#lobbyLevel .pick-btn"]) document.querySelectorAll(sel).forEach((b) => b.classList.toggle("selected", b.dataset.diff === selectedDifficulty));
-  const bl = document.getElementById("lobbyDiffBlurb"); if (bl) bl.textContent = DIFFICULTY_CONFIG[selectedDifficulty].blurb;
+  const bl = document.getElementById("lobbyDiffBlurb"); if (bl) bl.textContent = blurbFor(selectedMap, selectedDifficulty);
 }
 function resetDifficultyPick() { selectedDifficulty = DEFAULT_DIFFICULTY; syncDiffCards(); }
 {
@@ -7089,7 +7133,7 @@ document.getElementById("begin").addEventListener("click", () => {
     deathSoundPlayed = false;
     G.level = selectedLevel;
     send({ type: "reset" });
-    send({ type: "action", action: { type: "select_level", level: selectedLevel, difficulty: selectedMap === "forest" ? selectedDifficulty : undefined, map: selectedMap, seed: testSeed() } });
+    send({ type: "action", action: { type: "select_level", level: selectedLevel, difficulty: selectedDifficulty, map: selectedMap, seed: testSeed() } });
     const run = await waitForNewRun(selectedMap); // the server chooses the seed and where everything is
     if (!run) throw new Error("the game server did not start a new run");
     await buildWorld(selectedMap, run.seed, run.layout, run.partAt);
@@ -7215,7 +7259,7 @@ setInterval(() => { if (socket && socket.readyState === WebSocket.OPEN) socket.s
 // ── Main menu scene: sunset beach with the two castaways ─────────────────────
 // A separate Scene rendered with the same renderer while a menu screen is showing (before the first run and
 // after quitting to the menu). Nothing here touches the game scene, its lights or its RNG.
-const MENU_SCREENS = new Set(["screen-menu", "screen-coop", "screen-lobby", "screen-newgame", "screen-instructions", "screen-story", "screen-settings"]);
+const MENU_SCREENS = new Set(["screen-menu", "screen-coop", "screen-lobby", "screen-newgame", "screen-instructions", "screen-howto-pick", "screen-story", "screen-settings"]);
 const menu = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(36, 1, 0.1, 600), t: 0, chars: [], water: null, waterBase: null, glitter: null, dust: null, trees: 0, ready: false };
 const MENU_CHAR_HEIGHT = 2.8;
 function menuGradientTexture(inner, outer) {

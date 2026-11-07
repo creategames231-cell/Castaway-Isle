@@ -364,7 +364,7 @@ export function applyAction(state, playerId, action) {
     const nmap = MAPS[action.map];
     s.level = action.level;
     s.map = action.map;
-    s.difficulty = action.map === "forest" && isDifficulty(action.difficulty) ? action.difficulty : DEFAULT_DIFFICULTY; // Easy / Medium / Hard: the Whispering Forest only (server.js passes the host's choice); a run without one is Hard
+    s.difficulty = isDifficulty(action.difficulty) ? action.difficulty : DEFAULT_DIFFICULTY; // Easy / Medium / Hard (server.js passes the host's choice; the Lost Civilization only changes its zombies); a run without one is Hard
     s.levelLocked = true;
     // The SERVER decides the world of this game: the seed (where the pickups / resources are) and the layout of the areas (where the parts,
     // notes and keys are). The client only builds what it is sent. A seed from the client is honoured only in debug mode (tests).
