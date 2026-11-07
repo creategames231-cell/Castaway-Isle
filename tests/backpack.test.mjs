@@ -79,10 +79,10 @@ t("weapon / light limits: 2 weapons, one light, the Unlimited Backpack lifts onl
 });
 t("swap: drop_gun / drop_spear free the slot, and re-taking the gun does not refill its rounds", () => {
   assert.equal(act(fresh(), { type: "drop_gun" }).error, "no gun"); assert.equal(act(fresh(), { type: "drop_spear" }).error, "no spear");
-  let r = act(fresh(), { type: "pickup_gun" }); assert.equal(r.s.hasGun, true); assert.equal(r.s.ammo, 10);
-  r = act({ ...r.s, ammo: 3 }, { type: "drop_gun" }); assert.equal(r.s.hasGun, false); assert.equal(r.s.ammo, 3); // the rounds stay with you
+  let r = act(fresh(), { type: "pickup_gun" }); assert.equal(r.s.hasGun, true); assert.equal(r.s.mag, 10); assert.equal(r.s.ammo, 0); // the first 10 rounds come loaded in the magazine
+  r = act({ ...r.s, mag: 3 }, { type: "drop_gun" }); assert.equal(r.s.hasGun, false); assert.equal(r.s.mag, 3); // the rounds stay with you
   assert.equal(act(r.s, { type: "fire_gun" }).error, "no gun");
-  r = act(r.s, { type: "pickup_gun" }); assert.equal(r.s.hasGun, true); assert.equal(r.s.ammo, 3); // not 10 again: no free ammo by dropping and re-taking
+  r = act(r.s, { type: "pickup_gun" }); assert.equal(r.s.hasGun, true); assert.equal(r.s.mag, 3); assert.equal(r.s.ammo, 0); // not 10 again: no free ammo by dropping and re-taking
   r = act(fresh({ wood: 20 }), { type: "craft_spear" }); assert.equal(r.s.hasSpear, true);
   r = act(r.s, { type: "drop_spear" }); assert.equal(r.s.hasSpear, false);
   assert.equal(act(r.s, { type: "craft_spear" }).error, "not enough wood"); assert.equal(act({ ...r.s, wood: 15 }, { type: "craft_spear" }).ok, true); // crafting it again costs wood again

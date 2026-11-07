@@ -124,7 +124,8 @@ function loadRooms() {
     const now = Date.now();
     for (const [name, r] of Object.entries(data.rooms || {})) {
       if (!r || !r.state || typeof name !== "string" || now - (r.lastActive || 0) > ROOM_IDLE_MS) continue;
-      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...logic.rerollParts(r.state), debugEnabled: DEBUG_ACTIONS }, extra: r.extra && typeof r.extra === "object" ? r.extra : {}, corpses: r.corpses && typeof r.corpses === "object" ? r.corpses : {}, tokens: r.tokens && typeof r.tokens === "object" ? r.tokens : {}, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
+      for (const e of Object.values(r.extra && typeof r.extra === "object" ? r.extra : {})) if (e && typeof e === "object") e.reloading = null; // (a reload that was running when the server stopped is simply over: press Q again)
+      rooms.set(name, { status: r.status || "playing", seats: Array.isArray(r.seats) ? r.seats : [], state: { ...logic.rerollParts(r.state), reloading: null, debugEnabled: DEBUG_ACTIONS }, extra: r.extra && typeof r.extra === "object" ? r.extra : {}, corpses: r.corpses && typeof r.corpses === "object" ? r.corpses : {}, tokens: r.tokens && typeof r.tokens === "object" ? r.tokens : {}, result: r.result || null, conns: new Map(), lastActive: r.lastActive || now });
       n++;
     }
   } catch (err) {
@@ -152,6 +153,7 @@ function broadcast(room) {
         chars: room.chars || {}, // which castaway each player chose (the lobby shows it)
         names: room.names || {}, // the names the players typed in (the lobby, the tag over the other player, the map)
         onlineIds, // who is connected right now
+        ready: room.ready || {}, // who pressed Ready in the lobby (the host's Start waits for the friend)
         view: room.state ? logic.viewFor(stateFor(room, playerId), playerId) : null, // (this player's body and pack inside the shared world)
         partner: partnerOf(room, playerId), // the other player's health and needs
         corpses: corpsesOut(room), carry: carryOut(room), ground: groundOut(room),
@@ -262,6 +264,14 @@ function commitFor(room, id, flat, sharedWrites) { // sharedWrites false: only t
   }
   room.extra[id] = { ...room.extra[id], ...personal }; room.state = shared;
 }
+function finishReload(room, id) { // RELOAD_MS after a valid reload: move min(max - magazine, reserve) rounds into the magazine and tell everybody
+  try {
+    if (!room.state || room.status !== "playing") return;
+    const flat = stateFor(room, id); if (!flat || !flat.reloading) return;
+    commitFor(room, id, logic.applyAction(flat, id, { type: "reload_done" }), false);
+    broadcast(room);
+  } catch (err) { logErr("finish reload", err); }
+}
 function shareMessage(room, fromId, text) { // a message about the world (a storm coming) is for everybody, the ones about my own pack are not
   if (!room.state) return;
   for (const id of room.seats) {
@@ -339,7 +349,7 @@ function authenticate(room, id, token) { // → { ok, issued } ; issued = a new 
 // ── what a client may claim ───────────────────────────────────────────────────────────────────────────────────────────────────
 // The rules in src/logic.js check costs, limits and "once only". These checks add what only the server's own clock can know: how often an action may happen, and how much time a tick
 // may report. (They are written to be generous: a normal player never meets them.)
-const ACTION_GAP_MS = { gather: 350, fire_gun: 400, fire_shotgun: 700, warden_hit: 350, use_medkit: 500, consume: 250, craft_spear: 500, dodge: 300, use_spray: 400, carry_body: 600, drop_body: 600, give_item: 300, drop_item: 300, pickup_item: 300 }; // the shortest time between two of the same action, per player
+const ACTION_GAP_MS = { gather: 350, fire_gun: 400, fire_shotgun: 700, reload: 300, warden_hit: 350, use_medkit: 500, consume: 250, craft_spear: 500, dodge: 300, use_spray: 400, carry_body: 600, drop_body: 600, give_item: 300, drop_item: 300, pickup_item: 300 }; // the shortest time between two of the same action, per player
 const CODE_TRIES = 5, CODE_LOCK_MS = 30 * 1000; // a 3-digit keypad code must not be guessed by trying all 1000: after 5 wrong tries the player waits 30 s
 function guardAction(room, id, action, now) { // → { error } to refuse, or { action } (possibly rewritten) to go on
   const mem = (room.mem || (room.mem = {}))[id] || (room.mem[id] = {}), type = action.type;
@@ -427,6 +437,10 @@ function handleMessage(room, ws, raw) {
     if (playerId !== room.seats[0] || !isDifficulty(msg.value) || (room.state && room.state.levelLocked && !room.state.gameOver)) return;
     room.difficulty = msg.value; return broadcast(room);
   }
+  if (msg.type === "ready") { // the joined friend presses Ready in the lobby: the host is told "your friend is ready"
+    if (playerId === room.seats[0] || !room.seats.includes(playerId) || (room.state && room.state.levelLocked && !room.state.gameOver)) return;
+    (room.ready || (room.ready = {}))[playerId] = !!msg.value; return broadcast(room);
+  }
   if (msg.type === "pos") return handlePos(room, ws, playerId, msg);
   if (msg.type === "evt") return handleEvt(room, ws, playerId, msg);
 
@@ -447,6 +461,7 @@ function handleMessage(room, ws, raw) {
       action = { ...action, difficulty: isDifficulty(room.difficulty) ? room.difficulty : DEFAULT_DIFFICULTY };
     }
     let flat = stateFor(room, playerId);
+    if (action.type === "reload_done") return sendError(ws, "unknown action type"); // (only the server finishes a reload, after RELOAD_MS)
     if (action.type === "drop_item" || action.type === "pickup_item") { // co-op: put something on the ground / pick it up from there
       const err = action.type === "drop_item" ? handleDrop(room, playerId, action, now) : handlePickup(room, playerId, action, now);
       return err ? sendError(ws, err) : broadcast(room);
@@ -498,6 +513,9 @@ function handleMessage(room, ws, raw) {
       }
     }
     commitFor(room, playerId, next, worldTick);
+    if (action.type === "reload") { // the rounds move from the reserve into the magazine when the reload time is over (this player's own weapon: a reload is never shared)
+      const t = setTimeout(() => finishReload(room, playerId), logic.RELOAD_MS); t.unref();
+    }
     if (worldTick && msg.action.type === "tick" && next.weather !== weatherBefore) shareMessage(room, playerId, next.message); // "dark clouds gather", "the storm hits": both players are told
     const end = logic.isGameOver(room.state);
     if (end.over) {
@@ -559,7 +577,10 @@ const server = http.createServer((req, res) => {
       return res.end("not found: " + reqPath);
     }
     const ext = path.extname(filePath);
-    res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
+    // the page, scripts and styles are re-checked on every load, so a friend never plays on a stale copy after an update (big models and images may still be cached)
+    const h = { "Content-Type": MIME[ext] || "application/octet-stream" };
+    if (ext === ".html" || ext === ".js" || ext === ".css" || ext === ".json") h["Cache-Control"] = "no-cache, must-revalidate";
+    res.writeHead(200, h);
     res.end(data);
   });
 });
@@ -602,6 +623,7 @@ server.on("upgrade", (req, socket, head) => {
         room.conns.delete(ws);
         if (id && !new Set(room.conns.values()).has(id)) { // (not when the same player still has another tab open)
           (room.away || (room.away = {}))[id] = Date.now(); // the seat is kept for SEAT_GRACE_MS
+          if (room.ready) delete room.ready[id]; // a friend who left is not "ready" any more: they press Ready again when they are back
           for (const other of room.conns.keys()) safeSend(other, JSON.stringify({ type: "peer_left", id }));
         }
         broadcast(room);

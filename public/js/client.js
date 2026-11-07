@@ -4197,8 +4197,8 @@ const PACK_ACTIONS = [ // phones only: they replace the build / sit / craft / pa
 function packGear(v) { // single items you carry (not counted): weapons first, then lights and tools. tag = a small badge, use = the button on its card
   const out = [], wpn = activeWeapon(v), eq = (k) => wpn === k && !G.holstered;
   const weapon = (id, icon, name, desc) => out.push({ id, icon, name, desc, tag: eq(id) ? "Equipped" : "", use: eq(id) ? { label: "Put away", hint: "[H]", fn: () => toggleHolster() } : { label: "Equip", hint: "", fn: () => { G.weapon = id; G.holstered = false; } } });
-  if (v.hasGun) weapon("gun", "\u{1F52B}", "Flare gun", "Fires a flare. Flares in the pack: " + (v.ammo || 0) + ".");
-  if (v.hasShotgun) weapon("shotgun", "\u{1F4A5}", "Shotgun", "Hits every zombie in front of you. Shells in the pack: " + (v.shells || 0) + ".");
+  if (v.hasGun) weapon("gun", "\u{1F52B}", "Flare gun", "Fires a flare. Loaded: " + (v.mag || 0) + ", reserve: " + (v.ammo || 0) + ". [Q] reloads.");
+  if (v.hasShotgun) weapon("shotgun", "\u{1F4A5}", "Shotgun", "Hits every zombie in front of you. Loaded: " + (v.magS || 0) + ", reserve: " + (v.shells || 0) + ". [Q] reloads.");
   if (v.hasSpear) weapon("spear", "\u{1F531}", "Spear", "A crafted melee weapon.");
   if (v.hasBane) weapon("bane", "⚔️", "Warden's Bane", "A weapon made to fight the Warden.");
   if (v.hasTorch) out.push({ id: "torch", icon: "\u{1F526}", name: "Torch", desc: "A light. You can carry a torch or a flashlight, not both.", tag: G.torchStowed ? "" : "In hand", use: { label: G.torchStowed ? "Take out" : "Put away", hint: "[J]", fn: () => toggleTorchStow() } });
@@ -4220,7 +4220,7 @@ function friendNear() { // co-op: the friend is alive and close enough to hand t
 }
 const pooledWood = (v) => (v.wood || 0) + (friendNear() ? (G.partner.wood || 0) : 0); // wood for a shelter: mine plus the friend's, when they stand next to me
 function renderPack(v, force) {
-  const sig = [v.backpackLevel, v.food, v.water, v.wood, v.stone, v.medkits, v.ammo, v.shells, v.hasGun, v.hasShotgun, v.hasSpear, v.hasBane, v.hasTorch, v.hasFlashlight, v.hasShovel, v.hasBreaker, G.weapon, G.holstered, G.flashOn, G.torchStowed, packSel, friendNear(), JSON.stringify(G.giveQty || {})].join("|");
+  const sig = [v.backpackLevel, v.food, v.water, v.wood, v.stone, v.medkits, v.ammo, v.shells, v.mag, v.magS, v.hasGun, v.hasShotgun, v.hasSpear, v.hasBane, v.hasTorch, v.hasFlashlight, v.hasShovel, v.hasBreaker, G.weapon, G.holstered, G.flashOn, G.torchStowed, packSel, friendNear(), JSON.stringify(G.giveQty || {})].join("|");
   if (!force && sig === packSig) return;
   packSig = sig; packActs = {};
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -4700,10 +4700,34 @@ function updateKnockbacks(dt) {
 const MELEE_RANGE = 3.2;
 const raycaster = new THREE.Raycaster();
 let lastShotAt = 0;
+// Reload [Q]: the client only ASKS (action "reload") and shows what the server says: v.mag / v.magS = loaded, v.ammo / v.shells = reserve, v.reloading = busy. The server moves the rounds
+// after B.weaponMag.reloadMs and answers with the new counts; nothing is counted here.
+let reloadPendingUntil = 0; // (a moment right after pressing Q, until the server's state says "reloading")
+function isReloading() { return !!(G.view && G.view.reloading) || performance.now() < reloadPendingUntil; }
+function sfxReload() { // click... clack ... click
+  playNoiseBurst({ duration: 0.05, filterType: "bandpass", freq: 1800, q: 2, gain: 0.4 }); playTone({ freq: 320, type: "square", duration: 0.05, gain: 0.14, slideTo: 200 });
+  setTimeout(() => { playNoiseBurst({ duration: 0.07, filterType: "bandpass", freq: 700, q: 1.5, gain: 0.5 }); playTone({ freq: 160, type: "square", duration: 0.08, gain: 0.2, slideTo: 90 }); }, 650);
+  setTimeout(() => { playNoiseBurst({ duration: 0.05, filterType: "highpass", freq: 2600, q: 2, gain: 0.45 }); playTone({ freq: 520, type: "square", duration: 0.05, gain: 0.16, slideTo: 380 }); }, 1250);
+}
+const SERVER_OLD = "The game server is out of date (no magazines). Stop it (Ctrl+C), run npm start again, then refresh the page.";
+function reloadGun() {
+  const v = G.view; if (!v || !started || G.paused || G.dead || G.spectator || isReloading()) return;
+  if (v.mag === undefined) { showHint(SERVER_OLD); return; } // (a server that was started before the magazines were added sends no v.mag at all)
+  const aw = activeWeapon(v);
+  if (aw !== "gun" && aw !== "shotgun") { showHint("Take the flare gun or the shotgun in your hand to reload."); return; }
+  const mag = aw === "gun" ? v.mag || 0 : v.magS || 0, reserve = aw === "gun" ? v.ammo || 0 : v.shells || 0, max = aw === "gun" ? B.weaponMag.gun : B.weaponMag.shotgun;
+  if (mag >= max) { showHint("Magazine is already full."); return; }
+  if (reserve <= 0) { sfxEmptyGun(); showHint(aw === "gun" ? "No ammo to reload — find more!" : "No shells to reload — buy more in the shop [U]"); return; }
+  reloadPendingUntil = performance.now() + 400;
+  sfxReload(); kickWeapon(); setTimeout(kickWeapon, 650);
+  send({ type: "action", action: { type: "reload", weapon: aw } }); // (the server checks it again, and moves the rounds when the time is over)
+}
 function fireGun() {
   const now = performance.now();
   if (now - lastShotAt < 600) return;
-  if (!G.view || !(G.view.ammo > 0)) { sfxEmptyGun(); showHint("Out of ammo — find more!"); G.wpnHintUntil = 0; return; }
+  if (isReloading()) { showHint("Reloading..."); return; }
+  if (G.view && G.view.mag === undefined) { showHint(SERVER_OLD); return; }
+  if (!G.view || !(G.view.mag > 0)) { sfxEmptyGun(); showHint(G.view && G.view.ammo > 0 ? "Press Q to reload" : "Out of ammo — find more!"); G.wpnHintUntil = 0; return; }
   lastShotAt = now;
   sfxGunFire();
   kickWeapon();
@@ -4759,7 +4783,8 @@ let lastShotgunAt = 0;
 function fireShotgun() {
   const now = performance.now(), S = B.shotgun;
   if (now - lastShotgunAt < S.cooldownSecs * 1000) return;
-  if (!G.view || !(G.view.shells > 0)) { sfxEmptyGun(); showHint("Out of shells — buy more in the shop [U]"); return; }
+  if (isReloading()) { showHint("Reloading..."); return; }
+  if (!G.view || !(G.view.magS > 0)) { sfxEmptyGun(); showHint(G.view && G.view.shells > 0 ? "Press Q to reload" : "Out of shells — buy more in the shop [U]"); return; }
   lastShotgunAt = now;
   sfxGunFire(); sfxGunFire(); kickWeapon(); // (two layers of the gun sound: it is louder than the flare gun)
   send({ type: "action", action: { type: "fire_shotgun" } });
@@ -5173,12 +5198,14 @@ const wpnCache = { text: "", empty: false, none: false, hint: false };
 function updateWeaponPanel(v) {
   let text, empty = false, none = false;
   const aw = activeWeapon(v), owned = ownedWeapons(v);
-  const lab = (k) => k === "gun" ? WEAPON_NAMES.gun + " " + v.ammo + "/∞" : k === "shotgun" ? WEAPON_NAMES.shotgun + " " + (v.shells || 0) + " shells" : WEAPON_NAMES[k];
+  // ammo shows as "magazine / reserve" exactly as the server sent it (nothing is counted here); "reloading..." while the server is busy with a reload
+  const cnt = (n) => Math.max(0, Math.floor(Number(n) || 0)), busy = v.reloading ? " (reloading...)" : "";
+  const lab = (k) => k === "gun" ? WEAPON_NAMES.gun + " " + cnt(v.mag) + "/" + cnt(v.ammo) + (v.reloading === "gun" ? busy : "") : k === "shotgun" ? WEAPON_NAMES.shotgun + " " + cnt(v.magS) + "/" + cnt(v.shells) + " shells" + (v.reloading === "shotgun" ? busy : "") : WEAPON_NAMES[k];
   if (aw) {
     text = aw === "spear" && owned.length === 1 ? "🗡 Spear (unlimited)" : lab(aw);
     for (const k of owned) if (k !== aw) text += "  ·  " + lab(k);
     if (owned.length > 1 && !isTouch) text += "  ·  [X] switch";
-    empty = (aw === "gun" && v.ammo <= 0) || (aw === "shotgun" && !(v.shells > 0));
+    empty = (aw === "gun" && !(v.mag > 0)) || (aw === "shotgun" && !(v.magS > 0)); // (magazine empty: "Press Q to reload", or out of ammo)
   } else if (owned.length) {
     text = "Weapon put away \u2014 [H] draw"; // holstered: not the "no weapon" warning
   } else {
@@ -5193,7 +5220,7 @@ function updateWeaponPanel(v) {
     wpnCache.hint = showHint;
     wpnHint.style.display = showHint ? "block" : "none";
     wpnPanel.classList.toggle("fresh", showHint);
-    if (showHint) wpnHint.textContent = isTouch ? "Tap the 🔫 button = Attack" : (ownedWeapons(G.view).length > 1 ? "[F] = Attack  ·  [X] = Switch weapon" : "[F] or [Space] = Attack");
+    if (showHint) wpnHint.textContent = isTouch ? "Tap the 🔫 button = Attack" : (ownedWeapons(G.view).length > 1 ? "[F] = Attack  ·  [Q] = Reload  ·  [X] = Switch weapon" : "[F] or [Space] = Attack  ·  [Q] = Reload");
   }
 }
 const LOW_STAT = 25;
@@ -6574,8 +6601,8 @@ function triggerAttack() {
   const v = G.view;
   if (!v || G.seized || v.dead) return;
   const w = activeWeapon(v);
-  if (w === "shotgun" && (v.shells > 0 || !v.hasSpear)) fireShotgun(); // out of shells + spear: fall through to the spear
-  else if (w === "gun" && (v.ammo > 0 || !v.hasSpear)) fireGun(); // empty gun + spear: fall through to the spear
+  if (w === "shotgun" && (v.magS > 0 || v.shells > 0 || !v.hasSpear)) fireShotgun(); // out of shells + spear: fall through to the spear
+  else if (w === "gun" && (v.mag > 0 || v.ammo > 0 || !v.hasSpear)) fireGun(); // empty gun + spear: fall through to the spear
   else if (w === "bane" || v.hasSpear) meleeAttack();
 }
 window.addEventListener("keydown", (e) => {
@@ -6608,6 +6635,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "m" && !e.repeat && started && !G.paused) toggleBigMap();
   if (e.key.toLowerCase() === "p" && !e.repeat && started && !G.paused) togglePartsPanel();
   if (e.key.toLowerCase() === "x" && !e.repeat && started) switchWeapon(); // gun <-> spear when both are owned
+  if (e.key.toLowerCase() === "q" && !e.repeat && started && !G.paused) reloadGun();
   if (e.key.toLowerCase() === "t" && T.active && !G.paused) endTutorial(true);
   if (e.key.toLowerCase() === "f" && G.view && ownedWeapons(G.view).length) { e.preventDefault(); triggerAttack(); }
   if (e.key === " " && started && !e.repeat && !G.paused) { e.preventDefault(); G.jumpReq = true; } // Space = jump
@@ -6786,6 +6814,7 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
     const lobbyPick = (sel, set) => document.querySelectorAll(sel + " .pick-btn").forEach((btn) => btn.addEventListener("click", () => { set(btn); document.querySelectorAll(sel + " .pick-btn").forEach((b) => b.classList.toggle("selected", b === btn)); }));
     lobbyPick("#lobbyMap", (b) => { selectedMap = b.dataset.map; syncDiffCards(); });
     L("lobbyStart").addEventListener("click", () => { if (!selectedMap || !selectedLevel || loadingBusy) return; refreshBeginState(); L("begin").click(); }); // the same start as New Game; the guest's lobby starts by itself
+    L("lobbyReady").addEventListener("click", () => { const on = !(G.readyMap && G.readyMap[G.you]); send({ type: "ready", value: on }); G.readyMap = Object.assign({}, G.readyMap, { [G.you]: on }); }); // the friend tells the host "I am ready"
     let lobbyInit = false, hadSecond = false, flipped = false;
     const row = (title, sub, state, good) => '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(0,0,0,.38);border:1px solid ' + (good ? "#9fd45a" : "#5d4a2a") + '"><span><strong>' + title + '</strong><br><span style="opacity:.8;font-size:13px">' + sub + '</span></span><span style="font-weight:700;color:' + (good ? "#d9f26a" : "#c9b48a") + '">' + state + '</span></div>';
     setInterval(() => {
@@ -6802,7 +6831,7 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
         const showInvite = idx === 0 ? "" : "none"; // the game code and the invite link are for the host to send; the friend who joined does not need them
         if (L("lobbyCodeRow").style.display !== showInvite) { L("lobbyCodeRow").style.display = showInvite; L("lobbyInvite").style.display = showInvite; }
       }
-      L("lobbyPlayers").innerHTML = (p1 ? row(p1.name, p1.sub, p1.on ? "ready" : "offline", p1.on) : row("Player 1 (host)", "&nbsp;", "connecting...", false)) + (p2 ? row(p2.name, p2.sub, p2.on ? "joined" : "offline", p2.on) : row("Player 2", "&nbsp;", "waiting for your friend...", false));
+      L("lobbyPlayers").innerHTML = (p1 ? row(p1.name, p1.sub, p1.on ? "ready" : "offline", p1.on) : row("Player 1 (host)", "&nbsp;", "connecting...", false)) + (p2 ? row(p2.name, p2.sub, p2.on ? (G.readyMap && G.readyMap[seats[1]] ? "ready ✓" : "joined") : "offline", p2.on) : row("Player 2", "&nbsp;", "waiting for your friend...", false));
       const runActive = !!(v && v.levelLocked && !v.gameOver && G.status === "playing");
       if (!me || !G.seats) { msgEl.textContent = "Connecting..."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
       if (idx === -1) { msgEl.textContent = "This game already has two players."; start.style.display = "none"; L("lobbyHost").style.display = "none"; return; }
@@ -6815,14 +6844,32 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
         ro.style.display = host ? "none" : ""; L("lobbyDiffROName").textContent = DIFFICULTY_CONFIG[d].label; L("lobbyDiffROBlurb").textContent = DIFFICULTY_CONFIG[d].blurb;
       }
       if (host) {
-        start.disabled = !second;
+        const friendReady = second && !!(G.readyMap && G.readyMap[seats[1]]);
+        start.disabled = !friendReady; L("lobbyReady").style.display = "none";
         msgEl.style.color = second ? "#d9f26a" : "";
-        msgEl.textContent = second ? "Player 2 joined the game! Press Start game." : (p2 ? "Player 2 is offline. Waiting for them to come back..." : "Waiting for Player 2 to join. Send them the invite link.");
-      } else { msgEl.style.color = ""; msgEl.style.color = "#d9f26a"; msgEl.textContent = (nameOf(me) || "Guest") + ", you joined the game. Host will start the game soon."; }
+        msgEl.textContent = friendReady ? "Your friend is ready. You can start the game now." : second ? "Your friend joined. Waiting for them to press Ready..." : (p2 ? "Your friend left the game." : "Waiting for Player 2 to join. Send them the invite link.");
+        if (p2 && !second) msgEl.style.color = "#ffb347";
+        if (second !== hadSecond && hadSecond && !second) showHint("Your friend left the game"); // (also as a pop-up, in case the host looks elsewhere)
+      } else {
+        const iAmReady = !!(G.readyMap && G.readyMap[me]), rb = L("lobbyReady");
+        rb.style.display = ""; rb.textContent = iAmReady ? "Ready ✓ (click to cancel)" : "Ready";
+        msgEl.style.color = "#d9f26a"; msgEl.textContent = iAmReady ? (nameOf(me) || "Guest") + ", you are ready. Waiting for the host to start the game." : (nameOf(me) || "Guest") + ", you joined the game. Press Ready when you are set.";
+      }
       hadSecond = second;
     }, 500);
     void hadSecond;
   }
+}
+// The "Play with a friend" and lobby panels never scroll: when the window is too short the whole panel is shrunk (zoom) until it fits.
+{
+  const fit = () => {
+    for (const id of ["screen-coop", "screen-lobby"]) {
+      const el = document.getElementById(id); if (!el || el.classList.contains("hidden")) continue;
+      el.style.zoom = "1"; const h = el.scrollHeight, room = window.innerHeight * 0.97;
+      el.style.zoom = h > room ? String(Math.max(0.4, room / h)) : "1";
+    }
+  };
+  setInterval(fit, 400); window.addEventListener("resize", fit);
 }
 document.getElementById("menuStory").addEventListener("click", () => showScreen("screen-story"));
 document.getElementById("backFromNewGame").addEventListener("click", () => showScreen("screen-menu"));
@@ -7111,7 +7158,7 @@ function connect() {
     if (msg.type === "state") {
       G.view = dbgView(msg.view); G.status = msg.status;
       G.spectator = !!(msg.you && Array.isArray(msg.seats) && !msg.seats.includes(msg.you));
-      G.seats = Array.isArray(msg.seats) ? msg.seats : []; G.you = msg.you; G.online = msg.connected || 0; G.chars = msg.chars || {}; G.names = msg.names || {}; G.onlineIds = msg.onlineIds || [];
+      G.seats = Array.isArray(msg.seats) ? msg.seats : []; G.you = msg.you; G.online = msg.connected || 0; G.chars = msg.chars || {}; G.names = msg.names || {}; G.onlineIds = msg.onlineIds || []; G.readyMap = msg.ready || {};
       if (started && G.prevOnline && G.seats.length > 1) { if (G.online > G.prevOnline) showHint(friendName() + " joined the game"); else if (G.online < G.prevOnline) showHint("Your friend left the game"); }
       G.prevOnline = G.online; G.partner = msg.partner || null; updatePartnerBanner();
       G.ground = msg.ground || [];

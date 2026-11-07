@@ -721,6 +721,42 @@
       .menu-btn:hover { box-shadow:0 6px 18px rgba(0,0,0,.45), 0 0 0 1px rgba(200,250,75,.25); }
       .menu-btn.primary:hover, #begin:not(:disabled):hover { filter:brightness(1.08); transform:translateY(-1px); box-shadow:0 6px 22px rgba(200,250,75,.28); }
       .menu-btn:active, .pick-btn:active, #begin:active { transform:translateY(1px) scale(.98); }
+      /* lobby buttons: same gold / wood look as the rest of the game */
+      #screen-lobby .row { gap:14px; flex-wrap:wrap; justify-content:center; }
+      #lobbyStart, #lobbyReady, #lobbyLeave { flex:none; box-sizing:border-box; min-width:170px; min-height:52px; height:52px; padding:0 28px; border-radius:14px; font:800 18px/1 system-ui,sans-serif; letter-spacing:.4px; cursor:pointer; box-shadow:0 4px 0 rgba(0,0,0,.45), 0 8px 20px rgba(0,0,0,.35); }
+      #lobbyStart, #lobbyReady { color:#2a1604; background:linear-gradient(180deg,#ffe38a 0%,#ffc437 55%,#e79a14 100%); border:2px solid #fff1b8; }
+      #lobbyReady { background:linear-gradient(180deg,#d9f26a 0%,#a9d83a 60%,#7fb52a 100%); border-color:#eaffa0; color:#16260a; }
+      #lobbyStart:disabled { filter:grayscale(.85) brightness(.6); cursor:not-allowed; box-shadow:none; transform:none; }
+      #lobbyLeave { color:#f4ead2; background:linear-gradient(180deg,#3a2c18 0%,#241a0d 100%); border:2px solid #a77c33; }
+      #lobbyLeave:hover { filter:brightness(1.2); }
+      #lobbyStart:not(:disabled), #lobbyReady { animation:lobbyPulse 1.8s ease-in-out infinite; }
+      /* "Play with a friend": character cards and buttons in the same gold / wood style */
+      #coopChar { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
+      #coopChar .pick-btn { position:relative; width:150px; align-items:center; text-align:center; gap:4px; padding:16px 12px 14px; border:2px solid rgba(154,116,48,.6); border-radius:16px; color:#f4ead2; background:linear-gradient(180deg,rgba(58,44,24,.92),rgba(26,19,10,.92)); box-shadow:0 4px 0 rgba(0,0,0,.4); }
+      #coopChar .pick-btn::before { font-size:34px; line-height:1.1; margin-bottom:2px; }
+      #coopChar .pick-btn[data-char="castaway"]::before { content:"\1F468\200D\1F9B1"; }
+      #coopChar .pick-btn[data-char="castaway2"]::before { content:"\1F469\200D\1F9B0"; }
+      /* scrollbars of the menu panels: slim gold thumb, no track, kept away from the rounded corners */
+      @supports not selector(::-webkit-scrollbar) { .screen { scrollbar-width:thin; scrollbar-color:rgba(217,164,65,.65) transparent; } } /* (Chrome would ignore the styled bar below if these were set) */
+      .screen::-webkit-scrollbar { width:8px; }
+      .screen::-webkit-scrollbar-track { background:transparent; margin:22px 0; }
+      .screen::-webkit-scrollbar-thumb { background:linear-gradient(180deg,#e0a93f,#a77c33); border-radius:8px; border:2px solid transparent; background-clip:padding-box; }
+      .screen::-webkit-scrollbar-thumb:hover { background:linear-gradient(180deg,#ffd36a,#c8923a); background-clip:padding-box; }
+      /* a scrolling panel keeps equal space on both sides, so the content stays centred when the scrollbar shows */
+      #screen-coop, #screen-lobby { box-sizing:border-box; overflow:hidden; gap:10px; max-height:none; } /* never scrolls: client.js shrinks the panel (zoom) until all of it fits the window */
+      #screen-coop > *, #screen-lobby > * { max-width:100%; }
+      #coopChar .pick-btn strong { font-size:19px; color:#fff1c8; }
+      #coopChar .pick-btn span { font-size:13px; opacity:.75; color:#eadfc8; }
+      #coopChar .pick-btn:hover { border-color:#d9a441; filter:brightness(1.12); }
+      #coopChar .pick-btn.selected { border-color:#ffc437; background:linear-gradient(180deg,rgba(84,60,20,.95),rgba(36,26,10,.95)); box-shadow:0 0 0 1px rgba(255,214,130,.45) inset, 0 0 18px rgba(255,180,60,.4), 0 4px 0 rgba(0,0,0,.4); }
+      #coopChar .pick-btn.selected::after { content:"\2713"; position:absolute; top:7px; right:9px; width:20px; height:20px; border-radius:50%; background:linear-gradient(180deg,#ffe38a,#e79a14); color:#2a1604; font:800 13px/20px sans-serif; text-align:center; }
+      #coopJoin, #coopMake, #backFromCoop { flex:none; box-sizing:border-box; min-width:210px; min-height:50px; height:50px; padding:0 28px; border-radius:14px; font:800 18px/1 system-ui,sans-serif; letter-spacing:.4px; box-shadow:0 4px 0 rgba(0,0,0,.45), 0 8px 20px rgba(0,0,0,.35); }
+      #coopJoin, #coopMake { color:#2a1604; background:linear-gradient(180deg,#ffe38a 0%,#ffc437 55%,#e79a14 100%); border:2px solid #fff1b8; }
+      #coopJoin { background:linear-gradient(180deg,#d9f26a 0%,#a9d83a 60%,#7fb52a 100%); border-color:#eaffa0; color:#16260a; }
+      #backFromCoop { color:#f4ead2; background:linear-gradient(180deg,#3a2c18 0%,#241a0d 100%); border:2px solid #a77c33; }
+      #backFromCoop:hover { filter:brightness(1.2); }
+      #coopCode:focus, #coopName:focus { border-color:#ffc437; box-shadow:0 0 0 3px rgba(255,196,55,.25); }
+      @keyframes lobbyPulse { 0%,100% { box-shadow:0 4px 0 rgba(0,0,0,.45), 0 0 0 0 rgba(255,214,90,.0); } 50% { box-shadow:0 4px 0 rgba(0,0,0,.45), 0 0 18px 4px rgba(255,214,90,.45); } }
       .pick-btn.selected { box-shadow:0 0 0 1px var(--accent), 0 6px 20px rgba(200,250,75,.15); }
       button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
       .bar { position:relative; box-shadow:inset 0 1px 2px rgba(0,0,0,.5); }
@@ -728,7 +764,6 @@
       #stats, #inventory, #objective, #daynight, #relics { box-shadow:0 4px 16px rgba(0,0,0,.28); }
       #prompt { animation: promptIn .16s ease-out; box-shadow:0 3px 14px rgba(0,0,0,.4); border:1px solid rgba(255,255,255,.14); }
       @keyframes promptIn { from { opacity:0; transform:translateX(-50%) translateY(6px) scale(.96); } to { opacity:1; transform:translateX(-50%); } }
-      .screen { scrollbar-width:thin; scrollbar-color:#2a2f36 transparent; }
       @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; } #loading .spin { animation-duration:1.4s !important; animation-iteration-count:infinite !important; } }
       /* Compact landscape play layout: reserve the centre for the 3D scene and keep each HUD cluster in its own corner. */
       @media (orientation:landscape) and (max-height:600px) and (max-width:1100px) {
@@ -845,14 +880,14 @@
           <div class="row" id="lobbyInvite" style="gap:8px;flex-wrap:nowrap;width:min(520px,92vw)"><input id="lobbyLink" readonly style="flex:1;min-width:0;padding:10px 12px;font:600 14px ui-monospace,Consolas,monospace;color:#fff;background:rgba(0,0,0,.45);border:1px solid #9a7430;border-radius:10px;outline:none"><button class="menu-btn" id="lobbyCopy">Copy invite link</button></div>
           <div id="lobbyNameBox" style="display:flex;flex-direction:column;align-items:center;gap:6px"><div style="opacity:.9">Enter your name</div><input id="lobbyName" class="nameInput" maxlength="16" placeholder="Your name (or leave empty to play as a guest)" autocomplete="off" spellcheck="false" style="width:min(320px,86vw);padding:10px 14px;font:700 18px system-ui,sans-serif;text-align:center;border-radius:12px;border:2px solid #9fd45a;background:rgba(0,0,0,.45);color:#fff"></div>
           <div id="lobbyPlayers" style="display:flex;flex-direction:column;gap:8px;width:min(440px,92vw)"></div>
-          <div id="lobbyDiffRO" style="display:none;max-width:min(440px,92vw);text-align:center"><div>Difficulty <b id="lobbyDiffROName" style="color:#ffd24a"></b></div><div id="lobbyDiffROBlurb" style="font-size:14px;opacity:.85"></div></div>
+          <div id="lobbyDiffRO" style="display:none;max-width:min(440px,92vw);text-align:center"><div>Difficulty <b id="lobbyDiffROName" style="color:#ffd24a"></b></div><div id="lobbyDiffROBlurb" style="font-size:14px;opacity:.85;text-align:left"></div></div>
           <div id="lobbyHost" style="display:flex;flex-direction:column;align-items:center;gap:6px">
             <h2 style="margin:6px 0 0">Island</h2>
             <div id="lobbyMap" style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px"><button class="pick-btn" data-map="forest"><strong>🌲 Whispering Forest</strong></button><button class="pick-btn" data-map="ruins"><strong>🏛 Lost Civilization</strong></button></div>
-            <div id="lobbyDiffBox" style="display:flex;flex-direction:column;align-items:center;gap:6px"><h2 style="margin:6px 0 0">Difficulty</h2><div id="lobbyLevel" style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px"></div><div id="lobbyDiffBlurb" style="max-width:min(440px,92vw);font-size:14px;opacity:.85;text-align:center"></div></div>
+            <div id="lobbyDiffBox" style="display:flex;flex-direction:column;align-items:center;gap:6px"><h2 style="margin:6px 0 0">Difficulty</h2><div id="lobbyLevel" style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px"></div><div id="lobbyDiffBlurb" style="align-self:stretch;font-size:14px;opacity:.85;text-align:left;padding:0 6px"></div></div>
           </div>
           <div id="lobbyMsg" style="min-height:1.6em;font-weight:700"></div>
-          <div class="row"><button class="menu-btn primary" id="lobbyStart" disabled>Start game</button><button class="menu-btn" id="lobbyLeave">Leave game</button></div>
+          <div class="row"><button class="menu-btn primary" id="lobbyStart" disabled>Start game</button><button class="menu-btn primary" id="lobbyReady" style="display:none">Ready</button><button class="menu-btn" id="lobbyLeave">Leave game</button></div>
         </div>
         <div class="screen hidden" id="screen-instructions">
           <h1>How to Play</h1>

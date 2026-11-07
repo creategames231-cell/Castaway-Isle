@@ -17,6 +17,12 @@ const SPEAR_WOOD_COST = 15;
 const DODGE_STAMINA_COST = 15;
 const HIT_COOLDOWN = 2;
 const AMMO_BOX_ROUNDS = 5; // a loose ammo box in the forest
+// Magazine + reserve: state.mag / state.magS are what is loaded (flare gun / shotgun), state.ammo / state.shells are the reserve. Firing uses the magazine, picking up fills the reserve,
+// and a reload (reload, then reload_done from the server after RELOAD_MS) moves min(max - magazine, reserve) rounds from the reserve into the magazine.
+export const MAG_GUN = B.weaponMag.gun, MAG_SHOTGUN = B.weaponMag.shotgun, RELOAD_MS = B.weaponMag.reloadMs;
+const MAGS = { gun: { has: "hasGun", mag: "mag", res: "ammo", max: MAG_GUN, noun: "flare gun" }, shotgun: { has: "hasShotgun", mag: "magS", res: "shells", max: MAG_SHOTGUN, noun: "shotgun" } };
+const countOf = (s, k) => Math.max(0, Math.floor(Number(s[k]) || 0));
+function loadMag(s, w) { const M = MAGS[w], n = Math.min(M.max - countOf(s, M.mag), countOf(s, M.res)); if (n > 0) { s[M.mag] = countOf(s, M.mag) + n; s[M.res] = countOf(s, M.res) - n; } return n; } // reserve -> magazine
 // The most one bite can take, by who bit (the server cannot see the creature, so it bounds what a client may claim). Zombies: the heaviest bite (BALANCE.sealedCave.kinds); the
 // night creatures: their range in client.js (stalker 6-12, the others 10-20); the Warden: its own cap.
 const damageCapFor = (kind) => (kind === "zombie" ? Math.max(...Object.values(B.sealedCave.kinds).map((k) => k.bite[1])) : kind === "stalker" ? 12 : kind === "warden" ? B.warden.attack.damageCap : 20);
@@ -92,7 +98,7 @@ export function setup(players) {
     playerId: players[0],
     day: 1, time: B.time.startTime, isNight: false, nightIn: nightInSecs(1, B.time.startTime),
     health: 100, stamina: 100, hunger: 100, thirst: 100,
-    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, gunAmmoGiven: false, hasSpear: false, hasTorch: false, hasFlashlight: false, hasBane: false, hasShovel: false, hasBreaker: false, hasShotgun: false, shells: 0, sealedOpen: false, zombieEvent: false, hiddenOpen: false, hiddenEvent: false, zombiesDead: [], boatBuilt: false, hasFuel: false, ammo: 0,
+    wood: 0, food: 0, water: 0, shelters: [], hasGun: false, gunAmmoGiven: false, hasSpear: false, hasTorch: false, hasFlashlight: false, hasBane: false, hasShovel: false, hasBreaker: false, hasShotgun: false, shells: 0, mag: 0, magS: 0, reloading: null, sealedOpen: false, zombieEvent: false, hiddenOpen: false, hiddenEvent: false, zombiesDead: [], boatBuilt: false, hasFuel: false, ammo: 0,
     clock: 0, lastHitAt: -999, shelterSurviveFor: 0, hutsLooted: [], caveLooted: [], nodesUsed: {}, medkits: 0, sprays: 0, sprayTaken: false,
     uc: B.uc.startBalance, ucReceipts: [], // UC wallet: credited only by creditUc() (server side), spent by upgrade_backpack
     backpackLevel: B.backpack.startLevel, lootLeft: {}, gatherSeq: 0, lastGather: null, // carrying limits: BALANCE.backpack
@@ -186,12 +192,23 @@ export function validateAction(state, playerId, action) {
       return { ok: true };
     case "fire_shotgun":
       if (!state.hasShotgun) return { ok: false, error: "no shotgun" };
-      if (!(state.shells > 0)) return { ok: false, error: "no shells" };
+      if (state.reloading) return { ok: false, error: "reloading" };
+      if (!(countOf(state, "magS") > 0)) return { ok: false, error: "magazine empty" };
       return { ok: true };
     case "fire_gun":
       if (!state.hasGun) return { ok: false, error: "no gun" };
-      if (state.ammo <= 0) return { ok: false, error: "no ammo" };
+      if (state.reloading) return { ok: false, error: "reloading" };
+      if (!(countOf(state, "mag") > 0)) return { ok: false, error: "magazine empty" };
       return { ok: true };
+    case "reload": { // Q: only with the weapon, not while already reloading, a magazine that is not full, and rounds in reserve
+      const M = action.weapon === "shotgun" ? MAGS.shotgun : action.weapon === "gun" ? MAGS.gun : null;
+      if (!M) return { ok: false, error: "unknown weapon" };
+      if (!state[M.has]) return { ok: false, error: "no " + M.noun };
+      if (state.reloading) return { ok: false, error: "already reloading" };
+      if (countOf(state, M.mag) >= M.max) return { ok: false, error: "magazine full" };
+      if (countOf(state, M.res) <= 0) return { ok: false, error: "no ammo to reload" };
+      return { ok: true };
+    } // (reload_done has no case here: only the server itself finishes a reload, a client cannot send it)
     case "pickup_ammo": { // a box of rounds: where it comes from decides the amount, never a number the client makes up, and a box can be taken once
       const p = ammoPickup(state, action);
       if (!p) return { ok: false, error: "unknown ammo" };
@@ -478,8 +495,8 @@ export function applyAction(state, playerId, action) {
   }
   if (action.type === "pickup_gun") {
     s.hasGun = true;
-    if (!s.gunAmmoGiven) { s.gunAmmoGiven = true; s.ammo = 10; s.message = "Picked up a flare gun with 10 rounds. Find more ammo out there."; } // the 10 rounds come with the FIRST pickup only: dropping and re-taking the gun must not refill it
-    else s.message = "Picked up the flare gun (" + s.ammo + " rounds).";
+    if (!s.gunAmmoGiven) { s.gunAmmoGiven = true; s.mag = MAG_GUN; s.message = "Picked up a flare gun with " + MAG_GUN + " rounds loaded. Find more ammo out there."; } // the first 10 rounds come loaded with the FIRST pickup only: dropping and re-taking the gun must not refill it
+    else s.message = "Picked up the flare gun (" + countOf(s, "mag") + " loaded, " + countOf(s, "ammo") + " in reserve).";
     return s;
   }
   if (action.type === "take_gear") { s[GEAR[action.item].key] = true; if (action.slot !== undefined) { if (action.item === "bane") s.baneTaken = { ...(s.baneTaken || {}), [action.slot]: playerId }; else s.brkTaken = [...(s.brkTaken || []), action.slot]; } return s; }
@@ -491,9 +508,15 @@ export function applyAction(state, playerId, action) {
   if (action.type === "drop_gun") { s.hasGun = false; s.message = "You put the flare gun down."; return s; }
   if (action.type === "drop_spear") { s.hasSpear = false; s.message = "You left the spear behind."; return s; }
   if (action.type === "drop_shotgun") { s.hasShotgun = false; s.message = "You left the shotgun behind."; return s; }
-  if (action.type === "fire_shotgun") { s.shells = Math.max(0, s.shells - 1); return s; }
+  if (action.type === "fire_shotgun") { s.magS = Math.max(0, countOf(s, "magS") - 1); return s; } // (only the magazine goes down; the reserve stays)
   if (action.type === "fire_gun") {
-    s.ammo = Math.max(0, s.ammo - 1);
+    s.mag = Math.max(0, countOf(s, "mag") - 1);
+    return s;
+  }
+  if (action.type === "reload") { s.reloading = action.weapon === "shotgun" ? "shotgun" : "gun"; s.message = "Reloading..."; return s; } // the server calls reload_done after RELOAD_MS
+  if (action.type === "reload_done") {
+    const w = s.reloading; s.reloading = null; if (!w || !MAGS[w] || !s[MAGS[w].has]) return s;
+    const n = loadMag(s, w); s.message = n > 0 ? "Reloaded: " + countOf(s, MAGS[w].mag) + " loaded, " + countOf(s, MAGS[w].res) + " in reserve." : "Nothing to reload.";
     return s;
   }
   if (action.type === "dodge") {
@@ -503,8 +526,8 @@ export function applyAction(state, playerId, action) {
   if (action.type === "pickup_ammo") {
     const p = ammoPickup(s, action), amt = p.rounds;
     if (p.id) s.ammoLooted = [...(s.ammoLooted || []), p.id]; // (shared: a box taken by one player is gone for the other)
-    s.ammo = s.ammo + amt;
-    s.message = "Found " + amt + " rounds of ammo (" + s.ammo + " total).";
+    s.ammo = s.ammo + amt; // (reserve only: the magazine is filled by reloading)
+    s.message = "Found " + amt + " rounds of ammo (" + s.ammo + " in reserve).";
     return s;
   }
   if (action.type === "craft_spear") {
@@ -538,7 +561,7 @@ export function applyAction(state, playerId, action) {
   }
   if (action.type === "cave_loot") {
     const L = B.caves.loot;
-    if (action.kind === "ammo") { s.caveLooted = [...(s.caveLooted || []), action.id]; s.ammo = (s.ammo || 0) + L.ammo; s.message = "Found " + L.ammo + " rounds of ammo (" + s.ammo + " total)."; return s; }
+    if (action.kind === "ammo") { s.caveLooted = [...(s.caveLooted || []), action.id]; s.ammo = (s.ammo || 0) + L.ammo; s.message = "Found " + L.ammo + " rounds of ammo (" + s.ammo + " in reserve)."; return s; }
     const p = takeLoot(s, action);
     if (!p.rest) s.caveLooted = [...(s.caveLooted || []), action.id];
     if (p.rest) s.message = "Your pack is full: you took what fits and left the rest.";
@@ -574,7 +597,7 @@ export function applyAction(state, playerId, action) {
     const item = shopItem(action.itemId), price = shopPrice(s, item);
     s.uc = (s.uc || 0) - price;
     if (item.kind === "backpack") { s.backpackLevel = nextLevelOf(s); s.message = "You bought the Unlimited Backpack (" + price + " " + B.uc.name + ")."; }
-    else if (item.kind === "weapon") { s.hasShotgun = true; s.shells = (s.shells || 0) + B.shotgun.shells; s.message = "Bought the shotgun with " + B.shotgun.shells + " shells (" + price + " " + B.uc.name + ")."; }
+    else if (item.kind === "weapon") { s.hasShotgun = true; s.shells = (s.shells || 0) + B.shotgun.shells; if (countOf(s, "magS") === 0) loadMag(s, "shotgun"); s.message = "Bought the shotgun with " + B.shotgun.shells + " shells (" + price + " " + B.uc.name + ")."; }
     else if (item.kind === "gear") { s[GEAR[item.gear].key] = true; s.message = "Bought a " + item.name.toLowerCase() + " (" + price + " " + B.uc.name + ")."; }
     else if (item.kind === "shells") { s.shells = (s.shells || 0) + item.qty; s.message = "Bought " + item.qty + " shotgun shells (" + price + " " + B.uc.name + ")."; }
     else { const k = stateKeyOf(item.resource); s[k] = (s[k] || 0) + item.qty; s.message = "Bought " + item.name + " (" + price + " " + B.uc.name + ")."; }
@@ -637,7 +660,7 @@ export const nodeCap = (resource) => (resource === "wood" ? B.wood.chargesPerTre
 export const PERSONAL_KEYS = [
   "health", "stamina", "hunger", "thirst",                                                              // the body
   "wood", "food", "water", "ammo", "medkits", "sprays",                                                  // the pack
-  "hasGun", "gunAmmoGiven", "hasSpear", "hasTorch", "hasFlashlight", "hasBane", "hasShovel", "hasBreaker", "hasShotgun", "shells", // what is carried
+  "hasGun", "gunAmmoGiven", "hasSpear", "hasTorch", "hasFlashlight", "hasBane", "hasShovel", "hasBreaker", "hasShotgun", "shells", "mag", "magS", "reloading", // what is carried (ammo / shells = the reserve, mag / magS = what is loaded)
   "backpackLevel", "uc", "ucReceipts",                                                                   // pack size and wallet
   "lastHitAt", "gatherSeq", "lastGather", "message", "dead",                                             // per-player bookkeeping (dead: fallen, waiting to be carried)
 ];
