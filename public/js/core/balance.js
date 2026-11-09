@@ -1,5 +1,8 @@
 // Tunables for the new survival / onboarding rules. Imported by the browser (public/js/client.js) AND the server rules (src/logic.js),
 // so a number changed here changes both. Pre-existing constants that were not touched live where they always did.
+// The Lost Civilization has more zombies than the Forest: extra roster entries marked m: "ruins" (the Forest leaves them out, client.js zsites). They come out of the Hidden cave and roam the whole land,
+// each with its own direction and distance from the cave mouth (the golden angle spreads them evenly round it), so the crowd is scattered over the island instead of standing together.
+const ruinsRoam = (prefix, n, firstAt) => Array.from({ length: n }, (_, i) => ({ id: prefix + i, kind: ["walker", "runner", "walker", "walker", "runner"][i % 5], at: firstAt + i * 1.3, role: "forest", ang: Math.round(((i * 137.5) % 360) - 180), dist: 45 + ((i * 37) % 120), m: "ruins" }));
 export const BALANCE = {
   map: {
     scale: 1.5,              // LIVE value: the island is this many times larger than the original 150 m map. Every radius, count and mesh size that depends on island size reads this. client.js sets it from `scales` when a world is built.
@@ -283,6 +286,7 @@ export const BALANCE = {
         watchtower: { a: 42, r: 60, pad: 8 }, // ancient watchtower: a note, and a climb to the lookout that reveals the places on the map
         riverbed: { a: 162, r: 26, pad: 6 },  // dry riverbed: a note and a buried supply stash
         caravan: { a: 236, r: 60, pad: 10 },  // abandoned caravan wreck, far out: the Spark plugs
+        sealed: { a: 358, r: 58, pad: 11 },   // Hard: the sealed cave (boulders, the Heavy Rock Breaker from the quarry), as on the Whispering Forest. Easy / Medium do not build it (difficulty.js cavesFor)
       },
     },
     // Per game the server shuffles WHICH of these areas holds which part (state.partAt, from terrain.js partLayoutFor). The areas themselves never move.
@@ -310,7 +314,7 @@ export const BALANCE = {
           "n-riverbed": { part: 7, text: "Carved in a dry river stone: \"First number: {d}. The library lies buried in the sand. Its door wants three numbers.\"", hints: { 7: "The caulking kit is in the buried library. Its door wants three numbers: riverbed, watchtower, hidden cave." } },
           "n-watchtower": { part: 6, text: "Lookout's note: \"Second number: {d}. The seat plank lies in the collapsed temple near the mesa. Something paces there at night.\"", hints: { 6: "The seat plank is in the collapsed temple, near the mesa." } },
           "n-cave": { part: [], text: "Scratched on the wall: \"Third number: {d}. The can of pitch is in this cave. The deeper cave is under the mesa.\"", hints: {} },
-          "n-library": { part: [3, 4], text: "Dusty page: \"The hull planks are in the Deep cave, under the mesa. The keel beam is in the Ancient cave, down the stairs at its far end. Those who guard the heart of the island were not always monsters.\"", hints: { 3: "The hull planks are in the Deep cave (the big entrance under the mesa).", 4: "The keel beam is in the Ancient cave, down the stairs at the far end of the Deep cave." } },
+          "n-library": { part: [3, 4], text: "Dusty page: \"The hull planks are in the Mesa cave, under the mesa. The keel beam is in the Ancient cave, down the stairs at its far end. Those who guard the heart of the island were not always monsters.\"", hints: { 3: "The hull planks are in the Mesa cave (the big entrance under the mesa).", 4: "The keel beam is in the Ancient cave, down the stairs at the far end of the Mesa cave." } },
         },
       },
       codeSlots: { forest: ["n-waterfall", "n-tower", "n-cave"], ruins: ["n-riverbed", "n-watchtower", "n-cave"] }, // which note holds digit 1, 2 and 3 of the keypad code. The code itself is random every run (server, src/logic.js)
@@ -333,7 +337,7 @@ export const BALANCE = {
     },
     names: {                 // shown next to the area marker on the minimap and compass (places only; food, water and weapons are not labelled)
       forest: { sealed: "Sealed cave", shipwreck: "Beach wreck", camp: "Camp", wreckage: "Wreckage", settlement: "Settlement", cliffs: "Cliffs", hidden: "Hidden cave", circle: "Stone circle", lumber: "Lumber camp", station: "Research station", cabin: "Hunter cabin", swamp: "Swamp", waterfall: "Waterfall", tower: "Radio tower" },
-      ruins: { shipwreck: "Beach wreck", camp: "Oasis camp", wreckage: "Wreckage", settlement: "Old village", cliffs: "Mesa", hidden: "Hidden cave", temple: "Collapsed temple", library: "Buried library", quarry: "Quarry", watchtower: "Watchtower", riverbed: "Dry riverbed", caravan: "Caravan wreck" },
+      ruins: { sealed: "Sealed cave", shipwreck: "Beach wreck", camp: "Oasis camp", wreckage: "Wreckage", settlement: "Old village", cliffs: "Mesa cave", hidden: "Hidden cave", temple: "Collapsed temple", library: "Buried library", quarry: "Quarry", watchtower: "Watchtower", riverbed: "Dry riverbed", caravan: "Caravan wreck" },
     },
     exitName: "Vehicle",    // label on the exit marker (the broken vehicle next to the beach wreck)
     discoverRadius: 15,      // metres: the first time you get this close, the area is announced
@@ -353,6 +357,7 @@ export const BALANCE = {
     loot: { medkit: 35, wood: 8, ammo: 6, supplies: { food: 3, water: 3 } }, // one-off finds in the caves (server action cave_loot). A medkit goes into the backpack (key G heals), the rest is used at once
     fadeMs: 380,             // black fade when going in or out
     names: { cave1: "Small cave", cave2: "Deep cave", cave3: "Ancient cave", cave4: "Sealed cave" },
+    namesRuins: { cave1: "Hidden cave", cave2: "Mesa cave", cave3: "Ancient cave", cave4: "Sealed cave" }, // the Lost Civilization names its caves after its map ("Mesa", "Hidden cave")
     drip: { minSecs: 2.5, maxSecs: 6 },              // dripping water sound
     rumble: { minSecs: 16, maxSecs: 34 },            // Cave 2: something large moves somewhere in the dark
     text: {
@@ -414,8 +419,10 @@ export const BALANCE = {
         { id: "h0", kind: "walker", at: 1.8, role: "chase" },
         { id: "h3", kind: "walker", at: 7, role: "door", dist: 6 },
         { id: "h4", kind: "runner", at: 11, role: "forest", ang: -40, dist: 60 }, { id: "h5", kind: "walker", at: 14, role: "forest", ang: 80, dist: 95 },
+        ...ruinsRoam("rh", 11, 15), // Lost Civilization only: 15 come out of the Hidden cave (Medium: all of them; Hard: 15 + the 6 of the Sealed cave)
       ], inside: [
         { id: "i0", kind: "walker", cell: [14, 10] }, { id: "i1", kind: "walker", cell: [14, 5] }, { id: "i2", kind: "runner", cell: [24, 16] }, { id: "i3", kind: "heavy", cell: [26, 19] }, { id: "i4", kind: "walker", cell: [15, 10] },
+        { id: "ri0", kind: "walker", cell: [13, 12], m: "ruins" }, { id: "ri1", kind: "runner", cell: [14, 3], m: "ruins" }, { id: "ri2", kind: "walker", cell: [23, 17], m: "ruins" }, // Lost Civilization only: 8 live inside the Hidden cave
       ] },
     },
     text: {

@@ -677,7 +677,8 @@ export function caveCameraPull(px, pz, cx, cz) { // pull the camera towards the 
   return [px, pz];
 }
 export const caveHeight = () => (CAVE.current ? CAVE.current.H : 99);
-export const caveName = () => (CAVE.current ? CV.names[CAVE.current.key] : "");
+const cname = (k) => (CAVE.mapId === "ruins" && CV.namesRuins && CV.namesRuins[k]) || CV.names[k]; // (the Lost Civilization names its caves after its own map)
+export const caveName = () => (CAVE.current ? cname(CAVE.current.key) : "");
 export function drawCaveMap(ctx, px, pz, scale, cx, cy, plot) {
   const def = CAVE.current; if (!def) return;
   const s = CV.cell * scale; ctx.fillStyle = "rgba(214,200,160,0.22)";
@@ -704,7 +705,7 @@ export function enterCave(entranceKey) {
     CAVE.ret = { x: en ? en.x + en.outX * 3.6 : TL.player.position.x, z: en ? en.z + en.outZ * 3.6 : TL.player.position.z, yaw: en ? Math.atan2(en.outX, en.outZ) : G.yaw };
     CAVE.current = def; G.inCave = id; if (G.hasFlashlight) G.flashOn = true;
     place(def, [def.entrance.c[0] + 2, def.entrance.c[1]], def.entrance.dir); // a couple of cells in, clear of the arch and the walls
-    TL.pushToast(CV.names[id], true); nextDrip = performance.now() + 1500; nextRumble = performance.now() + 9000;
+    TL.pushToast(cname(id), true); nextDrip = performance.now() + 1500; nextRumble = performance.now() + 9000;
     fadeTo(false); setTimeout(() => { CAVE.busy = false; }, CV.fadeMs);
   });
 }
@@ -721,7 +722,7 @@ function travel(toId, arrive) { // stairs between caves: arrive next to the matc
   fadeTo(true, () => {
     const st = def.marks.find((m) => m.t === "stairs" && m.label === arrive), c = st ? snapFloor(def, st.c) : def.entrance.c;
     CAVE.current = def; G.inCave = toId; place(def, [c[0] + (arrive === "down" ? -2 : 2), c[1]], [arrive === "down" ? -1 : 1, 0]);
-    TL.pushToast(CV.names[toId], true); fadeTo(false); setTimeout(() => { CAVE.busy = false; }, CV.fadeMs);
+    TL.pushToast(cname(toId), true); fadeTo(false); setTimeout(() => { CAVE.busy = false; }, CV.fadeMs);
   });
 }
 

@@ -77,14 +77,15 @@ export const DIFFICULTY_CONFIG = {
 
 const ALL_CAVES = { sealed: true, hidden: true, cliff: true, cliffLoot: true }, NO_RESPAWN = { enabled: false, intervalSec: 0, maxAlive: 0, perCaveCap: 0, minDistFromPlayer: 0, nearRadius: 0 };
 // What the Whispering Forest builds this game. Any other island (and any unknown value) is the game as it always was.
-export function cavesFor(map, difficulty) { return map === "forest" && isDifficulty(difficulty) ? DIFFICULTY_CONFIG[difficulty].caves : ALL_CAVES; }
-export function zombieSettingsFor(map, difficulty) { // the Lost Civilization never had the timed respawn: there only the counts change
-  if (!isDifficulty(difficulty)) return { minHealth: 0, outsideMult: 1, caveMult: 1, respawn: NO_RESPAWN };
-  const z = DIFFICULTY_CONFIG[difficulty].zombies; if (map === "forest") return z;
-  return Object.assign({}, z, { respawn: NO_RESPAWN, minHealth: 0 }, difficulty === "medium" ? { outsideMult: 0.75, caveMult: 0.75 } : {}); // (the Lost Civilization keeps its own zombies: Hard as before, Medium 75%, Easy 40% outside)
+export function cavesFor(map, difficulty) {
+  if (map === "ruins") return difficulty === "easy" ? { sealed: false, hidden: true, cliff: true, cliffLoot: true } : ALL_CAVES; // the Lost Civilization: only Hard has the Sealed cave (3 caves, as on the Forest's Hard)
+  return map === "forest" && isDifficulty(difficulty) ? DIFFICULTY_CONFIG[difficulty].caves : ALL_CAVES;
+}
+export function zombieSettingsFor(map, difficulty) { // the same settings on both islands (the Lost Civilization just has more zombies on its roster, BALANCE.sealedCave.sites)
+  return isDifficulty(difficulty) ? DIFFICULTY_CONFIG[difficulty].zombies : { minHealth: 0, outsideMult: 1, caveMult: 1, respawn: NO_RESPAWN };
 }
 // What the difficulty cards say on each island (the Lost Civilization only changes the zombies).
-export const RUINS_BLURB = { easy: "Beginner-friendly. Far fewer zombies, and the caves are free of them.", medium: "Fewer zombies than Hard, in the open and in the caves.", hard: "The full Lost Civilization: every zombie, as always." };
+export const RUINS_BLURB = { easy: "Beginner-friendly. Far fewer zombies, and the caves are free of them.", medium: "Hidden cave and Sealed cave are sealed (Heavy Rock Breaker in the quarry): zombies come out of both. Parts stay hidden until you read the glowing note in the Hidden cave.", hard: "Three caves: the Hidden cave and the Sealed cave (Heavy Rock Breaker in the quarry), and the Mesa cave with the Ancient cave below it. Two glowing notes. 21 zombies spread over the land." };
 export const blurbFor = (map, d) => (map === "ruins" ? RUINS_BLURB[d] : DIFFICULTY_CONFIG[d].blurb);
 // Where a spot is, in words (the notes and the parts list). The open-world areas have their own wording in BALANCE.zones.text.partWhere (used first).
 export const SPOT_TEXT = {
@@ -92,24 +93,78 @@ export const SPOT_TEXT = {
   cabin: "in the hunter's cabin", station: "in a locker in the research station", circle: "on the altar of the ancient stone circle", lumber: "on the workbench at the abandoned lumber camp", tower: "in a crate beside the radio tower",
   cave1: "in the Hidden cave", cave2: "in the Deep cave (the big entrance in the cliffs)", cave3: "in the Ancient cave, down the stairs at the far end of the Deep cave", cave4: "in the Sealed cave",
 };
-export const spotText = (k) => (B.zones.text.partWhere || {})[k] || SPOT_TEXT[k] || "somewhere out in the wild";
+// The Lost Civilization words its places differently (a boat, the temple, the library, the mesa)
+export const RUINS_SPOT_TEXT = { // the places are named as on the Lost Civilization's map
+  camp: "at the Oasis camp", wreckage: "at the Wreckage", settlement: "in the Old village", caravan: "at the Caravan wreck, out in the dunes", temple: "in the Collapsed temple, next to the Warden's cave", library: "in a locker in the Buried library",
+  cave1: "in the Hidden cave", cave4: "in the Sealed cave", cave2: "in the Mesa cave (the big entrance under the Mesa)", cave3: "in the Ancient cave, down the stairs at the far end of the Mesa cave",
+};
+export const spotText = (k, map) => (map === "ruins" && RUINS_SPOT_TEXT[k]) || (B.zones.text.partWhere || {})[k] || SPOT_TEXT[k] || "somewhere out in the wild";
 
 // Which part lies at which spot this game, in the shape the game already uses for a shuffled layout: { area | cave: partName }. Every default spot is listed (null = empty) so nothing is left of the
 // old arrangement; "_d" marks it as a layout made for a difficulty. null for the Lost Civilization (it keeps its own shuffled layout).
+// The Lost Civilization on Hard: the same layout as the Forest's Hard (two parts in the Hidden / Deep / Ancient caves, the notes in the Hidden and the Sealed cave tell where they are), with its own places.
+// Medium: like the Forest's Medium, a part in the Sealed cave and one in the Hidden cave (the Mesa and Ancient caves hold none); the Hidden cave's note tells where all eight are.
+const RUINS_MEDIUM_PARTS = { "part-0": "camp", "part-1": "wreckage", "part-2": "settlement", "part-3": "cave4", "part-4": "cave1", "part-5": "caravan", "part-6": "temple", "part-7": "library" };
+const RUINS_HARD_PARTS = { "part-0": "camp", "part-1": "wreckage", "part-2": "cave1", "part-3": "cave2", "part-4": "cave3", "part-5": "caravan", "part-6": "temple", "part-7": "library" };
 export function partAtFor(map, difficulty) {
-  if (map !== "forest" || !isDifficulty(difficulty)) return null;
+  if (!isDifficulty(difficulty) || (map !== "forest" && !(map === "ruins" && (difficulty === "hard" || difficulty === "medium")))) return null;
   const at = { _d: difficulty };
   for (const a in B.zones.parts) at[a] = null;
   for (const c in B.caves.parts) at[c] = null;
-  for (const [pid, spot] of Object.entries(DIFFICULTY_CONFIG[difficulty].parts)) { const i = +pid.slice(5); if (B.parts[i]) at[spot] = B.parts[i].name; }
+  for (const [pid, spot] of Object.entries(map === "ruins" ? (difficulty === "hard" ? RUINS_HARD_PARTS : RUINS_MEDIUM_PARTS) : DIFFICULTY_CONFIG[difficulty].parts)) { const i = +pid.slice(5); if (B.parts[i]) at[spot] = B.parts[i].name; }
   return at;
 }
 export const spotOfPart = (partAt, name) => { for (const k in partAt || {}) if (k[0] !== "_" && partAt[k] === name) return k; return null; };
-const sentence = (partAt, i) => "The " + B.parts[i].name.toLowerCase() + (/plugs$/i.test(B.parts[i].name) ? " are " : " is ") + spotText(spotOfPart(partAt, B.parts[i].name)) + ".";
+const sentence = (partAt, i, map) => { const nm = map === "ruins" ? B.parts[i].boat.name : B.parts[i].name; return "The " + nm.toLowerCase() + (/(plugs|locks|planks)$/i.test(nm) ? " are " : " is ") + spotText(spotOfPart(partAt, B.parts[i].name), map) + "."; };
+// Lost Civilization, Medium: the same floating note in the Hidden cave as on the Whispering Forest. Until it is read every part shows "???" and none can be taken; it then shows where all eight lie.
+const RUINS_MEDIUM_NOTE = { id: "n-hidden-parts", cave: "hidden", position: "floating", revealParts: [0, 1, 2, 3, 4, 5, 6, 7], text: "A page, glowing faintly in the dark: \"I wrote down where every part of the boat lies. {parts} The buried library's lock code is written in the watchtower.\"" };
+const RUINS_HARD_NOTES = [
+  { id: "n-hidden-parts", cave: "hidden", position: "floating", revealParts: [0, 1, 2, 3], text: "A page, glowing faintly in the dark: \"The first four, as far as I remember them. {parts} The buried library's lock wants three numbers: one is carved in the dry riverbed, one is in the watchtower, and the last one is here in this cave.\"" },
+  { id: "n-sealed-parts", cave: "sealed", position: "floating", revealParts: [4, 5, 6, 7], text: "A page, glowing faintly in the dark: \"And the other four. {parts}\"" },
+];
+// Does this map + difficulty hide the parts until a floating note is read?
+export const gateFor = (map, difficulty) => isDifficulty(difficulty) && (map === "forest" ? !!DIFFICULTY_CONFIG[difficulty].gateHints : map === "ruins" && (difficulty === "medium" || difficulty === "hard"));
 
 // The notes this difficulty adds (the floating ones in the caves) and what it changes in the existing ones, ready for the game: { id: { part, text, hints, cave, floating } }. {parts} in a text is the list of
 // the parts the note explains; {where} / {d} are filled in when it is read.
+// Lost Civilization, Easy / Medium: the complete code is on ONE note (Easy: the dry riverbed, Medium: the watchtower); only Hard spreads it over three places.
+const RUINS_CODE_NOTES = {
+  easy: {
+    "n-riverbed": { text: "Carved in a dry river stone: \"The library lies buried in the sand. Its door wants a code.\"", hints: { 7: "The caulking kit is in the buried library. The code for its door is written in the watchtower." } },
+    "n-watchtower": { text: "Lookout's note: \"The library door code: {d}. The seat plank lies in the collapsed temple near the mesa. Something paces there at night.\"" },
+    "n-cave": { text: "Scratched on the wall: \"The can of pitch is in this cave. The deeper cave is under the mesa.\"" },
+  },
+  medium: {
+    "n-riverbed": { text: "Carved in a dry river stone: \"The library lies buried in the sand. Its door wants a code.\"", hints: { 7: "The caulking kit is in the buried library. The code for its door is written in the watchtower." } },
+    "n-watchtower": { text: "Lookout's note: \"The library door code: {d}. The seat plank lies in the collapsed temple near the mesa. Something paces there at night.\"" },
+    "n-cave": { text: "Scratched on the wall: \"The can of pitch is in this cave. The deeper cave is under the mesa.\"" },
+  },
+};
 export function notesFor(map, difficulty, partAt) {
+  if (map === "ruins" && (difficulty === "easy" || difficulty === "medium")) {
+    const out = {}; for (const id in RUINS_CODE_NOTES[difficulty]) out[id] = Object.assign({}, RUINS_CODE_NOTES[difficulty][id]);
+    if (difficulty === "easy") return out;
+    const base = notesForRuinsFloating(difficulty, partAt);
+    for (const id in out) base[id] = out[id];
+    return base;
+  }
+  if (map === "ruins" && difficulty === "hard") return notesForRuinsFloating(difficulty, partAt);
+  return notesForForest(map, difficulty, partAt);
+}
+function notesForRuinsFloating(difficulty, partAt) {
+  { // the areas of the Lost Civilization (shuffled by the server on Medium), its caves, then this game's layout on top
+    const at = {}; for (const a of Object.keys(B.zones.parts)) if (B.zones.maps.ruins[a]) at[a] = B.zones.parts[a];
+    for (const c in B.caves.parts) at[c] = B.caves.parts[c];
+    Object.assign(at, partAt || {});
+    const out = {};
+    for (const n of (difficulty === "hard" ? RUINS_HARD_NOTES : [RUINS_MEDIUM_NOTE])) {
+      const hints = {}; for (const i of n.revealParts) hints[i] = sentence(at, i, "ruins");
+      out[n.id] = { part: n.revealParts.slice(), text: n.text.replace("{parts}", n.revealParts.map((i) => sentence(at, i, "ruins")).join(" ")), hints, cave: n.cave, floating: true };
+    }
+    return out;
+  }
+}
+function notesForForest(map, difficulty, partAt) {
   if (map !== "forest" || !isDifficulty(difficulty)) return {};
   const cfg = DIFFICULTY_CONFIG[difficulty], out = {};
   for (const n of cfg.notes) {
@@ -121,8 +176,11 @@ export function notesFor(map, difficulty, partAt) {
 }
 export function configNoteIds() { const s = new Set(); for (const d of DIFFICULTIES) for (const n of DIFFICULTY_CONFIG[d].notes) s.add(n.id); return s; }
 // Where the code is: { mode: "single", location } (the complete code on one note) or { mode: "three" } (a digit on each of the three code notes, BALANCE.zones.text.codeSlots)
-export function codeFor(map, difficulty) { return map === "forest" && isDifficulty(difficulty) ? DIFFICULTY_CONFIG[difficulty].code : { mode: "three", location: null }; }
-const SINGLE_NOTE = { waterfall: "n-waterfall", tower: "n-tower", station: "n-station" };
+export function codeFor(map, difficulty) {
+  if (map === "ruins") return difficulty === "hard" ? { mode: "three", location: null } : { mode: "single", location: "watchtower" };
+  return map === "forest" && isDifficulty(difficulty) ? DIFFICULTY_CONFIG[difficulty].code : { mode: "three", location: null };
+}
+const SINGLE_NOTE = { waterfall: "n-waterfall", tower: "n-tower", station: "n-station", riverbed: "n-riverbed", watchtower: "n-watchtower" };
 export const singleCodeNote = (code) => SINGLE_NOTE[code.location] || "n-waterfall";
 export function difficultyOf(state) { return state && isDifficulty(state.difficulty) ? state.difficulty : DEFAULT_DIFFICULTY; } // a run saved before the modes existed is Hard
 export function configOf(state) { return DIFFICULTY_CONFIG[difficultyOf(state)]; }

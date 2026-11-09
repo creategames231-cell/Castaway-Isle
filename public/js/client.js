@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DEFAULT_DIFFICULTY, DIFFICULTIES, DIFFICULTY_CONFIG, blurbFor, isDifficulty, cavesFor, zombieSettingsFor, notesFor, codeFor, singleCodeNote, spotOfPart } from "/js/core/difficulty.js";
+import { DEFAULT_DIFFICULTY, DIFFICULTIES, DIFFICULTY_CONFIG, blurbFor, gateFor, isDifficulty, cavesFor, zombieSettingsFor, notesFor, codeFor, singleCodeNote, spotOfPart } from "/js/core/difficulty.js";
 import { GLTFLoader } from "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js";
 import { EffectComposer } from "https://unpkg.com/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js";
@@ -403,13 +403,17 @@ function sfxItemPickup() {
   setTimeout(() => playNoiseBurst({ duration: 0.09, filterType: "bandpass", freq: 2800, q: 0.8, gain: 0.22 }), 60); // rustle
   setTimeout(() => playNoiseBurst({ duration: 0.02, filterType: "highpass", freq: 5000, q: 1.5, gain: 0.3 }), 105); // closing click
 }
-function sfxHurt() { playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 700, q: 0.6, gain: 0.5 }); playTone({ freq: 180, type: "sawtooth", duration: 0.25, gain: 0.3, slideTo: 60 }); }
+function sfxHurt() { if (creatureHush()) return; playNoiseBurst({ duration: 0.22, filterType: "lowpass", freq: 700, q: 0.6, gain: 0.5 }); playTone({ freq: 180, type: "sawtooth", duration: 0.25, gain: 0.3, slideTo: 60 }); }
 function sfxBuild() { for (let i = 0; i < 4; i++) setTimeout(() => playNoiseBurst({ duration: 0.06, filterType: "bandpass", freq: 900, q: 3, gain: 0.35 }), i * 180); }
+// Once the end screen is up and the run was lost, nothing from the creatures is heard any more (they used to keep growling and biting behind the "Killed by a creature" screen)
+const creatureHush = () => !!(G.view && G.view.gameOver && !G.view.win);
 function sfxGrowl(intensity) {
+  if (creatureHush()) return;
   playNoiseBurst({ duration: 0.5, filterType: "lowpass", freq: 220 + Math.random() * 80, q: 0.5, gain: 0.18 * intensity, destination: creatureBus });
   playTone({ freq: 90 + Math.random() * 20, type: "sawtooth", duration: 0.5, gain: 0.12 * intensity, slideTo: 60, destination: creatureBus });
 }
-function sfxGrowlAt(c, intensity) { // growl panned to where the creature actually is
+function sfxGrowlAt(c, intensity) {
+  if (creatureHush()) return; // growl panned to where the creature actually is
   if (!actx || !player) return sfxGrowl(intensity);
   const dx = c.position.x - player.position.x, dz = c.position.z - player.position.z, d = Math.hypot(dx, dz) || 1;
   const rel = Math.atan2(dx * Math.cos(G.yaw) - dz * Math.sin(G.yaw), dx * Math.sin(G.yaw) + dz * Math.cos(G.yaw)); // 0 = ahead, +ve = right
@@ -722,6 +726,7 @@ const STRETCH_SECS = 2.2;
 // The mixer only rewrites a bone when its animated value changes, so a held idle pose is never reset for us: an extra rotation has to
 // be removed explicitly (unless the mixer has already overwritten the bone, which we detect by comparing quaternions).
 function setBoneOffset(bone, ox, oz) {
+  setBoneQ(bone, null); // the jump / pick-up / rowing pose is laid on top of this one (applyJumpPose, later in the frame): it comes off first, or this stretch offset is never taken off (the bone no longer matches) and adds up each time, twisting the body
   const u = bone.userData.off || (bone.userData.off = { x: 0, z: 0, q: new THREE.Quaternion() });
   if (u.x || u.z) {
     if (bone.quaternion.equals(u.q)) { bone.rotation.x -= u.x; bone.rotation.z -= u.z; }
@@ -842,7 +847,7 @@ function applyJumpPose(tpl, dt) {
   // angles in radians about the model's left-right axis: thighs swing forward (negative), knees bend so the heel goes back (positive), toes up (positive)
   // rowing (G.rowPose): seated, leaning back and forward with the stroke, the arms reaching for the catch and pulling in
   const rp = G.rowPose && G.rowPose.amt > 0.01 ? G.rowPose : null;
-  if (rp) { const cph = Math.cos(rp.phase); crouch += rp.amt * 1.0; lean += rp.amt * (0.18 + 0.2 * (0.5 - 0.5 * cph)); armsUp += rp.amt * (0.55 - 0.45 * cph); }
+  if (rp) { const cph = Math.cos(rp.phase); lean += 0.1 + 0.55 * (0.5 - 0.5 * cph) * (0.35 + 0.65 * rp.amt); armsUp += 0.5 + 0.55 * (0.5 - 0.5 * cph) * rp.amt; armsOut += 2.2 * Math.min(1, rp.amt * 2); } // (sitting is set below: hips on the thwart, thighs level, shins down; the hips are put on the seat by poseBoat)
   lean += 0.15 * cw;
   crouch = Math.min(crouch, 1.15); lean = Math.min(lean, 1); // a pick-up, a held weapon / hammer and a jump together must not add up to a deep hunch
   let thighL = 0.8 * crouch + 1.05 * tuck - 0.25 * reach;
@@ -853,7 +858,8 @@ function applyJumpPose(tpl, dt) {
   const stepL = cp ? cp.amt * Math.max(0, sn) : 0, stepR = cp ? cp.amt * Math.max(0, -sn) : 0;
   const reachL = cp ? cp.amt * (0.5 - 0.5 * sn) : 0, reachR = cp ? cp.amt * (0.5 + 0.5 * sn) : 0; // left arm reaches while the right leg steps
   if (cp) { thighL += 1.15 * stepL; thighR += 1.15 * stepR; kneeL += 1.35 * stepL; kneeR += 1.35 * stepR; lean += 0.3 * cp.amt; }
-  const ankle = (0.45 * crouch - 0.6 * point + 0.35 * tuck + 0.45 * reach + 0.25 * brace);
+  if (rp) { const brace = 0.12 * (0.5 - 0.5 * Math.cos(rp.phase)) * rp.amt; thighL = thighR = 1.35 - brace; kneeL = kneeR = 1.15 - brace * 2; } // sitting on the thwart, the feet braced against the boards in front
+  const ankle = (0.45 * crouch - 0.6 * point + 0.35 * tuck + 0.45 * reach + 0.25 * brace) + (rp ? 0.3 : 0);
   const pitch = (k, a, tw) => { // a: about the left-right axis, tw: a twist about the vertical (the hammer swing turns the shoulders)
     const b = jb[k]; if (!b) return; if (!a && !tw) { setBoneQ(b, null); return; }
     const q = boneAxisQ(_jqA, b, "x", a || 0); if (tw && b.userData.mAx.y) q.multiply(boneAxisQ(_jqB, b, "y", tw)); setBoneQ(b, q);
@@ -1098,7 +1104,7 @@ function createCreature(kind) {
     wrapper.userData.eyeMat = eyeMat; wrapper.userData.eyes = [eyeL, eyeR]; wrapper.userData.eyeRig = rig; wrapper.userData.eyeBase = sc;
   }
   const isStalker2 = k === "stalker";
-  wrapper.userData.kind = k;
+  wrapper.userData.kind = k; 
   wrapper.userData.speed = (2.6 + Math.random() * 1.0) * (isStalker2 ? 1.45 : 1);
   wrapper.userData.health = isStalker2 ? 8 : 4;
   wrapper.userData.visual = visual;
@@ -1800,7 +1806,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
 
   await stage("camps");
   { // the difficulty's notes and part layout (the Forest only; a run saved before the modes existed has neither and plays as it always did)
-    const made = !!(partAt && partAt._d), cn = made ? notesFor(mapId, G.difficulty, partAt) : {}, cm = {};
+    const made = !!(partAt && partAt._d), cn = made || mapId === "ruins" ? notesFor(mapId, G.difficulty, partAt) : {}, cm = {}; // (the Lost Civilization on Medium has the glowing Hidden-cave note too: it keeps its own part layout, so only the notes come from the difficulty)
     if (made) for (const k in partAt) if (/^cave[1-4]$/.test(k) && partAt[k]) cm[k] = partAt[k];
     G.cfgNotes = cn; setConfigNotes(cn); setCavePartMap(made ? cm : null);
     buildCaves(mapId, cavesFor(mapId, G.difficulty), cn); // the caves of this difficulty, far from the island
@@ -2600,7 +2606,7 @@ function sfxEmptyGun() { // dry "click-click"
 }
 function sfxMiss() { playTone({ freq: 520, type: "triangle", duration: 0.16, gain: 0.2, slideTo: 260 }); }
 function sfxHit() { playTone({ freq: 880, type: "square", duration: 0.07, gain: 0.2, slideTo: 1320 }); }
-function sfxFleshHit() { playNoiseBurst({ duration: 0.12, filterType: "lowpass", freq: 900, q: 0.7, gain: 0.4 }); playTone({ freq: 140, type: "sine", duration: 0.14, gain: 0.3, slideTo: 70 }); }
+function sfxFleshHit() { if (creatureHush()) return; playNoiseBurst({ duration: 0.12, filterType: "lowpass", freq: 900, q: 0.7, gain: 0.4 }); playTone({ freq: 140, type: "sine", duration: 0.14, gain: 0.3, slideTo: 70 }); }
 function sfxMelee() {
   playNoiseBurst({ duration: 0.1, filterType: "highpass", freq: 1200, q: 0.6, gain: 0.35 });
   playTone({ freq: 300, type: "sawtooth", duration: 0.12, gain: 0.2, slideTo: 150 });
@@ -2637,7 +2643,7 @@ function zsites() { // BALANCE.sealedCave.sites with this difficulty's zombie co
   const map = (G.view && G.view.map) || G.map || "forest", key = map + ":" + G.difficulty;
   if (zsitesKey === key && zsitesVal) return zsitesVal;
   const set = zombieSettingsFor(map, G.difficulty), cut = (list, m) => (m >= 1 ? list : list.slice(0, m <= 0 ? 0 : Math.max(1, Math.round(list.length * m))));
-  const out = {}; for (const k in B.sealedCave.sites) { const S = B.sealedCave.sites[k]; out[k] = Object.assign({}, S, { zombies: cut(S.zombies, set.outsideMult), inside: cut(S.inside || [], set.caveMult) }); }
+  const mine = (e) => !e.m || e.m === map, out = {}; for (const k in B.sealedCave.sites) { const S = B.sealedCave.sites[k]; out[k] = Object.assign({}, S, { zombies: cut(S.zombies.filter(mine), set.outsideMult), inside: cut((S.inside || []).filter(mine), set.caveMult) }); } // (entries marked m: "ruins" are the Lost Civilization's extra zombies)
   zsitesKey = key; return (zsitesVal = out);
 }
 const isRespawnId = (id) => typeof id === "string" && /^r[0-9]{1,5}$/.test(id);
@@ -3101,6 +3107,21 @@ function killZombie(z) {
   if (!isRespawnId(ud.id)) send({ type: "action", action: { type: "zombie_dead", id: ud.id } }); // (a zombie that came back is not part of the saved roster)
   registerKill(); sfxZombieDie(z);
 }
+// Zombies do not stand inside each other: each one is pushed away from any zombie closer than ZOMBIE_GAP (they used to all walk to the same spot and pile up in one line).
+const ZOMBIE_GAP = 1.15;
+function zombieSeparate(z, dt) {
+  const ud = z.userData, p = z.position; let pxs = 0, pzs = 0;
+  for (const o of zombies) {
+    if (o === z || o.userData.state === "dead" || o.userData.state === "emerge" || o.userData.inCave !== ud.inCave) continue;
+    const sx = p.x - o.position.x, sz = p.z - o.position.z, d2 = sx * sx + sz * sz; if (d2 >= ZOMBIE_GAP * ZOMBIE_GAP) continue;
+    if (d2 < 1e-4) { const a = Math.random() * 6.283; pxs += Math.cos(a); pzs += Math.sin(a); continue; } // exactly on top of each other: any direction
+    const d = Math.sqrt(d2), k = (ZOMBIE_GAP - d) / ZOMBIE_GAP; pxs += sx / d * k; pzs += sz / d * k;
+  }
+  const m = Math.hypot(pxs, pzs); if (m < 1e-3) return;
+  const step = Math.min(2.2 * dt, 0.12) * Math.min(1, m), ox = p.x, oz = p.z;
+  p.x += pxs / m * step; p.z += pzs / m * step;
+  if (ud.inCave) caveClamp(p, ox, oz); else { cliffClamp(p, ox, oz); hutCollide(p, 0.4); zoneCollide(p, ox, oz); if (islandHeight(p.x, p.z) < 0.3) { p.x = ox; p.z = oz; } }
+}
 function zombieStep(z, tx, tz, spd, dt) { // one step towards (tx, tz) under the same ground rules as the player: cliffs, huts, zone walls, the waterline, shelters
   const ud = z.userData, p = z.position, px = p.x, pz = p.z, dx = tx - px, dz = tz - pz, l = Math.hypot(dx, dz);
   if (l < 0.05) return 0;
@@ -3260,7 +3281,15 @@ function updateZombies(dt) {
     if (!inShelter) ud.shelterSince = 0;
     let moving = false, spd = 0;
     if (ud.state === "chase") {
-      if (dist > 1.5 && !ud.windupAt) { spd = ud.speed * mult; zombieStep(z, tg.x, tg.z, spd, dt); moving = true; }
+      if (dist > 1.5 && !ud.windupAt) {
+        spd = ud.speed * mult; let ax = tg.x, az = tg.z;
+        if (dist > 3.5) { // far away each zombie comes in from its own side (its own angle round the player), so they fan out and surround instead of marching in one line
+          if (ud.flank === undefined) ud.flank = Math.random() * 6.283;
+          const off = Math.min(7, (dist - 3) * 0.45); ax += Math.cos(ud.flank) * off; az += Math.sin(ud.flank) * off;
+        }
+        zombieStep(z, ax, az, spd, dt); moving = true;
+      }
+      zombieSeparate(z, dt);
       for (const spot of builtSpots) { const fx = z.position.x - spot.pos.x, fz = z.position.z - spot.pos.z, d = Math.hypot(fx, fz); if (d < SAFE_RADIUS && d > 1e-3) { z.position.x = spot.pos.x + fx / d * SAFE_RADIUS; z.position.z = spot.pos.z + fz / d * SAFE_RADIUS; } } // never into a shelter
       z.rotation.y += (wrapAngle(Math.atan2(dx, dz) - z.rotation.y)) * Math.min(1, dt * 7);
       tickZombieAttack(z, dist, inShelter, now, tg);
@@ -3279,6 +3308,7 @@ function updateZombies(dt) {
         if (!ud.dispersing && homeD > sc.giveUp * 0.6) ud.target = null; // drifted too far: next time pick a spot near home again
       }
     }
+    if (ud.state !== "chase") zombieSeparate(z, dt); // (wandering ones keep their distance too)
     z.position.y += (islandHeight(z.position.x, z.position.z) + 0.02 - z.position.y) * Math.min(1, dt * 12);
     animateZombie(z, dt, moving, spd, now); ud.netMoving = moving; ud.netSpd = spd;
     if (z.visible && !inCave && ud.state === "wander" && dLocal < 30 && now - ud.growlAt > 9000 + (ud.phase % 1) * 6000) { ud.growlAt = now; sfxZombieGrowlAt(z, 0.55); } // an occasional groan, never a constant one
@@ -3313,7 +3343,8 @@ function sfxCollapse() { // the rumble when the last rock goes: low noise and th
   playNoiseBurst({ duration: 2.0, filterType: "lowpass", freq: 240, q: 0.5, gain: 0.4 });
   for (let i = 0; i < 5; i++) setTimeout(() => playNoiseBurst({ duration: 0.3, filterType: "lowpass", freq: 380 - i * 30, q: 0.5, gain: 0.3 }), 150 + i * 230);
 }
-function sfxZombieGrowlFar(mouth) { // from deep inside the cave: a long growl, muffled by the rock
+function sfxZombieGrowlFar(mouth) {
+  if (creatureHush()) return; // from deep inside the cave: a long growl, muffled by the rock
   if (mouth) voiceAt(mouth.x, mouth.z, "growl", 1, 900);
 }
 let zombieSoundAt = 0;
@@ -3332,19 +3363,22 @@ function voiceAt(x, z, kind, vol, muffle) { // a zombie voice from a spot in the
   const b = panBus(x, z); if (!b) return;
   zombieVoice(actx, b.pn, sharedNoise(), kind, Math.min(1.3, vol * Math.max(0.08, 1 - b.d / 80)), actx.currentTime, muffle || 0);
 }
-function sfxZombieEmerge(z) { // a zombie coming out of the dark: a long, deep, snarling growl
+function sfxZombieEmerge(z) {
+  if (creatureHush()) return; // a zombie coming out of the dark: a long, deep, snarling growl
   const b = zombieBus(z); if (!b) return; zombieVoice(actx, b.pn, sharedNoise(), "growl", Math.min(1.3, b.vol * 1.2));
 }
 function sfxZombieGrowlAt(z, intensity, force) {
+  if (creatureHush()) return;
   const now = performance.now(); if (!force && now - zombieSoundAt < 1700) return; zombieSoundAt = now; // overlapping voices from a crowd would just be a mush: one at a time, with a breath between
   const b = zombieBus(z); if (!b) return; zombieVoice(actx, b.pn, sharedNoise(), "groan", Math.min(1.3, intensity * b.vol * 1.1));
 }
-function sfxZombieSnarl(z) { // the short, sharp snarl of a bite starting (the same voice, cut short)
+function sfxZombieSnarl(z) {
+  if (creatureHush()) return; // the short, sharp snarl of a bite starting (the same voice, cut short)
   const now = performance.now(); if (now - zombieSoundAt < 1100) return; zombieSoundAt = now;
   const b = zombieBus(z); if (b) zombieVoice(actx, b.pn, sharedNoise(), "snarl", Math.min(1.3, b.vol * 1.1));
 }
-function sfxZombieHurt(z) { const b = zombieBus(z); if (b) zombieVoice(actx, b.pn, sharedNoise(), "hurt", b.vol); }
-function sfxZombieDie(z) { const b = zombieBus(z); if (b) zombieVoice(actx, b.pn, sharedNoise(), "die", b.vol); }
+function sfxZombieHurt(z) { if (creatureHush()) return; const b = zombieBus(z); if (b) zombieVoice(actx, b.pn, sharedNoise(), "hurt", b.vol); }
+function sfxZombieDie(z) { if (creatureHush()) return; const b = zombieBus(z); if (b) zombieVoice(actx, b.pn, sharedNoise(), "die", b.vol); }
 // The zombies behind the stones: while a cave is still sealed you hear them from the outside (muffled by the rock): screams and growls from inside every few seconds when you
 // are near, and much more often, and louder, while you are breaking the stones (they know you are there).
 const caveCry = {};
@@ -4148,32 +4182,52 @@ shopEl.addEventListener("click", (e) => {
 const K = (s) => "<kbd>" + s + "</kbd>";
 const MODE_TIPS = { // short per-mode tips (max 2 lines each)
   easy: [
-    "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk.",
+    "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk: it keeps you safe from storms.",
     "<strong>2. Get a light.</strong> Dig up the torch or find the flashlight for the night.",
-    "<strong>3. Arm yourself.</strong> Craft a spear (" + K("V") + ") or find the flare gun. " + K("Q") + " reloads.",
+    "<strong>3. Arm yourself.</strong> Craft a spear (" + K("V") + ") or find the flare gun to kill creatures and zombies. " + K("Q") + " reloads.",
     "<strong>4. Collect the parts.</strong> Find all 8 parts and the fuel. Check the map and compass.",
-    "<strong>5. Watch the Warden.</strong> The 3rd part wakes it, so be ready first."
+    "<strong>5. Watch the Warden.</strong> The 3rd part wakes it, so be ready first.",
+    "<strong>6. Kill the Warden.</strong> Collect the <strong>Warden's Bane</strong> (lying at the foot of the radio tower). Only that blade hurts it."
   ],
   medium: [
-    "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk.",
-    "<strong>2. Get a light.</strong> Carry a torch or flashlight. You need it in the caves.",
+    "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk: it keeps you safe from storms.",
+    "<strong>2. Get a light.</strong> Carry a torch or flashlight for the caves. Collect a flare gun or spear to kill creatures and zombies.",
     "<strong>3. Find the cave note.</strong> The glowing note in the <strong>Hidden cave</strong> shows where all parts are.",
-    "<strong>4. Prepare for the caves.</strong> Take the Heavy Rock Breaker, flares and a medkit.",
-    "<strong>5. Watch the Warden.</strong> The 3rd part wakes it. The hidden Bane kills it."
+    "<strong>4. Prepare for the caves.</strong> Take the Heavy Rock Breaker from the <strong>lumber camp</strong> (by the stump), plus flares and a medkit.",
+    "<strong>5. Watch the Warden.</strong> The 3rd part wakes it. The hidden Bane kills it.",
+    "<strong>6. Kill the Warden.</strong> Collect the <strong>Warden's Bane</strong> (in the Hidden cave). Only that blade hurts it."
   ],
   hard: [
-    "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk.",
-    "<strong>2. Get a light and a weapon.</strong> Torch or flashlight, plus a spear, flare gun or shotgun.",
+    "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk: it keeps you safe from storms.",
+    "<strong>2. Get a light and a weapon.</strong> Torch or flashlight, plus a spear, flare gun or shotgun to kill creatures and zombies.",
     "<strong>3. Find both cave notes.</strong> <strong>Hidden cave</strong> = 4 parts, <strong>Sealed cave</strong> = the other 4.",
-    "<strong>4. Prepare for the caves.</strong> Rock Breaker, flares, blinding spray and a medkit.",
-    "<strong>5. Watch the Warden.</strong> The 3rd part wakes it. Only the hidden Bane kills it."
+    "<strong>4. Prepare for the caves.</strong> Heavy Rock Breaker (<strong>lumber camp</strong>, by the stump), flares, spray and a medkit.",
+    "<strong>5. Watch the Warden.</strong> The 3rd part wakes it. Only the hidden Bane kills it.",
+    "<strong>6. Kill the Warden.</strong> Collect the <strong>Warden's Bane</strong> (in the Hidden cave). Only that blade hurts it."
+  ],
+  ruinsMedium: [
+    "<strong>1. Shelter and light.</strong> Build a shelter (" + K("B") + ") to survive storms, and carry a torch or flashlight.",
+    "<strong>2. Take the Heavy Rock Breaker.</strong> It lies in the <strong>quarry</strong>. It opens the Hidden cave and the Sealed cave.",
+    "<strong>3. Find the cave note.</strong> The glowing note in the <strong>Hidden cave</strong> shows where all 8 parts are.",
+    "<strong>4. Arm yourself.</strong> Zombies come out when the cave opens. Collect a spear, flare gun or shotgun (" + K("Q") + " reloads) to kill them.",
+    "<strong>5. Build the boat.</strong> Put all 8 parts on the hull and sail to the other land.",
+    "<strong>6. Kill the Warden.</strong> Collect the <strong>Warden's Bane</strong> (in the Hidden cave). Only that blade hurts it."
+  ],
+  ruinsHard: [
+    "<strong>1. Shelter and light.</strong> Build a shelter (" + K("B") + ") to survive storms, and carry a torch or flashlight.",
+    "<strong>2. Take the Heavy Rock Breaker.</strong> It lies in the <strong>quarry</strong>. It opens the Hidden cave and the Sealed cave.",
+    "<strong>3. Find both cave notes.</strong> <strong>Hidden cave</strong> = 4 parts, <strong>Sealed cave</strong> = the other 4.",
+    "<strong>4. Prepare for the caves.</strong> Flares, blinding spray, a medkit and a weapon that kills zombies (" + K("Q") + " reloads).",
+    "<strong>5. Watch the Warden.</strong> The 3rd part wakes it. Only the hidden Bane kills it.",
+    "<strong>6. Kill the Warden.</strong> Collect the <strong>Warden's Bane</strong> (in the Hidden cave). Only that blade hurts it."
   ],
   ruins: [
-    "<strong>1. Shelter and light.</strong> Build a shelter (" + K("B") + ") and carry a torch or flashlight.",
-    "<strong>2. Arm yourself.</strong> Spear, flare gun or shotgun. " + K("Q") + " reloads.",
+    "<strong>1. Shelter and light.</strong> Build a shelter (" + K("B") + ") to survive storms, and carry a torch or flashlight.",
+    "<strong>2. Arm yourself.</strong> Collect a spear, flare gun or shotgun to kill creatures and zombies. " + K("Q") + " reloads.",
     "<strong>3. Read the notes.</strong> Quarry, Riverbed, Watchtower and Library notes show where parts are.",
-    "<strong>4. Library code.</strong> The note in the <strong>Hidden cave</strong> has its last number.",
-    "<strong>5. Build the boat.</strong> Put all 8 parts on the hull and sail to the other land."
+    "<strong>4. Open the Hidden cave.</strong> Take the Heavy Rock Breaker from the <strong>quarry</strong>. Its note has the last code number.",
+    "<strong>5. Build the boat.</strong> Put all 8 parts on the hull and sail to the other land.",
+    "<strong>6. Kill the Warden.</strong> Collect the <strong>Warden's Bane</strong> (in the Hidden cave). Only that blade hurts it."
   ]
 };
 var tipsEl = document.createElement("div");
@@ -4187,7 +4241,7 @@ function toggleTips(force) {
     if (G.mapOpen) toggleBigMap(false);
     if (document.exitPointerLock) document.exitPointerLock();
     const co = "<strong>Co-op:</strong> One of you guards, the other collects parts. If a teammate falls, press " + K("E") + " on them to carry them.";
-    const mode = G.map === "ruins" ? "ruins" : (G.difficulty === "hard" ? "hard" : G.difficulty === "medium" ? "medium" : "easy");
+    const mode = G.map === "ruins" ? (G.difficulty === "medium" ? "ruinsMedium" : G.difficulty === "hard" ? "ruinsHard" : "ruins") : (G.difficulty === "hard" ? "hard" : G.difficulty === "medium" ? "medium" : "easy");
     const listHtml = MODE_TIPS[mode].map((t) => "<li>" + t + "</li>").join("") + (pairOn() ? "<li>" + co + "</li>" : "");
     tipsEl.innerHTML = '<div class="tips-box"><h3>\u{1F4A1} Winning strategies</h3><ul>' + listHtml + '</ul><button data-close="1">Close</button></div>';
   }
@@ -4965,7 +5019,8 @@ function updateSky(dt) {
 
 // Environment audio: wind, crickets, leaf gusts, ruin creaks, cave echo / far-off creatures, and the shelter muffle. Called from updateAudio.
 const ENV = { gustT: 6, creakT: 12, creatureT: 15, dripT: 3, wasCave: null };
-function sfxDistantCreature() { // something big, far away in the dark (it gets the cave echo through the creature bus)
+function sfxDistantCreature() {
+  if (creatureHush()) return; // something big, far away in the dark (it gets the cave echo through the creature bus)
   const gn = B.audio.ambience.cave.gain;
   playTone({ freq: 66 + Math.random() * 24, type: "sawtooth", duration: 1.9, gain: gn * 0.3, slideTo: 40, destination: creatureBus });
   playNoiseBurst({ duration: 1.4, filterType: "lowpass", freq: 240, q: 0.5, gain: gn * 0.5, destination: creatureBus });
@@ -5052,7 +5107,7 @@ function partVagueHint(name) {
 }
 // Medium / Hard: a part is not on the land (not seen, not to be taken) until the floating note that tells where it lies has been picked up (the Hidden cave's note, and on Hard the Sealed cave's note for the other four)
 function partNoteGated(i) {
-  if (G.map !== "forest" || !isDifficulty(G.difficulty) || !DIFFICULTY_CONFIG[G.difficulty].gateHints) return false;
+  if (!gateFor(G.map, G.difficulty)) return false;
   const items = (G.view && G.view.items) || [], cfgN = G.cfgNotes || {};
   return !Object.keys(cfgN).some((id) => cfgN[id].floating && items.includes(id) && (cfgN[id].part || []).includes(i));
 }
@@ -5070,7 +5125,7 @@ function updatePartsPanel() {
   const items = v.items || [], found = v.foundArtifactIds || [], baseNotes = (B.zones.text.notes[G.map] || {}), cfgN = G.cfgNotes || {}, notes = {};
   for (const id in baseNotes) notes[id] = cfgN[id] ? Object.assign({}, baseNotes[id], cfgN[id]) : baseNotes[id]; for (const id in cfgN) if (!notes[id]) notes[id] = cfgN[id]; // (the difficulty's own notes, and what it changes in the old ones)
   const showAll = !!(G.map === "forest" && isDifficulty(G.difficulty) && DIFFICULTY_CONFIG[G.difficulty].showAllHints);
-  const gate = G.map === "forest" && isDifficulty(G.difficulty) && !!DIFFICULTY_CONFIG[G.difficulty].gateHints, gatedIds = gate ? Object.keys(cfgN).filter((id) => cfgN[id].floating && items.includes(id)).join(",") : ""; // Medium / Hard: a part is "???" until the floating note that explains it is picked up
+  const gate = gateFor(G.map, G.difficulty), gatedIds = gate ? Object.keys(cfgN).filter((id) => cfgN[id].floating && items.includes(id)).join(",") : ""; // Medium / Hard: a part is "???" until the floating note that explains it is picked up
   const collapsed = !isTouch && !!G.partsHidden;
   const key = (collapsed ? "folded|" : "") + (v.hasFuel ? "F|" : "") + hutsInfo().length + "|" + found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {}) + "|" + gatedIds + "|" + G.worldSeed + "|" + JSON.stringify(ZN.partAt || {}); // a new game (new seed / part layout) must redraw the hints
   if (key === partsPanelKey) { partsPanel.style.display = "block"; return; } // (position above is refreshed every call)
@@ -5086,13 +5141,15 @@ function updatePartsPanel() {
     if (!got && open) { if (showAll && partSpot(p.name)) hint = "This part is " + partWhere(p.name) + "."; else if (i < 3 || showAll) hint = partVagueHint(p.name) || (/^cave/.test(spotOfPart(ZN.partAt, p.name) || "") ? "" : (i < 3 ? p.hint : "")); for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i].replace("{where}", partWhere(p.name)); } }
     html += '<div style="opacity:' + (got ? 1 : 0.85) + '">' + (got ? '<span style="color:#7dff6b">\u2713</span> ' + partLabel(i) : '<span style="opacity:.6">\u25A1</span> ' + (hint ? partLabel(i) : "???")) + (hint ? '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">' + hint + "</div>" : "") + "</div>";
   });
-  { const fm = fuelMark(), fw = isBoatMap() ? "pitch" : "fuel can"; // where the fuel is: Easy a supply hut, Medium / Hard the Hidden cave
+  {
+    const fm = fuelMark(), fw = isBoatMap() ? "pitch" : "fuel can"; // where the fuel is: Easy a supply hut, Medium / Hard the Hidden cave
     if (fm) html += '<div style="margin-top:4px;opacity:.85"><span style="opacity:.6">□</span> ' + fw[0].toUpperCase() + fw.slice(1) + '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">The ' + fw + " is in " + fm.where + ": look for the red can marked on the map (M).</div></div>";
-    else if (v.hasFuel) html += '<div style="margin-top:4px"><span style="color:#7dff6b">✓</span> ' + fw[0].toUpperCase() + fw.slice(1) + "</div>"; }
+    else if (v.hasFuel) html += '<div style="margin-top:4px"><span style="color:#7dff6b">✓</span> ' + fw[0].toUpperCase() + fw.slice(1) + "</div>";
+  }
   { // the lock code: the digits you have found so far (a new random code every run)
     const nd = v.noteDigits || {}, cc = codeFor(G.map, G.difficulty);
     const shown = cc.mode === "single" ? (nd[singleCodeNote(cc)] ? String(nd[singleCodeNote(cc)].digit).split("").join(" ") : "? ? ?") : (B.zones.text.codeSlots[G.map] || []).map((id) => (nd[id] ? nd[id].digit : "?")).join(" ");
-    const where = G.map === "forest" && items.includes("n-hidden-parts") // the glowing cave note says where the code is: shown here as a hint
+    const where = G.map === "ruins" ? (cc.mode === "single" ? (G.difficulty === "easy" || items.includes("n-hidden-parts") ? "The code is written in the watchtower." : "") : items.includes("n-hidden-parts") ? "One number at the dry riverbed, one at the watchtower, one in the Hidden cave." : "") : G.map === "forest" && items.includes("n-hidden-parts") // the glowing cave note says where the code is: shown here as a hint
       ? (cc.mode === "single" ? (cc.location === "tower" ? "The code is in the radio log at the radio tower." : "The code is at the " + cc.location + ".") : "One digit at the waterfall, one in the radio log at the radio tower, one in the Hidden cave.") : "";
     html += '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15)">LOCK CODE <b style="letter-spacing:.15em;color:#ffd24a">' + shown + "</b>" + (where ? '<div style="margin:2px 0 0;font-size:11px;opacity:.7">' + where + "</div>" : "") + "</div>";
   }
@@ -6109,6 +6166,7 @@ function updateSail(dt, br) {
   let fwd = k["w"] || k["arrowup"], back = k["s"] || k["arrowdown"], steer = (k["d"] || k["arrowright"] ? 1 : 0) - (k["a"] || k["arrowleft"] ? 1 : 0);
   if (isTouch) { if (-joystickVec.y > 0.3) fwd = true; if (-joystickVec.y < -0.3) back = true; if (Math.abs(joystickVec.x) > 0.2) steer = Math.sign(joystickVec.x); }
   const waiting = driveWaiting(); if (waiting) { fwd = false; back = false; steer = 0; } // co-op: the boat waits on the beach for the friend
+  if (!waiting && crowd.on && performance.now() - crowd.t0 < CINE_HOLD_MS + CINE_SWEEP_MS * 0.6) { fwd = true; back = false; steer = 0; } // the cinematic: the boat rows itself straight out to sea while the camera shows the horde on the shore
   const toTip = Math.hypot(br.pierTip.x - DRV.x, br.pierTip.z - DRV.z);
   const launching = DRV.launchT < S.launchSecs;
   const arriving = !DRV.done && !launching && toTip < 16; // close to the pier: you ship the oars and glide in
@@ -6162,6 +6220,8 @@ function swingOars() { // the oars at the stroke DRV.row / DRV.rowAmt (the passe
   if (U && U.oarL) { U.oarL.rotation.set(0, th, al); U.oarR.rotation.set(0, -th, -al); }
 }
 // The boat on the water, the oars' foam and the chase camera for the current DRV (the rower's own numbers, or the rower's numbers as the passenger gets them). driver: false = the passenger on the stern thwart.
+const _seatV = new THREE.Vector3();
+const CINE_HOLD_MS = 5500, CINE_SWEEP_MS = 2800; // the escape cinematic: how long the camera stays on the crowd, then how long it takes to swing round to the boat (the boat rows itself away meanwhile)
 function poseBoat(dt, br, launching, toTip, driver) {
   const S = B.vehicle.sea, V = S, boat = boatSpot.boat, U = boat.userData.car, tNow = performance.now() / 1000;
   const sink = -0.73, bob = Math.sin(tNow * 1.5) * 0.06 + Math.sin(tNow * 2.6 + 1) * 0.03;
@@ -6180,20 +6240,29 @@ function poseBoat(dt, br, launching, toTip, driver) {
   // you: sitting on the middle seat, facing the stern, pulling the oars
   if (player && U && U.seat) {
     const sx = 0, sz = driver ? U.seat.z + 0.02 : -1.1, c = Math.cos(DRV.h), s = Math.sin(DRV.h);
-    player.position.set(DRV.x + sx * c + sz * s, y + 0.5, DRV.z - sx * s + sz * c);
+    player.position.set(DRV.x + sx * c + sz * s, y + 0.3, DRV.z - sx * s + sz * c);
     player.rotation.set(0, driver ? DRV.h + Math.PI : DRV.h, 0); // (the rower faces the stern, the passenger faces the bow)
     G.rowPose.phase = DRV.row; G.rowPose.amt = driver ? DRV.rowAmt * 0.8 + 0.2 : 0.2;
     const curTpl = characterTemplates[attachedCharacterKey];
     if (playerMixer && curTpl && curTpl.acts) { setLocomotion(curTpl, "idle", 0); playerMixer.update(dt); updateLocomotionFx(curTpl, dt); applyJumpPose(curTpl, dt); }
     else if (playerMixer) playerMixer.update(dt);
+    if (curTpl) { // sit exactly on the thwart whatever the body's size: the hips (the pelvis bone) are put on the seat plank, the feet follow from the sitting pose
+      const hips = curTpl.hipsBone || (curTpl.hipsBone = (() => { let f = null; curTpl.scene.traverse((o) => { if (!f && /Hips$/.test(o.name)) f = o; }); return f; })());
+      if (hips) { player.updateMatrixWorld(true); hips.getWorldPosition(_seatV); player.position.y += boat.position.y + U.seat.y + 0.04 - _seatV.y; }
+    }
   }
   DRV.wake -= dt; if (DRV.wake <= 0 && Math.abs(DRV.v) > 1.0) { DRV.wake = 0.12; burst(DRV.x - fx_ * 2.9, -0.3, DRV.z - fz_ * 2.9, 0xdff6ff, 1); if (DRV.v > 4.5) burst(DRV.x + fx_ * 2.9, -0.3, DRV.z + fz_ * 2.9, 0xffffff, 1); } // the wake and a little bow spray
-  if (!launching && !crowd.on) spawnEscapeCrowd(br); // the boat is on the water: the crowd gathers on the beach behind it
-  { // the chase camera; for the first seconds at sea it swings round in front of the boat to show the crowd on the shore, then it comes back
-    const ms = performance.now() - crowd.t0, k = crowd.on ? easeK(THREE.MathUtils.clamp((ms - 500) / 1500, 0, 1)) * (1 - easeK(THREE.MathUtils.clamp((ms - 9000) / 2200, 0, 1))) : 0, L = THREE.MathUtils.lerp;
+  if (!crowd.on && !G.driveWait) spawnEscapeCrowd(br); // the moment the boat sets off (not while it waits for the friend) every zombie, creature and the Warden crowd the beach behind it
+  { // the cinematic: first the camera shows the whole horde on the shore (a slow push in, then up to the Warden at the back), then it sweeps round to the rower and follows the boat out to sea
+    const ms = performance.now() - crowd.t0, L = THREE.MathUtils.lerp;
+    const a = crowd.on ? 1 - easeK(THREE.MathUtils.clamp((ms - CINE_HOLD_MS) / CINE_SWEEP_MS, 0, 1)) : 0; // a = 1: the crowd shot, 0: the chase camera
     const cx = DRV.x - fx_ * 9.5, cy = y + 4.0 + Math.sin(tNow * 1.1) * 0.05, cz = DRV.z - fz_ * 9.5, lx = DRV.x + fx_ * 6, ly = y + 1.2, lz = DRV.z + fz_ * 6;
-    if (k > 0) { camera.position.set(L(cx, DRV.x + fx_ * 10, k), L(cy, y + 3.4, k), L(cz, DRV.z + fz_ * 10, k)); camera.lookAt(L(lx, crowd.cx, k), L(ly, 2.6, k), L(lz, crowd.cz, k)); }
-    else { camera.position.set(cx, cy, cz); camera.lookAt(lx, ly, lz); }
+    if (a > 0) {
+      const push = easeK(THREE.MathUtils.clamp(ms / CINE_HOLD_MS, 0, 1)), look = easeK(THREE.MathUtils.clamp((ms - 1600) / 2600, 0, 1)); // push: the dolly towards the crowd; look: from the front rows up to the Warden
+      const ax = L(crowd.camA.x, crowd.camB.x, push), ay = L(crowd.camA.y, crowd.camB.y, push), az = L(crowd.camA.z, crowd.camB.z, push);
+      const tx = L(crowd.cx, crowd.wx, look), ty = L(crowd.cy, crowd.wy, look), tz = L(crowd.cz, crowd.wz, look);
+      camera.position.set(L(cx, ax, a), L(cy, ay, a), L(cz, az, a)); camera.lookAt(L(lx, tx, a), L(ly, ty, a), L(lz, tz, a));
+    } else { camera.position.set(cx, cy, cz); camera.lookAt(lx, ly, lz); }
   }
   updateEscapeCrowd(dt, boat.position);
   camera.rotateZ(Math.sin(tNow * 0.9) * 0.01 + DRV.rollK * 0.4); // a slight sway with the swell
@@ -6371,15 +6440,15 @@ function breakBarrier(br) { // the car hits the barrier fast enough: every block
 // ── The crowd that watches the car leave ─────────────────────────────────────────────────────────────────────────
 // The moment the barrier is down every zombie, creature and the Hollow Warden stand on the road behind the car, turned towards it, growling; the camera swings in front of the car to show them. It is laid out from fixed numbers
 // (no dice), so both players in a co-op game see the same crowd in the same places. They are only shown: nothing here hunts, bites or counts.
-var crowd = { list: [], on: false, t0: 0, nextGrowl: 0, cx: 0, cz: 0, far: 1e9 };
+var crowd = { list: [], on: false, t0: 0, nextGrowl: 0, cx: 0, cz: 0, cy: 1, wx: 0, wy: 3, wz: 0, camA: { x: 0, y: 2, z: 0 }, camB: { x: 0, y: 2, z: 0 }, far: 1e9 };
 function easeK(u) { return u * u * (3 - 2 * u); }
 function clearEscapeCrowd() { if (!crowd) return; for (const m of crowd.list) if (m.obj.parent) m.obj.parent.remove(m.obj); crowd.list.length = 0; crowd.on = false; }
 function spawnEscapeCrowd(br) {
   if (crowd.on) return;
-  const sea = !!br.sea, d = br.dir, rx = -d.z, rz = d.x, half = sea ? 9 : B.vehicle.bridgeWidth / 2 - 1.4, s0 = sea ? 4 : br.wallS, at = (s, lat) => ({ x: br.start.x + d.x * s + rx * lat, z: br.start.z + d.z * s + rz * lat });
+  const sea = !!br.sea, d = br.dir, rx = -d.z, rz = d.x, half = sea ? 9 : B.vehicle.bridgeWidth / 2 - 1.4, s0 = sea ? 0 : br.wallS, at = (s, lat) => ({ x: br.start.x + d.x * s + rx * lat, z: br.start.z + d.z * s + rz * lat });
   crowd.on = true; crowd.t0 = performance.now(); crowd.nextGrowl = crowd.t0 + 600;
   crowd.far = sea ? 140 : 1e9; // (the boat: the growls fade out once it is far from the shore)
-  const kinds = ["walker", "stalker", "runner", "brute", "heavy", "stalker", "walker", "runner"], N = PHONE ? 9 : 15, ROAD_Y = 0.47;
+  const kinds = ["walker", "stalker", "runner", "brute", "heavy", "stalker", "walker", "runner"], N = PHONE ? 10 : sea ? 25 : 15, ROAD_Y = 0.47, rows = Math.ceil(N / 5); // (the boat's beach is wide: five rows of them, zombies and creatures)
   const gy = (x, z) => (sea ? Math.max(islandHeight(x, z), boatSpot.pos.y - 0.3) : ROAD_Y); // the road is flat; on the beach the crowd stands on the ground
   for (let i = 0; i < N; i++) {
     const row = Math.floor(i / 5), col = i % 5, kind = kinds[i % kinds.length], isC = kind === "stalker" || kind === "brute";
@@ -6389,10 +6458,15 @@ function spawnEscapeCrowd(br) {
     else { o = createZombie(kind, "esc" + i); type = "z"; if (o.userData.bar) o.userData.bar.sprite.visible = false; o.userData.phase = i * 0.9; }
     o.position.set(p.x, py + 0.02, p.z); scene.add(o); crowd.list.push({ obj: o, type });
   }
-  const wm = wardenWatcherModel(), wp = at(s0 - 17, 0), wy = gy(wp.x, wp.z); // the Hollow Warden stands behind them all, head and shoulders above the rest
+  const wm = wardenWatcherModel(), wp = at(s0 - 8 - rows * 3.6, 0), wy = gy(wp.x, wp.z); // the Hollow Warden stands behind them all, head and shoulders above the rest
   if (wm) { wm.position.set(wp.x, wy, wp.z); scene.add(wm); crowd.list.push({ obj: wm, type: "w" }); }
   else { const o = createCreature("brute"); o.scale.setScalar(2.2); o.position.set(wp.x, wy, wp.z); o.userData.baseY = wy; scene.add(o); crowd.list.push({ obj: o, type: "c" }); }
   const mid = at(s0 - 10, 0); crowd.cx = mid.x; crowd.cz = mid.z;
+  { // the cinematic shots (the boat's escape): the camera stands on the water side of the crowd, a little to the side and low, and pushes in; it looks at the front rows, then up at the Warden at the back
+    const ay0 = gy(mid.x, mid.z), c0 = at(s0 + 14, 9), c1 = at(s0 + 6, 5);
+    crowd.cy = ay0 + 0.8; crowd.wx = wp.x; crowd.wy = wy + 2.4; crowd.wz = wp.z;
+    crowd.camA = { x: c0.x, y: Math.max(gy(c0.x, c0.z), boatSpot.pos.y - 0.3) + 1.9, z: c0.z }; crowd.camB = { x: c1.x, y: Math.max(gy(c1.x, c1.z), boatSpot.pos.y - 0.3) + 1.3, z: c1.z };
+  }
   sfxEscapeGrowls(300); // the first chorus
 }
 function updateEscapeCrowd(dt, carPos) { // everyone turned to the car, standing (the zombies reach out for it), the creatures breathing, and a growl every so often
@@ -6904,7 +6978,7 @@ function setHowToMode(map, diff) {
   const keys = map === "ruins" ? ["ruins", "ruins-" + diff] : [diff];
   document.querySelectorAll("#howtoBody > section[data-modes]").forEach((el) => el.classList.toggle("hidden", !el.dataset.modes.split(" ").some((m) => keys.includes(m))));
   document.querySelectorAll("#howtoTabs .howto-tab").forEach((t) => { t.classList.toggle("on", t.dataset.mode === diff); const sm = t.querySelector("small"); if (sm) sm.textContent = map === "ruins" ? "Ruins" : "Forest"; });
-  const ul = document.querySelector("#howtoStrategies ul"); if (ul) ul.innerHTML = MODE_TIPS[map === "ruins" ? "ruins" : diff].map((t) => "<li>" + t + "</li>").join("");
+  const ul = document.querySelector("#howtoStrategies ul"); if (ul) ul.innerHTML = MODE_TIPS[map === "ruins" ? (diff === "medium" ? "ruinsMedium" : diff === "hard" ? "ruinsHard" : "ruins") : diff].map((t) => "<li>" + t + "</li>").join("");
 }
 let howToFromPick = false; // main menu: How to Play > pick the island > pick Easy / Medium / Hard. Pause menu: straight to the mode you are playing.
 function openHowTo(inGame, map) {
@@ -7083,7 +7157,7 @@ async function warmUp() {
   try { for (const k of footsteps.warmKeys()) { footsteps.warmOne(k); await yieldUi(); } } catch { /* no audio yet: they render on first use */ }
   try { if (!bigTerrain) buildBigTerrain(); } catch { /* drawn on first use instead */ } // the big map's ground (half a second of work) is drawn now, not when M is first pressed
   await yieldUi();
-  if (G.map === "forest") await Promise.race([preloadZombieModels(), new Promise((r) => setTimeout(r, 6000))]); // the sealed cave's zombie bodies (a slow connection: they simply load later)
+  if (G.map === "forest" || (G.map === "ruins" && (G.difficulty === "medium" || G.difficulty === "hard"))) await Promise.race([preloadZombieModels(), new Promise((r) => setTimeout(r, 6000))]); // the sealed cave's zombie bodies (a slow connection: they simply load later)
   const hidden = [];
   scene.traverse((o) => { if (!o.visible && !o.isLight) hidden.push(o); });
   for (const o of hidden) o.visible = true; // three only prepares what is visible

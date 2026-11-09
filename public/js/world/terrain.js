@@ -3121,7 +3121,7 @@ export function zoneClearPoints() { // points the grass / shrub passes keep away
 }
 // each area gets its own ground colour around it, so the places do not all look alike from a distance
 const TINT = { sealed: [0x3b4a34, 16], shipwreck: [0xd8c58e, 26], camp: [0x7a5c3a, 18], wreckage: [0x453d36, 16], settlement: [0x8a7050, 22], circle: [0x6d7868, 18], hidden: [0x34503a, 16], lumber: [0x6b5636, 16], station: [0x55604a, 14], cabin: [0x5a4a30, 13], swamp: [0x2b3626, 22], waterfall: [0x4a5a50, 14], tower: [0x7a7060, 12] }; // [colour, radius in metres]
-const TINT_DESERT = { shipwreck: [0xe8d6a0, 26], camp: [0xa8845a, 18], wreckage: [0x5a4a3a, 16], settlement: [0xb8946a, 22], hidden: [0x8a6a3e, 16], temple: [0xb89a68, 18], library: [0xc8a870, 16], quarry: [0x8a7a68, 20], watchtower: [0xa89060, 12], riverbed: [0xb0905c, 16], caravan: [0xa07a4a, 14] };
+const TINT_DESERT = { sealed: [0x8a7458, 16], shipwreck: [0xe8d6a0, 26], camp: [0xa8845a, 18], wreckage: [0x5a4a3a, 16], settlement: [0xb8946a, 22], hidden: [0x8a6a3e, 16], temple: [0xb89a68, 18], library: [0xc8a870, 16], quarry: [0x8a7a68, 20], watchtower: [0xa89060, 12], riverbed: [0xb0905c, 16], caravan: [0xa07a4a, 14] };
 export function zoneTintAt(x, z, out) { // returns the blend weight (0 = none) and sets out (a THREE.Color) to the tint
   if (!ZN.active) return 0;
   let best = 0;
@@ -3140,7 +3140,7 @@ export function partSpot(partName) { // world position for a vehicle part that l
 }
 export function partWhere(partName) { // "in the abandoned expedition camp": where a part is this game, for the notes
   const P = partsHere();
-  for (const k in P) if (P[k] === partName && (ZN.anchors[k] || /^cave[1-4]$/.test(k))) return Z.text.partWhere[k] || spotText(k);
+  for (const k in P) if (P[k] === partName && (ZN.anchors[k] || /^cave[1-4]$/.test(k))) return ZN.map === "ruins" ? spotText(k, "ruins") : (Z.text.partWhere[k] || spotText(k));
   return "somewhere out in the wild";
 }
 
@@ -3182,6 +3182,8 @@ function palette(mapId) {
     ? { wood: 0xb59a72, woodDark: 0x8a7350, cloth: 0xcdbf98, cloth2: 0xa99a6e, stone: 0xb9a077, stoneDark: 0x8c7650, adobe: 0xcfae78, rust: 0x8a4b2a, moss: 0xa8995e, rock: 0xa8825a }
     : { wood: 0x6b4a2b, woodDark: 0x4a331d, cloth: 0x6e7550, cloth2: 0xb0a27a, stone: 0xa3a59d, stoneDark: 0x80827c, adobe: 0x7a6244, rust: 0x80452a, moss: 0x5f8a3f, rock: 0x85888a };
 }
+// Props are modelled flat at the height of the spot, but a place whose ground is cut or uneven (the dry riverbed's channel) needs each prop on the ground under it, or it hangs in the air.
+function groundSnap(g, s) { g.updateMatrixWorld(true); const v = new TLZ.THREE.Vector3(); for (const c of g.children) { c.getWorldPosition(v); c.position.y += TLZ.islandHeight(v.x, v.z) - s.h; } g.updateMatrixWorld(true); }
 function placeGroup(g, s) { g.position.set(s.x, s.h, s.z); g.rotation.y = s.yaw; g.updateMatrixWorld(true); TLZ.scene.add(g); TLZ.decor.push(g); ZN.groups.push(g); }
 
 // the wreck on the beach: ribs of a hull, a snapped mast and sail, barrels, crates, and the crate with the flashlight
@@ -3532,29 +3534,37 @@ function buildLibrary(K, P, s) { // buried library: a sandstone facade half in t
   box(g, W + 0.6, 0.35, D + 0.6, sd, 0, H + 0.17, 0);
   for (const x of [-2, 0, 2]) { box(g, 0.5, 2.4, 1.6, wood, x, 1.2, -1.4); for (const y of [0.6, 1.2, 1.8]) box(g, 0.45, 0.06, 1.4, K.mat(0x8a6a40, 1), x, y, -1.4); } // shelves
   const dune0 = g.children.length;
-  for (let i = 0; i < 6; i++) rock(g, 1.2 + R() * 1.4, sand, (R() - 0.5) * 11, 0.2, (R() - 0.5) * 10, 1.8, 0.6, 1.5, R() * 6);                                     // the dunes burying it
+  for (let i = 0; i < 6; i++) { let dx, dz; do { dx = (R() - 0.5) * 11; dz = (R() - 0.5) * 10; } while (dz > 0 && Math.abs(dx) < 6.5); rock(g, 1.2 + R() * 1.4, sand, dx, 0.2, dz, 1.8, 0.6, 1.5, R() * 6); } // the dunes burying it (never in front of the door: the way in and out stays clear)
   const dunes = g.children.slice(dune0, dune0 + 6);
   const slab = new THREE.Group(); g.add(slab); box(slab, 1.6, H - 0.7, 0.3, sd, 0, (H - 0.7) / 2, D / 2); for (let i = 0; i < 3; i++) box(slab, 0.28, 0.28, 0.04, rune, -0.5 + i * 0.5, 1.4, D / 2 + 0.17);
   box(g, 0.6, 1.0, 0.5, sd, -1.4, 0.5, 1.8); box(g, 0.5, 0.05, 0.4, wood, -1.4, 1.02, 1.8, 0.3, 0, 0);                                                          // lectern with a page
+  const kpKey = K.basic(0x59f0d0, { transparent: true, opacity: 0.95 }); // the keypad: a stone post beside the door with a panel of glowing keys (you see what you enter the code into)
+  { const kp = new THREE.Group(); box(kp, 0.7, 1.3, 0.45, sd, 0, 0.65, 0); box(kp, 0.55, 0.5, 0.06, K.mat(0x1d1a16, 0.6), 0, 1.0, 0.24);
+    for (let r = 0; r < 3; r++) for (let c2 = 0; c2 < 3; c2++) box(kp, 0.1, 0.1, 0.04, kpKey, -0.16 + c2 * 0.16, 0.86 + r * 0.14, 0.28);
+    kp.position.set(2.0, 0, D / 2 + 0.5); g.add(kp); }
   placeGroup(g, s);
   indoor(s, W - t, D - t, g.children.filter((o) => o.position.y > H + 0.05), dunes);
   for (const [x, z, w, d] of [[0, -D / 2, W, t], [-W / 2, 0, t, D], [W / 2, 0, t, D], [-(W + 1.6) / 4, D / 2, (W - 1.6) / 2, t], [(W + 1.6) / 4, D / 2, (W - 1.6) / 2, t]]) solidAt(s, x, z, w, d);
   solidAt(s, 0, D / 2, 1.6, t, () => !hasItem("solved-library"));
   ZN.anims.push(() => { slab.visible = !hasItem("solved-library"); });
   anchor("library", s, 1.0, -1.6, 0.9);
-  keypad(s, "library", 2.0, D / 2 + 0.9, 1.1);
+  ZN.anims.push(() => { kpKey.color.setHex(hasItem("solved-library") ? 0x59ff7a : 0x59f0d0); });
+  keypad(s, "library", 2.0, D / 2 + 1.3, 1.1);
   noteEntry(s, -1.4, 1.8, 1.1, "n-library");
 }
 function buildQuarry(K, P, s) { // quarry pit: cut stone blocks, a crane, carts; a foreman's note and a supply crate at the bottom
   const { THREE, box, cyl, rock } = K, g = new THREE.Group(), R = mkRand(115), st = K.mat(0xb09a76, 1), sd = K.mat(0x8c7a5c, 1), wood = K.mat(P.wood, 0.9), dk = K.mat(P.woodDark, 0.95);
-  for (let i = 0; i < 9; i++) box(g, 1.6 + R() * 1.4, 1 + R() * 0.8, 1.2 + R(), i % 2 ? st : sd, (R() - 0.5) * 10, 0.6, (R() - 0.5) * 10, 0, R() * 3, 0);
+  const blocks = []; // the cut stone blocks stand in a ring round the pit, low (below eye height), never over the note / crate / cart / tool in the middle, and you cannot walk into them (you used to get lost inside them)
+  for (let i = 0; i < 9; i++) { const ang = (i / 9) * Math.PI * 2 + R() * 0.4, rad = 7 + R() * 2.5, bx = Math.cos(ang) * rad, bz = Math.sin(ang) * rad, bw = 1.6 + R() * 1.2, bh = 0.7 + R() * 0.5, bd = 1.2 + R() * 0.9; box(g, bw, bh, bd, i % 2 ? st : sd, bx, bh / 2, bz, 0, 0, 0); blocks.push([bx, bz, bw, bd]); }
   for (const [x, z] of [[-2.6, -2], [2.6, -2]]) cyl(g, 0.12, 0.16, 7, dk, x, 3.5, z, 0, 0, x * 0.03, 6); box(g, 6, 0.2, 0.2, dk, 0, 6.9, -2); cyl(g, 0.03, 0.03, 4, K.mat(0x6b5a45, 1), 0, 4.8, -2, 0, 0, 0, 5); box(g, 0.8, 0.8, 0.8, st, 0, 2.6, -2); // crane with a hanging block
   box(g, 1.6, 0.6, 0.9, wood, 4, 0.7, 3); for (const x of [3.4, 4.6]) cyl(g, 0.3, 0.3, 0.1, dk, x, 0.3, 3.5, Math.PI / 2, 0, 0, 10);                                                   // cart
-  for (let i = 0; i < 8; i++) rock(g, 0.3 + R() * 0.5, sd, (R() - 0.5) * 12, 0.25, (R() - 0.5) * 12, 1, 0.8, 1, R() * 6);
+  for (let i = 0; i < 8; i++) { const ang = R() * Math.PI * 2, rad = 6.5 + R() * 4.5; rock(g, 0.3 + R() * 0.5, sd, Math.cos(ang) * rad, 0.25, Math.sin(ang) * rad, 1, 0.8, 1, R() * 6); } // (rocks only out at the rim)
   box(g, 0.9, 0.7, 0.8, wood, -3.6, 0.35, 3.2, 0, 0.4, 0);
   placeGroup(g, s);
   for (const x of [-2.6, 2.6]) solidAt(s, x, -2, 0.5, 0.5); // the crane's legs
+  for (const [bx, bz, bw, bd] of blocks) solidAt(s, bx, bz, bw, bd);
   noteEntry(s, -3.6, 2.4, 0.9, "n-quarry"); crateEntry(s, -3.6, 3.2, 0.7, "loc-quarry");
+  if (ruinsMediumSealed()) { breakerItem(K, s, 0.4, 3.4, 0); if (TLZ.G.seats && TLZ.G.seats.length > 1 && !TLZ.G.spectator) breakerItem(K, s, 1.8, 4.6, 1); } // Medium: the Heavy Rock Breaker for the sealed Hidden cave (a second one for the second player)
 }
 function buildWatchtower(K, P, s) { // ancient watchtower: climb to the lookout to see every place on the island; a note at its foot
   const { THREE, box } = K, g = new THREE.Group(), st = K.mat(P.stone, 1), sd = K.mat(P.stoneDark, 1);
@@ -3584,7 +3594,7 @@ function buildRiverbed(K, P, s) { // dry riverbed: cracked mud, bones, a strande
   box(g, 3.2, 0.4, 1.1, wood, -2, 0.35, -1.5, 0.15, 0.6, 0.2); box(g, 3.0, 0.05, 0.9, K.mat(0x4a3b2a, 1), -2, 0.52, -1.5, 0.15, 0.6, 0.2); // stranded rowing boat
   for (let i = 0; i < 8; i++) rock(g, 0.2 + R() * 0.4, st, (R() - 0.5) * 9, 0.2, (R() - 0.5) * 9, 1, 0.7, 1, R() * 6);
   rock(g, 0.9, st, 2.4, 0.35, 1.2, 1.5, 0.5, 1.2); // the flat stone with the note
-  placeGroup(g, s);
+  placeGroup(g, s); groundSnap(g, s); // (the channel is cut into the ground: bones, boat and rocks lay in the air above it)
   noteEntry(s, 2.4, 1.9, 0.8, "n-riverbed");
   entryAt(s, -0.6, 2.4, 0.2, LT.dryLabel, () => { if (((TLZ.G.view && TLZ.G.view.hutsLooted) || []).includes("loc-riverbed")) { TLZ.pushToast(LT.crateEmpty, true); return false; } if (TLZ.lootGate({ type: "hut_supplies", id: "loc-riverbed" })) return false; TLZ.send({ type: "action", action: { type: "hut_supplies", id: "loc-riverbed" } }); TLZ.pushToast(LT.dugUp, true); TLZ.playTone({ freq: 300, type: "triangle", duration: 0.3, gain: 0.22, slideTo: 560 }); });
 }
@@ -3615,10 +3625,13 @@ function lumpyBoulder(THREE) {
   geo.computeVertexNormals(); return geo;
 }
 const scText = () => BALANCE.sealedCave.text;
+const ruinsMediumSealed = () => ZN.map === "ruins" && !!TLZ.G && (TLZ.G.difficulty === "medium" || TLZ.G.difficulty === "hard"); // Lost Civilization, Medium and Hard: the Hidden cave is sealed with boulders too (the Heavy Rock Breaker lies in the quarry)
+const noToolText = () => (ZN.map === "ruins" ? scText().noTool.replace("The old lumber camp might have a tool.", "The old quarry might have a tool.") : scText().noTool);
 function sealedWorld(site, lx, ly, lz) { const s = site.info.s, p = worldAt(s, lx, lz); return { x: p.x, y: s.h + ly, z: p.z }; }
 // ── the cave mound (the look of all three cave entrances, after public/assets/caves.jpg) ───────────────────────────
 // A grassy, moss-covered hill of old rock with a dark arch cut into the front, ferns and hanging vines, and a muddy track with puddles
 // leading up to it. The Sealed cave and the Hidden cave block the arch with boulders (see buildSealedSite); the cliff cave (the Deep cave) leaves it open.
+const isDesert = () => ZN.map === "ruins"; // the Lost Civilization's caves look like the red sandstone ones: red rock, dry hanging roots, dry shrubs, a sandy track
 function moundGeometry(THREE) { // a lumpy dome: weathered rock low down and on the steep sides, deep green moss and grass on top. The arch of the cave is CUT OUT of its front, so the way in is really open
   const src = new THREE.IcosahedronGeometry(1, 4), sp = src.attributes.position, pos = [], col = [], SX = 8.4, SY = 5.6, SZ = 5.6, CY = -0.1, CZ = -4.4; // (the mesh is placed with this scale and position)
   const sm = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -3629,7 +3642,7 @@ function moundGeometry(THREE) { // a lumpy dome: weathered rock low down and on 
       const x = sp.getX(t + v), y = sp.getY(t + v), z = sp.getZ(t + v), k = 1 + 0.1 * Math.sin(x * 3.3 + z * 2.1) * Math.cos(y * 2.7 + x) + 0.06 * Math.sin((x - z) * 6.3 + y * 3), yy = Math.max(y * k, -0.08);
       tv[v] = [x * k, yy, z * k]; cx += x * k * SX; cy += yy * SY + CY; cz += z * k * SZ + CZ;
       const top = sm(0.1, 0.45, y + 0.14 * Math.sin(x * 5.1) * Math.cos(z * 4.3)), patch = 0.5 + 0.5 * Math.sin(x * 9.1 + z * 7.3) * Math.cos(y * 8.7 - x * 3.1), rk = 0.62 + 0.1 * patch; // (multiplied with the rock texture, when it is loaded)
-      tc[v] = [rk * (1 - top) + 0.34 * top * (0.8 + 0.4 * patch), rk * 0.98 * (1 - top) + (0.56 + 0.12 * patch) * top, rk * 0.9 * (1 - top) + 0.24 * top];
+      tc[v] = isDesert() ? [rk * 1.3 * (1 - top) + 0.84 * top * (0.85 + 0.3 * patch), rk * 0.72 * (1 - top) + 0.56 * top * (0.85 + 0.3 * patch), rk * 0.5 * (1 - top) + 0.34 * top] : [rk * (1 - top) + 0.34 * top * (0.8 + 0.4 * patch), rk * 0.98 * (1 - top) + (0.56 + 0.12 * patch) * top, rk * 0.9 * (1 - top) + 0.24 * top];
     }
     cx /= 3; cy /= 3; cz /= 3;
     if (cz > -3.4 && Math.abs(cx) < 2.4 && cy > -0.25 && cy < 1.9 + Math.sqrt(Math.max(0, 2.4 * 2.4 - cx * cx))) continue; // inside the arch: no hill here
@@ -3644,7 +3657,7 @@ function moundGeometry(THREE) { // a lumpy dome: weathered rock low down and on 
 function caveStone(THREE) { // a mossy photo-textured material for the lumpy rocks and boulders (one per world, disposed with the zones)
   if (ZN.caveStone) return ZN.caveStone;
   const T = TLZ.caveAssets && TLZ.caveAssets.tex; if (!T) return null;
-  const m = new THREE.MeshStandardMaterial({ map: T.rock.map, normalMap: T.rock.nor, roughnessMap: T.rock.rough, roughness: 1, color: 0xdfe8cc }); ZN.res.mat.push(m); ZN.caveStone = m; return m;
+  const m = new THREE.MeshStandardMaterial({ map: T.rock.map, normalMap: T.rock.nor, roughnessMap: T.rock.rough, roughness: 1, color: isDesert() ? 0xe49a68 : 0xdfe8cc }); ZN.res.mat.push(m); ZN.caveStone = m; return m;
 }
 const FACE_CENTRE = { rock_face_01: [0.35, -1.55], rock_face_02: [-0.9, -0.12] }; // x / z middle of each formation's footprint (model units)
 function placeFace(g, name, scale, cx, cz, ry, y) { // a clone of a real rock formation, standing with the middle of its footprint at (cx, cz) in the cave's frame
@@ -3655,8 +3668,9 @@ function placeFace(g, name, scale, cx, cz, ry, y) { // a clone of a real rock fo
 // opts: { noHill: true } leaves the hill out (the cliff cave: the cliff is the hill)
 function caveFacade(K, g, R, opts) {
   const { THREE, box, cyl } = K, o = opts || {}, stone = caveStone(THREE);
-  const rockA = [0x9a9486, 0x8b8678, 0x8a9272, 0x7a8466, 0xa49e8f].map((c) => K.mat(c, 1, 0, { flatShading: true })), mossM = [0x5f8f3a, 0x4f7a32, 0x6fa043].map((c) => K.mat(c, 1, 0, { flatShading: true }));
-  const vineM = K.mat(0x4a7a30, 1, 0, { side: THREE.DoubleSide }), fernM = K.mat(0x4b7d2c, 1, 0, { side: THREE.DoubleSide }), fern2 = K.mat(0x5f9a38, 1, 0, { side: THREE.DoubleSide }), rootM = K.mat(0x4a3622, 1);
+  const D = isDesert(); // desert: red sandstone, sand-coloured caps instead of moss, dry roots and dry yellow shrubs instead of green vines and ferns
+  const rockA = (D ? [0xa65a34, 0x94502e, 0xb8683c, 0x8a4a2c, 0xc0763f] : [0x9a9486, 0x8b8678, 0x8a9272, 0x7a8466, 0xa49e8f]).map((c) => K.mat(c, 1, 0, { flatShading: true })), mossM = (D ? [0xc9a15a, 0xb88f4a, 0xd4ad66] : [0x5f8f3a, 0x4f7a32, 0x6fa043]).map((c) => K.mat(c, 1, 0, { flatShading: true }));
+  const vineM = K.mat(D ? 0x8a6a3a : 0x4a7a30, 1, 0, { side: THREE.DoubleSide }), fernM = K.mat(D ? 0xb39a3a : 0x4b7d2c, 1, 0, { side: THREE.DoubleSide }), fern2 = K.mat(D ? 0xc8aa44 : 0x5f9a38, 1, 0, { side: THREE.DoubleSide }), rootM = K.mat(D ? 0x7a5a32 : 0x4a3622, 1);
   const lumpy = K.geo("sboulder", () => lumpyBoulder(THREE));
   const rock = (m, r, x, y, z, sx = 1, sy = 1, sz = 1) => K.put(g, lumpy, m, x, y, z, R() * 0.5, R() * 6, R() * 0.5, r * sx, r * sy, r * sz);
   const pick = () => stone || rockA[(R() * 5) | 0];
@@ -3666,7 +3680,7 @@ function caveFacade(K, g, R, opts) {
     const hill = K.put(g, K.geo("cmound", () => moundGeometry(THREE)), ZN.hillMat, 0, -0.1, -5.2, 0, 0, 0, 10.5, 6.6, 6.6); hill.castShadow = false;
   }
   // real rock formations: a wall on each side of the arch, a heavy brow above it, and a mass behind
-  const real = !!(TLZ.caveAssets && TLZ.caveAssets.faces.rock_face_01 && TLZ.caveAssets.faces.rock_face_02);
+  const real = !D && !!(TLZ.caveAssets && TLZ.caveAssets.faces.rock_face_01 && TLZ.caveAssets.faces.rock_face_02); // (the photo rock formations are grey and green: the desert caves use the red boulders instead)
   if (real) {
     placeFace(g, "rock_face_01", 1.5, -6.1, -1.7, 0.15); placeFace(g, "rock_face_02", 2.3, 5.9, -1.3, -0.25);
     placeFace(g, "rock_face_02", 1.55, 0, -1.9, 0.6, 3.75);
@@ -3679,6 +3693,10 @@ function caveFacade(K, g, R, opts) {
   }
   if (!real) { rock(pick(), 1.9, 0, 5.3, -1.3, 1.9, 0.75, 1); rock(mossM[1], 1.3, 0, 6.0, -1.3, 1.8, 0.3, 1); for (const [x, y] of [[-1.8, 5.8], [1.9, 5.7]]) rock(mossM[(R() * 3) | 0], 1.0, x, y, -1.6, 1.2, 0.35, 1); }
   else for (const [x, y, z, s] of [[-5.5, 4.6, -1.7, 1.3], [5.8, 5.0, -1.4, 1.5], [0, 7.0, -2.0, 1.6], [-2.4, 6.2, -2.2, 1.0], [2.6, 6.4, -2.3, 1.1], [-7.4, 3.6, -2.4, 1.2], [7.6, 3.9, -2.5, 1.2]]) rock(mossM[(R() * 3) | 0], s, x, y, z, 1.2, 0.3, 1.2); // moss on top of the formations
+  if (D) { // desert caves: big boulders pile up on both sides of the arch and behind and above it, so no daylight shows through gaps beside the opening (the wall used to have holes you could see through)
+    for (const sg of [-1, 1]) for (const [x, y, z, r] of [[4.2, 3.2, -0.9, 1.6], [4.8, 1.2, -1.0, 1.5], [5.8, 2.8, -1.4, 1.9], [7.0, 1.2, -1.6, 1.8], [6.6, 4.4, -1.8, 1.8], [3.7, 5.0, -1.0, 1.3], [8.4, 2.8, -2.2, 2.0], [7.4, 0.8, -0.6, 1.2], [5.2, 0.7, 0.2, 1.1]]) rock(pick(), r, sg * (x + (R() - 0.5) * 0.3), y, z, 1.1, 1, 1.1);
+    for (const [x, y, z, r] of [[0, 5.4, -2.2, 2.6], [-3.4, 4.6, -3, 2.7], [3.4, 4.6, -3, 2.7], [-6.4, 3.6, -3.2, 2.8], [6.4, 3.6, -3.2, 2.8], [0, 3.2, -4.2, 3.0], [-3.4, 2.0, -4, 2.4], [3.4, 2.0, -4, 2.4]]) rock(pick(), r, x, y, z, 1.2, 1, 1);
+  }
   // the dark arch cut into the front: a flat arch-shaped plane, and an arch-shaped tunnel behind it
   const sh = new THREE.Shape(); sh.moveTo(-2.2, 0); sh.lineTo(-2.2, 1.9); sh.absarc(0, 1.9, 2.2, Math.PI, 0, true); sh.lineTo(2.2, 0); sh.lineTo(-2.2, 0);
   const archM = new THREE.Mesh(K.geo("carch", () => new THREE.ShapeGeometry(sh, 16)), K.basic(0x020202)); archM.position.set(0, 0, -0.4); g.add(archM);
@@ -3701,14 +3719,17 @@ function caveFacade(K, g, R, opts) {
     ZN.res.mat.push(mat);
     const m = new THREE.Mesh(K.geo("cpatch", () => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), mat); m.position.set(x, 0.045, z); m.rotation.y = rot || 0; m.scale.set(sx, 1, sz); m.renderOrder = 1; g.add(m);
   };
+  if (D) { patch(0xc99a5e, 0.85, 0, 5.2, 5.6, 11.5, 1, 0, false); patch(0xb4854c, 0.6, 0.3, 3.2, 4.4, 4.4, 1, 0.5, false); patch(0xd2a868, 0.7, -0.6, 9.4, 4.2, 5.2, 1, 0.9, false); } // a worn sandy track (no mud, no puddles in the desert)
+  else {
   patch(0x5c4a34, 0.95, 0, 5.2, 5.6, 11.5, 1, 0, true); patch(0x4a3a28, 0.7, 0.3, 3.2, 4.4, 4.4, 1, 0.5, true); patch(0x6b5a40, 0.8, -0.6, 9.4, 4.2, 5.2, 1, 0.9, true); // the worn, muddy ground
   for (const [x, z, sx, sz, rot] of [[1.3, 4.6, 2.2, 1.4, 0.3], [-1.1, 7.4, 2.8, 1.8, -0.4], [0.7, 9.6, 2, 1.3, 0.8], [-1.7, 3.7, 1.5, 1.0, 0.1]]) patch(0x7fa2b4, 0.85, x, z, sx, sz, 0.12, rot, false); // the puddles
+  }
   return { vines };
 }
 
 function buildSealedSite(K, P, s, key) {
   const { THREE } = K, g = new THREE.Group(), R = mkRand(key === "hidden" ? 137 : 131), C = BALANCE.sealedCave, site = SCS[key] = { key, boulders: [], order: [], work: false, nextAt: 0, struck: 0, state: "sealed", synced: false, lastT: 0, info: null, finishAt: 0, finishing: false, swingAt: 0, entry: null };
-  const stone = caveStone(THREE), rockA = [0x9a9486, 0x8b8678, 0xa49e8f, 0x827d70].map((c) => K.mat(c, 1, 0, { flatShading: true })), mossM = K.mat(0x5f8f3a, 1, 0, { flatShading: true }), lumpy = K.geo("sboulder", () => lumpyBoulder(THREE));
+  const stone = caveStone(THREE), rockA = [0x9a9486, 0x8b8678, 0xa49e8f, 0x827d70].map((c) => K.mat(c, 1, 0, { flatShading: true })), mossM = K.mat(isDesert() ? 0xc9a15a : 0x5f8f3a, 1, 0, { flatShading: true }), lumpy = K.geo("sboulder", () => lumpyBoulder(THREE));
   const fc = caveFacade(K, g, R, null); // the hill, the arch, the runes, the growth, the muddy track
   // the boulders in the mouth: the bottom row of four, then two, then one on top. order = the way they come down (top first). Each wears a moss cap
   const spec = [[-1.8, 1.0, 0.5, 1.25], [-0.6, 1.0, 0.95, 1.3], [0.6, 1.0, 0.7, 1.25], [1.8, 1.0, 0.4, 1.2], [-1.1, 2.3, 0.55, 1.15], [1.1, 2.3, 0.5, 1.15], [0, 3.3, 0.4, 1.1]];
@@ -3732,7 +3753,7 @@ function buildSealedSite(K, P, s, key) {
     () => (site.state === "open" ? BALANCE.caves.text.enter : site.work ? scText().breaking : hasBreaker() ? scText().breakLabel : scText().examine),
     () => {
       if (site.state === "open") { if (site.finishing || site.finishAt) return false; if (TLZ.enterCave) TLZ.enterCave(key); return false; }
-      if (!hasBreaker()) { TLZ.pushToast(scText().noTool, true); TLZ.playTone({ freq: 140, type: "square", duration: 0.18, gain: 0.12, slideTo: 100 }); return false; }
+      if (!hasBreaker()) { TLZ.pushToast(noToolText(), true); TLZ.playTone({ freq: 140, type: "square", duration: 0.18, gain: 0.12, slideTo: 100 }); return false; }
       if (site.work) return false; // already breaking: a second press never starts a second sequence
       site.work = true; site.nextAt = 0; site.swingAt = 0; return false;
     });
@@ -3851,13 +3872,13 @@ export function buildZones(mapId) {
   if (sp.settlement) buildSettlement(K, P, sp.settlement, mapId);
   if (sp.circle) buildCircle(K, P, sp.circle);
   for (const k in LOCATIONS) if (sp[k]) LOCATIONS[k](K, P, sp[k], mapId); // the Phase 3 places
-  if (sp.hidden) { if (mapId === "forest") buildSealedSite(K, P, sp.hidden, "hidden"); else sealedEntrance(K, P, sp.hidden.x, sp.hidden.z, sp.hidden.h, sp.hidden.ix, sp.hidden.iz, false, "hidden"); } // the Whispering Forest's hidden cave is sealed with boulders too
+  if (sp.hidden) { if (mapId === "forest" || ruinsMediumSealed()) buildSealedSite(K, P, sp.hidden, "hidden"); else sealedEntrance(K, P, sp.hidden.x, sp.hidden.z, sp.hidden.h, sp.hidden.ix, sp.hidden.iz, false, "hidden"); } // the Whispering Forest's hidden cave is sealed with boulders too
   if (sp.cliffs && ZN.cliffs.length) { // big entrance at the foot of the cliff, on the side facing along the coast (90 degrees from the ramp)
     const c = ZN.cliffs[0], a = c.ra + Math.PI / 2, dx = Math.cos(a), dz = Math.sin(a), C = Z.cliff;
     let d = C.radius;
     for (; d < C.radius + C.edge + 12; d += 0.25) if (TLZ.islandHeight(c.x + dx * d, c.z + dz * d) < c.h + 0.5) break; // first point where the face reaches the ground
     const x = c.x + dx * (d - 0.4), z = c.z + dz * (d - 0.4), h = TLZ.islandHeight(x, z);
-    if (mapId === "forest") buildCliffMouth(K, P, x, z, h, dx, dz); else sealedEntrance(K, P, x, z, h, dx, dz, true, "cliffs"); // the Whispering Forest's caves share one look
+    buildCliffMouth(K, P, x, z, h, dx, dz); // both islands' Deep caves share one look (red sandstone on the Lost Civilization)
     const fp = worldAt({ x, z, yaw: Math.atan2(dx, dz) }, -3.2, 3.2); ZN.anchors.cliffs = new THREE.Vector3(fp.x, TLZ.islandHeight(fp.x, fp.z) + 0.05, fp.z); // the Fuel component lies at the foot, until Cave 2 exists
   }
 }
