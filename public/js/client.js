@@ -3601,10 +3601,13 @@ function drawBigMap() {
   }
   if (boatSpot) { drawIcon(ctx, "exit", tx(boatSpot.pos.x), tz(boatSpot.pos.z), 12); mapLabel(ctx, B.zones.exitName, tx(boatSpot.pos.x), tz(boatSpot.pos.z) + 13, "#ffd9a0"); }
   const fm = fuelMark();
-  for (const h of hutsInfo()) { drawIcon(ctx, "hut", tx(h.x), tz(h.z), 8); if (h.fuel && fm) { drawIcon(ctx, "fuel", tx(h.x) + 15, tz(h.z) - 4, 8); mapLabel(ctx, "Hut: fuel can", tx(h.x), tz(h.z) + 9, "#ff9a8a"); } else mapLabel(ctx, "Hut", tx(h.x), tz(h.z) + 9); } // after
+  for (const h of hutsInfo()) { drawIcon(ctx, "hut", tx(h.x), tz(h.z), 8); if (h.fuel && fm) { drawIcon(ctx, "fuel", tx(h.x) + 15, tz(h.z) - 4, 8); mapLabel(ctx, isBoatMap() ? "Hut: pitch" : "Hut: fuel can", tx(h.x), tz(h.z) + 9, "#ff9a8a"); } else mapLabel(ctx, "Hut", tx(h.x), tz(h.z) + 9); } // after
   for (const p of EX.foundParts) drawIcon(ctx, "part", tx(p.x), tz(p.z), 8);
   const built = (G.view && G.view.shelters) || [];
-  for (const sp of campSpots) if (built.includes(sp.id)) drawIcon(ctx, "shelter", tx(sp.pos.x), tz(sp.pos.z), 8);
+  for (const sp of campSpots) {
+    if (built.includes(sp.id)) drawIcon(ctx, "shelter", tx(sp.pos.x), tz(sp.pos.z), 8);
+    else { ctx.fillStyle = "rgba(160,175,190,0.28)"; ctx.strokeStyle = "#a9b8c6"; ctx.lineWidth = 2; ctx.fillRect(tx(sp.pos.x) - 6, tz(sp.pos.z) - 6, 12, 12); ctx.strokeRect(tx(sp.pos.x) - 6, tz(sp.pos.z) - 6, 12, 12); mapLabel(ctx, "Shelter spot", tx(sp.pos.x), tz(sp.pos.z) + 15, "#c4d0dc"); } // a free place to build a shelter (the same grey square as on the minimap)
+  }
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "torch") { drawIcon(ctx, "torch", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Torch", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffd9a0"); }
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "spray") { drawIcon(ctx, "spray", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Spray", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffb0a8"); }
   { const f = friendOnMap(); if (f) { drawIcon(ctx, f.fallen ? "body" : f.inCave ? "friendCave" : "friend", tx(f.x), tz(f.z), 9); mapLabel(ctx, f.fallen ? friendName() + " (fallen" + (f.inCave ? ", in a cave" : "") + ")" : (f.inCave ? friendName() + " (in a cave)" : friendName()) + (G.partner ? "  ♥" + G.partner.health : ""), tx(f.x), tz(f.z) + 11, f.fallen ? "#ff9a9a" : "#bfeaff"); } }
@@ -5143,7 +5146,7 @@ function updatePartsPanel() {
   });
   {
     const fm = fuelMark(), fw = isBoatMap() ? "pitch" : "fuel can"; // where the fuel is: Easy a supply hut, Medium / Hard the Hidden cave
-    if (fm) html += '<div style="margin-top:4px;opacity:.85"><span style="opacity:.6">□</span> ' + fw[0].toUpperCase() + fw.slice(1) + '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">The ' + fw + " is in " + fm.where + ": look for the red can marked on the map (M).</div></div>";
+    if (fm) html += '<div style="margin-top:4px;opacity:.85"><span style="opacity:.6">□</span> ' + fw[0].toUpperCase() + fw.slice(1) + '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">The ' + fw + " is in " + fm.where + ": look for the " + (isBoatMap() ? "bucket of pitch" : "red can") + " marked on the map (M).</div></div>";
     else if (v.hasFuel) html += '<div style="margin-top:4px"><span style="color:#7dff6b">✓</span> ' + fw[0].toUpperCase() + fw.slice(1) + "</div>";
   }
   { // the lock code: the digits you have found so far (a new random code every run)
@@ -5499,7 +5502,7 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.fillStyle = MARK.hint; ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = 2.5; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.font = "bold " + Math.round(s * 2.6) + "px ui-sans-serif, system-ui, sans-serif"; ctx.strokeText("?", x, y); ctx.fillText("?", x, y); return;
   }
-  ctx.fillStyle = MARK[kind]; ctx.strokeStyle = "rgba(0,0,0,0.7)"; ctx.lineWidth = Math.max(1, s * 0.18);
+  ctx.fillStyle = kind === "fuel" && isBoatMap() ? "#9a7b3c" : MARK[kind]; ctx.strokeStyle = "rgba(0,0,0,0.7)"; ctx.lineWidth = Math.max(1, s * 0.18); // (the Lost Civilization's "fuel" is a can of pitch: a tar-coloured bucket, not a red jerry can)
   ctx.beginPath();
   if (kind === "exit") { // flag
     ctx.moveTo(x - s * 0.5, y + s); ctx.lineTo(x - s * 0.5, y - s); ctx.lineTo(x + s, y - s * 0.4); ctx.lineTo(x - s * 0.5, y + s * 0.15);
@@ -5523,6 +5526,8 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.moveTo(x, y - s * 1.3); ctx.quadraticCurveTo(x + s * 1.0, y - s * 0.1, x, y + s * 0.95); ctx.quadraticCurveTo(x - s * 1.0, y - s * 0.1, x, y - s * 1.3);
   } else if (kind === "zone") { // a discovered area: ring with a dot
     ctx.arc(x, y, s * 0.85, 0, Math.PI * 2); ctx.closePath(); ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, s * 0.3, 0, Math.PI * 2);
+  } else if (kind === "fuel" && isBoatMap()) { // a bucket of pitch: wider at the top, a handle arc over it
+    ctx.moveTo(x - s * 0.85, y - s * 0.6); ctx.lineTo(x + s * 0.85, y - s * 0.6); ctx.lineTo(x + s * 0.6, y + s); ctx.lineTo(x - s * 0.6, y + s); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.arc(x, y - s * 0.6, s * 0.7, Math.PI, 0); ctx.fill();
   } else if (kind === "fuel") { // the red jerry can of fuel (Easy: it lies in one supply hut): a can with a spout and a handle notch
     ctx.moveTo(x - s * 0.7, y + s); ctx.lineTo(x - s * 0.7, y - s * 0.55); ctx.lineTo(x - s * 0.15, y - s * 0.55); ctx.lineTo(x + s * 0.05, y - s); ctx.lineTo(x + s * 0.35, y - s); ctx.lineTo(x + s * 0.35, y - s * 0.55); ctx.lineTo(x + s * 0.7, y - s * 0.55); ctx.lineTo(x + s * 0.7, y + s);
   } else if (kind === "ammo") { // square
@@ -5671,8 +5676,8 @@ function updateMinimap() {
       if (k === "shipwreck" || false) continue;
       plot("zone", ZN.spots[k].x, ZN.spots[k].z, 4.5, true, zoneName(k));
     }
-    { const fm = fuelMark(); if (fm && !fm.hut) plot("fuel", fm.x, fm.z + 3, 5.5, true, "Fuel"); } // Medium / Hard: the Hidden cave entrance
-    for (const h of hutsInfo()) { if (h.fuel && !(G.view && G.view.hasFuel)) plot("fuel", h.x, h.z, 5.5, true, "Fuel"); else if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); } // huts show up on the map only when you are close (the hut with the fuel can always, until the fuel is found)
+    { const fm = fuelMark(); if (fm && !fm.hut) plot("fuel", fm.x, fm.z + 3, 5.5, true, isBoatMap() ? "Pitch" : "Fuel"); } // Medium / Hard: the Hidden cave entrance
+    for (const h of hutsInfo()) { if (h.fuel && !(G.view && G.view.hasFuel)) plot("fuel", h.x, h.z, 5.5, true, isBoatMap() ? "Pitch" : "Fuel"); else if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); } // huts show up on the map only when you are close (the hut with the fuel can always, until the fuel is found)
     if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
     for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && !(ab.inCave && !ab.markAt)) plot(ab.mapKind || "ammo", ab.markAt ? ab.markAt.x : ab.pos.x, ab.markAt ? ab.markAt.z : ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind === "spray" ? 5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : ab.mapKind === "spray" ? "Spray" : undefined);
     if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true, B.zones.exitName);
