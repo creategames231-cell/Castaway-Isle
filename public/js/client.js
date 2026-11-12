@@ -13,7 +13,7 @@ import { initCaves, buildCaves, cavePoint, randomCavePoint, resetCaves, enterCav
 import { initZones, layoutZones, zoneHeightMod, buildZones, resetZones, updateZones, cliffClamp, zoneBlocked, zoneCentres, zoneClearPoints, partSpot, partWhere, setConfigNotes, zoneTintAt, zoneCollide, inSwamp, partGate, readNote, ZN } from "/js/world/terrain.js";
 import { setOutdoorsVisible, updateNearPlants, syncMapScale, enhanceTerrain, makeFootsteps, shoreLimit, installPolish, ruinsTerraceHeight, initTorch, updateTorch, resetTorch, torchHeldObject, createTorchStow, torchDebug, placeHuts, resetHuts, updateHuts, hutCollide, hutsInfo } from "/js/world/terrain.js";
 import { forestHeight, solidBetween, sealedRemoteStrike } from "/js/world/terrain.js";
-import { debugForceAttack, wardenWarmGroup, wardenWatcherModel, initWarden, updateWarden, resetWarden, hitWarden, flareShot, applyWardenSnapshot, friendHitWarden, friendTookCache, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/js/entities/warden.js";
+import { debugForceAttack, wardenWarmGroup, wardenWatcherModel, initWarden, updateWarden, resetWarden, hitWarden, flareShot, applyWardenSnapshot, applyTrapEvt, friendHitWarden, friendTookCache, createBaneHeld, debugPlaceWarden, wardenDebug, initWardenStory, resetWardenStory, buildStoryWorld, updateWardenStory, doorLabel, doorInteract, skipCine, storyDebug, debugStoryTrigger } from "/js/entities/warden.js";
 import { wardenStageFor } from "/js/core/balance.js";
 import { zombieVoice, setZombieEcho, prepareZombieVoice } from "/js/entities/zombie-voice.js";
 import { createHealthBar } from "/js/entities/healthbar.js";
@@ -453,6 +453,30 @@ function sfxEscape() { // cinematic "you made it": a slow warm D-major swell tha
 }
 // the car's engine: a continuous low rumble whose pitch and brightness follow the speed (started in startDrive, stopped in endDrive)
 let carEng = null;
+// The opening scene's score (Whispering Forest car, 9 s, in time with the camera: 1.8 s the horde, 4.6 s pushing in, 6.6 s the Warden): a dark film-string pad that swells, a riser into one big low hit at the Warden, wind.
+let introScore = null, introIR = null;
+function stopIntroScore() { // a quick fade (the scene was left early)
+  const s = introScore; if (!s) return; introScore = null;
+  try { s.out.gain.cancelScheduledValues(actx.currentTime); s.out.gain.setValueAtTime(s.out.gain.value, actx.currentTime); s.out.gain.linearRampToValueAtTime(0.0001, actx.currentTime + 0.3); } catch { /* the context is gone */ }
+  setTimeout(() => { try { s.out.disconnect(); } catch { /* already gone */ } }, 500);
+}
+function sfxIntroScore() {
+  if (!actx || !masterGain) return; stopIntroScore();
+  const c = actx, T = 9, now = c.currentTime;
+  if (!introIR) { const n = Math.floor(c.sampleRate * 3.2); introIR = c.createBuffer(2, n, c.sampleRate); for (let ch = 0; ch < 2; ch++) { const d = introIR.getChannelData(ch); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.4); } }
+  const out = c.createGain(); out.gain.value = 0.7; out.connect(masterGain);
+  const bus = c.createGain(); bus.connect(out); const wet = c.createGain(), rev = c.createConvolver(), vg = c.createGain(); wet.gain.value = 0.6; rev.buffer = introIR; vg.gain.value = 0.55; bus.connect(wet).connect(rev).connect(vg).connect(out);
+  introScore = { out };
+  const env = (pts, dest) => { const g = c.createGain(); g.gain.setValueAtTime(Math.max(pts[0][1], 0.0001), now + pts[0][0]); for (let i = 1; i < pts.length; i++) g.gain.linearRampToValueAtTime(Math.max(pts[i][1], 0.0001), now + pts[i][0]); g.connect(dest || bus); return g; };
+  const osc = (type, f, f2, t, d, dest, detune) => { const o = c.createOscillator(), t0 = now + t; o.type = type; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + d); if (detune) o.detune.value = detune; o.connect(dest); o.start(t0); o.stop(t0 + d + 0.1); };
+  const nz = (type, f, f2, q, t, d, dest) => { const s = c.createBufferSource(), fl = c.createBiquadFilter(), t0 = now + t; s.buffer = sharedNoise(); s.loop = true; fl.type = type; fl.Q.value = q; fl.frequency.setValueAtTime(f, t0); if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t0 + d); s.connect(fl).connect(dest); s.start(t0, Math.random() * 2); s.stop(t0 + d + 0.1); return fl; };
+  const padNote = (f, t, d, vol, lo, hi) => { const lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 0.6; lp.frequency.setValueAtTime(lo, now + t); lp.frequency.linearRampToValueAtTime(hi, now + t + d * 0.7); lp.frequency.linearRampToValueAtTime(lo * 1.4, now + t + d); lp.connect(env([[t, 0.0001], [t + d * 0.45, vol], [t + d * 0.8, vol], [t + d, 0.0001]])); for (const det of [-7, 7]) osc("sawtooth", f, 0, t, d, lp, det); };
+  [[73.4, 0.07], [110, 0.06], [116.5, 0.05], [146.8, 0.05], [174.6, 0.04], [220, 0.025]].forEach(([f, v], i) => padNote(f, i * 0.12, T - 0.4, v, 220, 1500));
+  nz("bandpass", 260, 3200, 1.2, 4.0, 2.6, env([[4.0, 0.0001], [6.55, 0.12], [6.6, 0.0001]])); // the riser
+  { const g = env([[6.6, 0.0001], [6.62, 1.0], [9.2, 0.0001]]); osc("sine", 78, 24, 6.6, 2.4, g); const g2 = env([[6.6, 0.0001], [6.61, 0.7], [7.8, 0.0001]]); nz("lowpass", 380, 70, 0.7, 6.6, 1.2, g2); } // the big low hit
+  { const hit = env([[6.6, 0.0001], [6.62, 0.16], [8.4, 0.0001]]); for (const f of [73.4, 110, 146.8]) { osc("sawtooth", f, 0, 6.6, 1.8, hit); osc("sawtooth", f * 1.005, 0, 6.6, 1.8, hit); } }
+  { const g = env([[0, 0.0001], [1.5, 0.05], [T - 1.5, 0.05], [T, 0.0001]]); const f = nz("bandpass", 500, 0, 1.4, 0, T, g); const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = 0.18; lg.gain.value = 225; l.connect(lg).connect(f.frequency); l.start(now); l.stop(now + T + 0.1); } // wind
+}
 function startCarEngine() {
   if (!actx || !masterGain || carEng) return;
   const c = actx, t = c.currentTime, out = c.createGain(); out.gain.value = 0.0001; out.gain.linearRampToValueAtTime(0.5, t + 0.8); out.connect(masterGain);
@@ -1723,7 +1747,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   const bwT0 = performance.now();
   const stage = (label) => { if (DEBUG) console.log("[build] " + label + " +" + Math.round(performance.now() - bwT0) + "ms"); return new Promise((r) => setTimeout(r, 0)); };
   resetIndoor();
-  G.escaping = false; G.driving = false; escapeState = null; escapeWatchers.length = 0; rideCleanup(); // (a run that ended in the car must not leave the next one driving)
+  G.introSeen = false; DRV.intro = null; G.escaping = false; G.driving = false; escapeState = null; escapeWatchers.length = 0; rideCleanup(); // (a run that ended in the car must not leave the next one driving)
   { const eb = document.getElementById("escapeBanner"); if (eb) eb.classList.remove("show"); document.body.classList.remove("ending"); camera.fov = 62; camera.updateProjectionMatrix(); }
   G.worldSeed = worldSeed > 0 ? Math.floor(worldSeed) : 0;
   G.map = mapId; seed = G.worldSeed || 1337;
@@ -1814,7 +1838,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   await stage("caves");
   buildZones(mapId); // landmarks: wreck, camp, wreckage, settlement, stone circle, sealed cave entrances
   await stage("areas");
-  player = createPlayer();
+  player = createPlayer(); player.rotation.order = "YXZ"; // (turn round first, then lean: thrown / sitting / carrying tilt the body forwards or back along the way it faces, never sideways or twisted)
   const startH = islandHeight(10, 18);
   { // two players: they do not start inside each other, a few steps apart side by side (the same spot for one player, as always)
     const two = G.seats && G.seats.length > 1 && !G.spectator, side = two ? (Math.max(0, G.seats.indexOf(G.you)) === 0 ? -1.6 : 1.6) : 0;
@@ -2110,17 +2134,18 @@ initTorch({ // buried torch + hidden spade (terrain.js)
   pushToast, playTone, playNoiseBurst, dust: (x, y, z, hex, n) => burst(x, y, z, hex, n), lootGate,
 });
 initZones({ // fixed areas (terrain.js)
-  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, evt: (k, d) => sendEvt(k, d), lootGate, softHide, get sealed() { return sealedHooks; }, get caveAssets() { return caveAssets; }, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
+  THREE, scene, G, islandHeight, ammoBoxes, decor, pushToast, playTone, addPickupBeam, enterCave, send, startPickupAnim: () => startPickupAnim(), evt: (k, d) => sendEvt(k, d), lootGate, softHide, get sealed() { return sealedHooks; }, get caveAssets() { return caveAssets; }, openCode: (...a) => openCode(...a), trySolve: (...a) => trySolve(...a), lookout: () => toggleLookout(),
   get player() { return player; },
 });
 initCaves({ // the three caves (caves.js)
-  THREE, scene, G, ammoBoxes, pushToast, playTone, playNoiseBurst, send, islandHeight, lootGate,
+  THREE, scene, G, ammoBoxes, pushToast, playTone, playNoiseBurst, send, islandHeight, lootGate, startPickupAnim: () => startPickupAnim(),
   readNote, doorLabel, doorInteract, wardenFree: () => !!(G.view && G.view.wardenStage === "escaped"), // the Warden's stone door (warden.js)
   entrance: (k) => ZN.entrances.find((e) => e.key === k),
   get player() { return player; },
 });
 initWarden({
-  THREE, scene, G, SAFE_RADIUS, seizePlayer, throwPlayer, endSeize, islandHeight, campSpots, ammoBoxes, artifacts, radar: radarExtra, softHide,
+  getAudio: () => ({ actx, master: masterGain, noise: actx ? sharedNoise() : null }), // (the Warden's death cry is synthesised in warden.js)
+  THREE, scene, G, camera, SAFE_RADIUS, seizePlayer, throwPlayer, endSeize, islandHeight, campSpots, ammoBoxes, artifacts, radar: radarExtra, softHide,
   get player() { return player; }, get boatSpot() { return boatSpot; }, get gunPickup() { return gunPickup; },
   sendDamage, sfxGrowlAt, playTone: (o) => playTone(Object.assign({ destination: creatureBus }, o)), playNoiseBurst: (o) => playNoiseBurst(Object.assign({ destination: creatureBus }, o)), pushToast, isInShelter: isNearAnyShelter, send, burst, nodes, decor,
   threat: (d) => { nearestThreatDist = Math.min(nearestThreatDist, d); },
@@ -2339,12 +2364,19 @@ function stepSeized(dt) {
   }
   return { sprinting: false, resting: false, sitting: false };
 }
+function stepTrapped(dt) { // caught in a spike trap: no walking, running, jumping or rolling; freeing yourself (hold E) is warden.js's updateTrapped
+  if (G.vel) G.vel.x = G.vel.z = 0; G.jumpReq = false; G.jumpWind = 0; G.sprint = false; G.dodgeUntil = 0; G.dodgeDir = null; G.lungeUntil = 0;
+  const tpl = characterTemplates[attachedCharacterKey];
+  if (playerMixer && tpl && tpl.acts) { setLocomotion(tpl, "idle", 0); playerMixer.update(dt); updateLocomotionFx(tpl, dt); }
+  return { sprinting: false, resting: false, sitting: false };
+}
 function updateMovement(dt) {
   if (G.keys["q"]) G.yaw += B.camera.keyTurnRate * dt; // keyboard look fallback
   if (G.keys["r"]) G.yaw -= B.camera.keyTurnRate * dt;
   if (G.view && G.view.dead) return stepFallen(dt); // co-op: I have fallen (my teammate may carry me): no controls
   if (G.climb) return stepClimb(dt); // climbing the watchtower ladder (up or down)
   if (G.seized) return stepSeized(dt); // in the Warden's hand, or thrown by it
+  if (G.trapped) return stepTrapped(dt); // a foot in the Warden's spike trap
   if (performance.now() < (G.carryLockUntil || 0)) return stepCarryLift(dt); // lifting my fallen teammate onto my shoulder
   if (G.lookout) { // standing on top of the watchtower: frozen, looking around; E climbs down
     player.position.set(G.lookout.x, G.lookout.y, G.lookout.z); if (G.vel) G.vel.x = G.vel.z = 0; updateFacing(dt, { x: 0, z: 0 });
@@ -2731,6 +2763,7 @@ function onEvt(msg) { // the friend's news
     else if (msg.k === "zs") { if (pairOn() && !simOwner()) applyZombieSnapshot(d); }
     else if (msg.k === "ms") { if (pairOn() && !simOwner()) applyMobSnapshot(d); }
     else if (msg.k === "ws") { if (pairOn() && !simOwner()) applyWardenSnapshot(d); }
+    else if (msg.k === "wtrap" || msg.k === "wtspr" || msg.k === "wtx") { if (pairOn()) applyTrapEvt(msg.k, d); } // the Warden's spike trap: thrown / stepped on / freed (warden.js)
     else if (msg.k === "wh") { if (d && simOwner() && typeof d.x === "number" && typeof d.z === "number") friendHitWarden(d.x, d.z); } // the friend hit the Warden with the Bane
     else if (msg.k === "wf") { if (d && simOwner() && [d.ox, d.oy, d.oz, d.dx, d.dy, d.dz].every((n) => typeof n === "number" && Math.abs(n) < 1e5)) flareShot(d.ox, d.oy, d.oz, d.dx, d.dy, d.dz); } // the friend fired a flare
     else if (msg.k === "wc") { if (simOwner()) friendTookCache(); } // the friend opened the Warden's cache
@@ -5152,8 +5185,8 @@ function updatePartsPanel() {
   { // the lock code: the digits you have found so far (a new random code every run)
     const nd = v.noteDigits || {}, cc = codeFor(G.map, G.difficulty);
     const shown = cc.mode === "single" ? (nd[singleCodeNote(cc)] ? String(nd[singleCodeNote(cc)].digit).split("").join(" ") : "? ? ?") : (B.zones.text.codeSlots[G.map] || []).map((id) => (nd[id] ? nd[id].digit : "?")).join(" ");
-    const where = G.map === "ruins" ? (cc.mode === "single" ? (G.difficulty === "easy" || items.includes("n-hidden-parts") ? "The code is written in the watchtower." : "") : items.includes("n-hidden-parts") ? "One number at the dry riverbed, one at the watchtower, one in the Hidden cave." : "") : G.map === "forest" && items.includes("n-hidden-parts") // the glowing cave note says where the code is: shown here as a hint
-      ? (cc.mode === "single" ? (cc.location === "tower" ? "The code is in the radio log at the radio tower." : "The code is at the " + cc.location + ".") : "One digit at the waterfall, one in the radio log at the radio tower, one in the Hidden cave.") : "";
+    const where = G.map === "ruins" ? (cc.mode === "single" ? (G.difficulty === "easy" || items.includes("n-hidden-parts") ? "The code is written in the watchtower." : "") : items.includes("n-hidden-parts") ? "One number at the dry riverbed, one at the watchtower, one in the Hidden cave." : "") : G.map === "forest" && (G.difficulty === "easy" || items.includes("n-hidden-parts")) // Easy: always told; Medium / Hard: the glowing cave note says where the code is, shown here as a hint
+      ? (cc.mode === "single" ? (cc.location === "tower" ? "The code is in the radio log at the radio tower." : cc.location === "waterfall" ? "The code is at the waterfall: take the note scratched in the rock behind the falling water." : "The code is at the " + cc.location + ".") : "One digit at the waterfall, one in the radio log at the radio tower, one in the Hidden cave.") : "";
     html += '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15)">LOCK CODE <b style="letter-spacing:.15em;color:#ffd24a">' + shown + "</b>" + (where ? '<div style="margin:2px 0 0;font-size:11px;opacity:.7">' + where + "</div>" : "") + "</div>";
   }
   partsPanel.innerHTML = html; partsPanel.style.display = "block";
@@ -5770,7 +5803,9 @@ function takeAmmoItem(ab) {
 }
 function triggerInteract() {
   if (G.climb || G.seized) return; // busy climbing (or in the Warden's grip)
+  if (G.trapped) return; // caught in a spike trap: E is held to pull it off (warden.js), not pressed to interact
   if (G.view && G.view.dead) return; // a fallen player cannot do anything
+  if ((G.driving || G.riding) && !DRV.done) { leaveVehicle(); return; } // E again gets you out of the car / boat (to go back for a friend who fell behind)
   if (G.nearCorpse && !G.carry) { carryBody(); return; } // the fallen teammate lies at my feet: pick them up
   if (G.lookout) { toggleLookout(); return; } // on top of the watchtower: E climbs down
   if (G.nearArtifact) {
@@ -6278,9 +6313,9 @@ function poseBoat(dt, br, launching, toTip, driver) {
 const DRV = { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: 62, shake: 0 };
 function startDrive() {
   if (!boatSpot || !boatSpot.bridge || G.escaping) return;
-  G.escaping = true; G.driving = true; Object.assign(DRV, { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: camera.fov, shake: 0 });
+  G.seatedAt = performance.now(); G.escaping = true; G.driving = true; Object.assign(DRV, { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: camera.fov, shake: 0, intro: null });
   if (player) player.visible = false; if (boatSpot.pillar) boatSpot.pillar.visible = false; // the exit light would blind the camera
-  showHint(vehicleText("drive")); sfxBuild();
+  showHint(vehicleText("drive") + " (Press E to get out again.)"); sfxBuild();
   if (boatSpot.bridge.sea) startSail(boatSpot.bridge);
   if (pairOn()) { // co-op: I am the driver; the car (boat) waits for the friend to get in (if they are around) so they are not left behind
     G.rideRole = "driver"; G.friendSeated = false; G.rideTgt = null; DRV.snapAt = 0;
@@ -6303,7 +6338,10 @@ function updateDrive(dt) {
   const V = B.vehicle, k = G.keys, car = boatSpot.boat, d = br.dir;
   let fwd = k["w"] || k["arrowup"], back = k["s"] || k["arrowdown"], steer = (k["d"] || k["arrowright"] ? 1 : 0) - (k["a"] || k["arrowleft"] ? 1 : 0);
   if (isTouch) { if (-joystickVec.y > 0.3) fwd = true; if (-joystickVec.y < -0.3) back = true; if (Math.abs(joystickVec.x) > 0.2) steer = Math.sign(joystickVec.x); }
-  if (driveWaiting()) { fwd = false; back = false; steer = 0; } // co-op: the car waits for the friend
+  const waiting = driveWaiting();
+  if (waiting) { fwd = false; back = false; steer = 0; } // co-op: the car waits for the friend
+  if (!waiting && !G.introSeen && !DRV.intro && !br.sea) startDriveIntro(br); // the first time you sit in the car: the camera shows the horde behind you, then you drive
+  if (DRV.intro) { fwd = false; back = false; steer = 0; }
   const arriving = DRV.s >= br.landS; // on the safe island: the car brakes by itself and the game ends when it has stopped
   if (arriving) { fwd = false; back = false; steer = 0; DRV.v = Math.max(0, DRV.v - 10 * dt); }
   if (fwd) DRV.v += V.accel * dt; else if (back) DRV.v -= V.brake * dt; else DRV.v -= Math.sign(DRV.v) * Math.min(Math.abs(DRV.v), 3 * dt);
@@ -6321,12 +6359,44 @@ function updateDrive(dt) {
   }
   updateBarrierDebris(wall, dt);
   poseCar(br, dt);
-  if (!carEng && !DRV.done) startCarEngine(); carEngineUpdate(THREE.MathUtils.clamp(Math.abs(DRV.v) / V.maxSpeed, 0, 1));
+  if (DRV.intro) updateDriveIntro(dt, br);
+  else { if (!carEng && !DRV.done) startCarEngine(); carEngineUpdate(THREE.MathUtils.clamp(Math.abs(DRV.v) / V.maxSpeed, 0, 1)); }
   if (G.rideRole === "driver" && pairOn()) { // co-op: tell the passenger where the car is (about ten times a second); the same few numbers put the car and the camera in the same place on their screen
     const nowS = performance.now();
     if (nowS - (DRV.snapAt || 0) > 90) { DRV.snapAt = nowS; sendEvt("car", { t: "s", s: +DRV.s.toFixed(2), l: +DRV.lat.toFixed(2), y: +DRV.yawOff.toFixed(3), v: +DRV.v.toFixed(2), w: wall.broken ? 1 : 0, d: DRV.done ? 1 : 0 }); }
   }
   if (!DRV.done && arriving && DRV.v <= 0.15) finishEscape(); // stopped on safe land: you made it
+}
+// The opening scene (Whispering Forest, the first time you sit in the car): the whole horde, the creatures and the Hollow Warden gather behind the car, growling. The camera flies round to them
+// (the front rows, then up at the Warden), then swings back to the driver at the wheel, and the drive starts (the barrier is broken later, as before). Nothing here hunts or counts.
+const INTRO_SECS = 9;
+function startDriveIntro(br) {
+  DRV.intro = { t0: performance.now() }; clearEscapeCrowd(); spawnEscapeCrowd(br, true); sfxIntroScore(); showHint("They are coming...");
+}
+function endDriveIntro() {
+  DRV.intro = null; G.introSeen = true; clearEscapeCrowd();
+  camera.fov = DRV.fov; camera.updateProjectionMatrix();
+  showHint(vehicleText("drive") + " (Press E to get out again.)");
+}
+function updateDriveIntro(dt, br) {
+  const I = DRV.intro, t = (performance.now() - I.t0) / 1000;
+  if (t >= INTRO_SECS) { endDriveIntro(); return; }
+  const d = br.dir, rx = -d.z, rz = d.x, cy = boatSpot.boat.position.y;
+  const P = (s, lat, h) => ({ x: br.start.x + d.x * s + rx * lat, y: cy + h, z: br.start.z + d.z * s + rz * lat });
+  const wd = crowd.list.find((m) => m.type === "w"), wp = wd ? wd.obj.position : null;
+  const KF = [ // time, camera, target
+    { t: 0, p: P(-9, 0, 3.5), l: P(6, 0, 1.2) },                                  // the normal chase view behind the car
+    { t: 1.8, p: P(9, 6, 2.4), l: P(-12, 0, 1.0) },                                // round the car, out in front, looking back at the front rows
+    { t: 4.6, p: P(-1, 4.5, 1.5), l: P(-15, 0, 1.0) },                             // pushing in on the zombies and the creatures
+    { t: 6.6, p: P(-5, 3.2, 1.0), l: wp ? { x: wp.x, y: wp.y + 3.2, z: wp.z } : P(-23, 0, 3.6) }, // low, and up at the Hollow Warden
+    { t: 7.2, p: P(-5, 3.2, 1.0), l: wp ? { x: wp.x, y: wp.y + 3.2, z: wp.z } : P(-23, 0, 3.6) },
+    { t: INTRO_SECS, p: P(-9, 0, 3.5), l: P(6, 0, 1.2) },                          // and back to the player at the wheel
+  ];
+  let i = 0; while (i < KF.length - 2 && t > KF[i + 1].t) i++;
+  const a = KF[i], b = KF[i + 1], k = easeK(THREE.MathUtils.clamp((t - a.t) / (b.t - a.t), 0, 1)), L = THREE.MathUtils.lerp;
+  camera.position.set(L(a.p.x, b.p.x, k), L(a.p.y, b.p.y, k), L(a.p.z, b.p.z, k));
+  camera.lookAt(L(a.l.x, b.l.x, k), L(a.l.y, b.l.y, k), L(a.l.z, b.l.z, k));
+  const fov = 62 - 10 * Math.sin(Math.PI * THREE.MathUtils.clamp(t / INTRO_SECS, 0, 1)); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); } // a slightly tighter lens in the middle of the shot
 }
 // The car and the chase camera for the current DRV (s: how far along the causeway, lat: sideways, yawOff: the turn of the nose, v: speed). The driver's own numbers, or the driver's numbers as the passenger gets them.
 function poseCar(br, dt) {
@@ -6359,18 +6429,25 @@ function carSeatPose(side) { // side +1: the driver's seat (left; the boat: the 
   return { x: car.position.x + lx * c + lz * s, y: car.position.y + 0.12, z: car.position.z - lx * s + lz * c, yaw };
 }
 function seatAvatar(id, side) { if (!id) return; remote.seat(id, () => carSeatPose(side)); (G.seatedIds || (G.seatedIds = [])).push(id); }
-function rideCleanup() { clearEscapeCrowd(); for (const id of G.seatedIds || []) remote.seat(id, null); G.seatedIds = []; G.riding = false; G.rideRole = null; G.driveWait = null; G.friendDriving = false; G.friendSeated = false; G.rideTgt = null; if (rideBanner) rideBanner.style.display = "none"; }
+function rideCleanup() { stopIntroScore(); clearEscapeCrowd(); for (const id of G.seatedIds || []) remote.seat(id, null); G.seatedIds = []; G.riding = false; G.rideRole = null; G.driveWait = null; G.friendDriving = false; G.friendSeated = false; G.rideTgt = null; if (rideBanner) rideBanner.style.display = "none"; }
 const friendInCar = () => pairOn() && !!G.friendDriving && (G.onlineIds || []).length > 1; // the friend is the driver (the car is a car, not the boat of the Lost Civilization)
 function startRide() { // the passenger seat
   if (!boatSpot || !boatSpot.bridge || G.escaping || !friendInCar()) return;
-  G.escaping = true; G.riding = true; G.rideRole = "passenger"; G.rideLast = performance.now();
+  G.seatedAt = performance.now(); G.escaping = true; G.riding = true; G.rideRole = "passenger"; G.rideLast = performance.now();
   Object.assign(DRV, { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: camera.fov, shake: 0, snapAt: 0, doneAt: 0, rideInit: false });
   if (player) player.visible = false; if (boatSpot.pillar) boatSpot.pillar.visible = false;
   boatSpot.boat.position.copy(boatSpot.pos); boatSpot.boat.rotation.y = 0;
   if (boatSpot.bridge.sea) startSail(boatSpot.bridge); // the boat: the same start as the rower's (the passenger is seen on the stern thwart)
   seatAvatar(G.driverId, 1);
-  rideBanner.textContent = isBoatMap() ? "You are seated in the boat" : "You are seated in the car"; rideBanner.style.display = "block";
+  rideBanner.textContent = (isBoatMap() ? "You are seated in the boat" : "You are seated in the car") + " (E: get out)"; rideBanner.style.display = "block";
   sendEvt("car", { t: "p" }); sfxBuild();
+}
+function leaveVehicle() { // co-op: press E in the seat to get out again (the driver tells the passenger "x"; a passenger tells the driver "o")
+  if (performance.now() - (G.seatedAt || 0) < 800) return; // (the E that sat you down must not also get you out)
+  const what = isBoatMap() ? "boat" : "car";
+  if (G.driving) { endDrive(); }
+  else { sendEvt("car", { t: "o" }); endRide(); }
+  showHint("You got out of the " + what + ". Press E at the " + what + " to get back in.");
 }
 function endRide(msg) { // the driver left, or went quiet: back on the beach
   const was = G.riding; rideCleanup(); if (was) { endDrive(true); if (msg) showHint(msg); }
@@ -6423,6 +6500,9 @@ function onCarEvt(from, d) { // the friend's news about the car
     G.rideTgt = sea ? { x: d.x, z: d.z, h: d.h, v: d.v, ra: d.ra, rk: d.rk, lt: d.lt, d: d.d ? 1 : 0, at: performance.now() } : { s: d.s, l: d.l, y: d.y, v: d.v, w: d.w ? 1 : 0, d: d.d ? 1 : 0, at: performance.now() }; G.rideLast = performance.now();
     if (!G.friendDriving) { G.friendDriving = true; G.driverId = from; }
     if (!G.riding && !G.escaping && !G.inCave && (sea ? d.lt > 0.3 : d.s > 0.5) && !(G.view && (G.view.dead || G.view.gameOver))) startRide(); // the car has left with the friend at the wheel: you are in it, so you see the same ending
+  } else if (d.t === "o") { // the passenger got out again: the seat is free, the car waits for them once more
+    G.friendSeated = false; for (const id of G.seatedIds || []) if (id === from) remote.seat(id, null); G.seatedIds = (G.seatedIds || []).filter((id) => id !== from);
+    if (G.rideRole === "driver") { if (partnerPos()) G.driveWait = { until: performance.now() + 240000, hintAt: 0 }; showHint("Your friend got out of the " + (isBoatMap() ? "boat" : "car") + "."); }
   } else if (d.t === "x") { // the driver got out again
     G.friendDriving = false; G.friendSeated = false;
     for (const id of G.seatedIds || []) remote.seat(id, null); G.seatedIds = [];
@@ -6448,13 +6528,13 @@ function breakBarrier(br) { // the car hits the barrier fast enough: every block
 var crowd = { list: [], on: false, t0: 0, nextGrowl: 0, cx: 0, cz: 0, cy: 1, wx: 0, wy: 3, wz: 0, camA: { x: 0, y: 2, z: 0 }, camB: { x: 0, y: 2, z: 0 }, far: 1e9 };
 function easeK(u) { return u * u * (3 - 2 * u); }
 function clearEscapeCrowd() { if (!crowd) return; for (const m of crowd.list) if (m.obj.parent) m.obj.parent.remove(m.obj); crowd.list.length = 0; crowd.on = false; }
-function spawnEscapeCrowd(br) {
+function spawnEscapeCrowd(br, intro) { // intro: the opening scene, the horde stands behind the car at the start of the causeway (wide, on the island side)
   if (crowd.on) return;
-  const sea = !!br.sea, d = br.dir, rx = -d.z, rz = d.x, half = sea ? 9 : B.vehicle.bridgeWidth / 2 - 1.4, s0 = sea ? 0 : br.wallS, at = (s, lat) => ({ x: br.start.x + d.x * s + rx * lat, z: br.start.z + d.z * s + rz * lat });
+  const sea = !!br.sea, d = br.dir, rx = -d.z, rz = d.x, half = intro ? 7 : sea ? 9 : B.vehicle.bridgeWidth / 2 - 1.4, s0 = intro ? -4 : sea ? 0 : br.wallS, at = (s, lat) => ({ x: br.start.x + d.x * s + rx * lat, z: br.start.z + d.z * s + rz * lat });
   crowd.on = true; crowd.t0 = performance.now(); crowd.nextGrowl = crowd.t0 + 600;
   crowd.far = sea ? 140 : 1e9; // (the boat: the growls fade out once it is far from the shore)
   const kinds = ["walker", "stalker", "runner", "brute", "heavy", "stalker", "walker", "runner"], N = PHONE ? 10 : sea ? 25 : 15, ROAD_Y = 0.47, rows = Math.ceil(N / 5); // (the boat's beach is wide: five rows of them, zombies and creatures)
-  const gy = (x, z) => (sea ? Math.max(islandHeight(x, z), boatSpot.pos.y - 0.3) : ROAD_Y); // the road is flat; on the beach the crowd stands on the ground
+  const gy = (x, z) => (intro ? Math.max(ROAD_Y, islandHeight(x, z)) : sea ? Math.max(islandHeight(x, z), boatSpot.pos.y - 0.3) : ROAD_Y); // the road is flat; on the beach the crowd stands on the ground
   for (let i = 0; i < N; i++) {
     const row = Math.floor(i / 5), col = i % 5, kind = kinds[i % kinds.length], isC = kind === "stalker" || kind === "brute";
     const lat = THREE.MathUtils.clamp((col - 2) * (half / 2.1) + (row % 2 ? half / 4.2 : 0), -half, half), p = at(s0 - 5 - row * 3.6 - (col % 2) * 0.9, lat), py = gy(p.x, p.z);
@@ -6472,7 +6552,7 @@ function spawnEscapeCrowd(br) {
     crowd.cy = ay0 + 0.8; crowd.wx = wp.x; crowd.wy = wy + 2.4; crowd.wz = wp.z;
     crowd.camA = { x: c0.x, y: Math.max(gy(c0.x, c0.z), boatSpot.pos.y - 0.3) + 1.9, z: c0.z }; crowd.camB = { x: c1.x, y: Math.max(gy(c1.x, c1.z), boatSpot.pos.y - 0.3) + 1.3, z: c1.z };
   }
-  sfxEscapeGrowls(300); // the first chorus
+  if (!intro) sfxEscapeGrowls(300); // the first chorus (the opening scene has its own score instead)
 }
 function updateEscapeCrowd(dt, carPos) { // everyone turned to the car, standing (the zombies reach out for it), the creatures breathing, and a growl every so often
   if (!crowd.on) return;
@@ -6482,7 +6562,7 @@ function updateEscapeCrowd(dt, carPos) { // everyone turned to the car, standing
     if (m.type === "z") animateZombie(o, dt, false, 0, now);
     else if (m.type === "c") { const ud = o.userData, ph = ud.bobPhase || 0; o.position.y = (ud.baseY || o.position.y) + Math.sin(now * 0.004 + ph) * 0.04; }
   }
-  if (now > crowd.nextGrowl && Math.hypot(carPos.x - crowd.cx, carPos.z - crowd.cz) < crowd.far) {
+  if (now > crowd.nextGrowl && !DRV.intro && Math.hypot(carPos.x - crowd.cx, carPos.z - crowd.cz) < crowd.far) {
     crowd.nextGrowl = now + 550 + Math.random() * 800;
     const pick = crowd.list[(Math.random() * crowd.list.length) | 0];
     sfxGrowl(pick && pick.type === "w" ? 1.7 : 0.9); if (Math.random() < 0.4) setTimeout(() => sfxGrowl(0.7 + Math.random() * 0.5), 140);
@@ -6792,7 +6872,8 @@ if (isTouch) {
   renderer.domElement.addEventListener("touchend", (e) => { for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null; });
   renderer.domElement.addEventListener("touchcancel", (e) => { for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null; });
 
-  document.getElementById("btnInteract").addEventListener("touchstart", (e) => { e.preventDefault(); triggerInteract(); });
+  document.getElementById("btnInteract").addEventListener("touchstart", (e) => { e.preventDefault(); G.keys["e"] = true; triggerInteract(); }); // (held: pulls a spike trap off your foot)
+  for (const ev of ["touchend", "touchcancel"]) document.getElementById("btnInteract").addEventListener(ev, () => { G.keys["e"] = false; });
   document.getElementById("btnSprint").addEventListener("touchstart", (e) => { e.preventDefault(); G.sprint = true; });
   document.getElementById("btnSprint").addEventListener("touchend", (e) => { e.preventDefault(); G.sprint = false; });
   document.getElementById("btnFire").addEventListener("touchstart", (e) => { e.preventDefault(); triggerAttack(); });

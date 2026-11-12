@@ -529,6 +529,7 @@ function buildProps(K, def, mapId, R) {
       if (mapId === "forest" && def.style === "rock") buildForestWaterfall(K, def, c, p, root);
       const m = invisible(K, p.x, 0.5, p.z); addEntry({ mesh: m, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.pool, onTake: () => {
         if (TL.G.view && TL.G.view.stamina < 12) { TL.pushToast(CV.text.exhausted, true); return false; }
+        if (TL.startPickupAnim) TL.startPickupAnim(); // (bends down to the water, like picking up food)
         TL.send({ type: "action", action: { type: "gather", resource: "water" } }); TL.playTone({ freq: 500, duration: 0.18, gain: 0.2, slideTo: 700 }); return false; } });
     } else if (mk.t === "shroom") {
       for (let i = 0; i < 6; i++) { const x = (R() - 0.5) * 0.9, z = (R() - 0.5) * 0.9, h = 0.2 + R() * 0.25; cyl(g, 0.03, 0.04, h, K.mat(0xd9d4c0, 1), x, h / 2, z, 0, 0, 0, 6); rock(g, 0.11 + R() * 0.05, K.mat(0x6dd5c0, 0.8, 0, { emissive: 0x2f8f7c, emissiveIntensity: 0.9 }), x, h + 0.04, z, 1, 0.55, 1); }

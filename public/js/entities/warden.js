@@ -19,7 +19,7 @@ const W = BALANCE.warden;
 // The Warden's body is the zombie boss model (public/models/zombies/boss.glb, a Mixamo-rigged mesh with one walking clip). It walks with that clip (the clip time follows the
 // walking phase, so the stomps land on its footfalls) and the wind-up / strike / stagger / fall are bones turned on top of it. Until the file has loaded (or if it cannot be
 // loaded) the old primitive body below is used, so the Warden always exists.
-const BOSS = { url: "/models/zombies/boss.glb", height: 3.5, step: 0.74, t0: 0.5, passing: 0.51, naturalSpeed: 2.0, maxRate: 2.3, bright: 1.5, glowSelf: 0.18, windArm: 2.5, strikeArm: 0.9, tpl: null, failed: false, started: false }; // (step / t0 / passing: the clip has a footfall every 0.74 s, the first at 0.5 s, and its legs pass each other half a step later)
+const BOSS = { url: "/models/zombies/boss.glb", height: 5.0, step: 0.74, t0: 0.5, passing: 0.51, naturalSpeed: 2.0, maxRate: 2.3, bright: 1.5, glowSelf: 0.18, windArm: 2.5, strikeArm: 0.9, tpl: null, failed: false, started: false }; // (step / t0 / passing: the clip has a footfall every 0.74 s, the first at 0.5 s, and its legs pass each other half a step later)
 function loadBoss(THREE) {
   if (BOSS.started) return; BOSS.started = true;
   new GLTFLoader().load(PHONE ? "/models/zombies/lite/boss.glb" : BOSS.url, async (g) => {
@@ -44,6 +44,7 @@ export function wardenWatcherModel() {
 // states: PATROL (roams the land along a waypoint loop, spots the player by sight / hearing), ALERT (spotted, grace period),
 // STALK (hunts the player), WINDUP (900 ms telegraph), STRIKE (claw sweep, one hit check), COOLDOWN (backs away, no attacks), DEAD
 const DEAD = "dead", PATROL = "patrol", ALERT = "alert", STALK = "stalk", WINDUP = "windup", STRIKE = "strike", COOLDOWN = "cooldown";
+const THROW = "throw"; // it winds up and throws a spike trap from its hand (see "the spike trap" below)
 const SEARCH = "search", CHECK = "check", POUND = "pound", GUARD = "guard", EMERGE = "emerge", GRAB = "grab"; // GRAB: it holds the player in its hand, lifts, and throws // the hunt states: see the comment above updateWarden()
 
 let C = null; // ctx from client.js
@@ -61,6 +62,7 @@ function blank() {
     guardUntil: 0, guardSpot: null, wasUnderground: false, checkSpot: null, inspectAt: 0, poundSpot: null, poundStart: 0, poundNext: 0, poundHits: 0, poundUp: false, tentUntil: 0,
     slowUntil: 0, blindUntil: 0, lure: null, lureToasted: false, flares: [], flareMat: null, flareTex: null, emerging: false, emergeUntil: 0,
     nextBreathAt: 0, exhaleAt: 0, exhaleV: 0, nextGrowlAt: 0, prevPx: null, prevPz: null, pspeed: 0, flinchAt: 0, D: null, sideSign: 1, stuckT: 0,
+    nextTrapAt: 0, nextTrapRoll: 0, nextSpotAt: 0, trapReleased: false, throwAim: null, seenSpots: [], trapQueue: [], queueUntil: 0, proj: [], traps: [], held: null, trapSeq: 0,
   };
 }
 
@@ -82,6 +84,7 @@ export function initWarden(ctx) {
 }
 
 export function resetWarden() {
+  if (C) clearTraps(); // (thrown traps, the one in its hand, and a player caught in one)
   if (C && S.bane) {
     for (const b of [S.bane, S.bane2]) { if (!b) continue; C.scene.remove(b.mesh); const j = C.ammoBoxes.indexOf(b); if (j !== -1) C.ammoBoxes.splice(j, 1); }
     for (const R of S.baneRess || [S.baneRes]) { for (const g of R.geo) g.dispose(); for (const m of R.mat) m.dispose(); }
@@ -540,11 +543,54 @@ export function friendTookCache() { // (the computer that runs the Warden) the f
   if (!C || !S.built || !S.entry || S.entry.taken) return;
   S.entry.taken = true; C.softHide(S.cache);
 }
+// ── the death cry (about 5 s): a loud roar that shakes with pain and falls away, a last breath, then the body hits the ground (stone, earth and grit). Built from the throat model below:
+// a pulsed source with a little pitch jitter and a sub-octave, four moving formants (the mouth opening and closing), a breath of air and a chest thump; no clipping. Louder the closer you are.
+let DEATHIR = null;
+function sfxWardenDeath() {
+  const au = C.getAudio && C.getAudio(); if (!au || !au.actx || !au.master || !au.noise) return;
+  const c = au.actx, sr = c.sampleRate, rp = S.root ? S.root.position : null, pl = C.player;
+  const dist = rp && pl ? Math.hypot(pl.position.x - rp.x, pl.position.z - rp.z) : 20, level = 0.3 + 0.7 * vol(dist, 110);
+  if (!DEATHIR || DEATHIR.sr !== sr) { const n = Math.floor(sr * 3.4), ir = c.createBuffer(2, n, sr); for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = 0; i < n; i++) { const t = i / n, k = 0.9 - 0.78 * Math.min(1, t * 1.6), x = (Math.random() * 2 - 1) * Math.pow(1 - t, 2.2); lp += (x - lp) * k; d[i] = lp * 1.6; } for (const [tm, a] of [[0.011, 0.5], [0.019, -0.4], [0.031, 0.35], [0.047, -0.3], [0.071, 0.25]]) d[Math.floor((tm + ch * 0.004) * sr)] += a; } const re = new Float32Array(48), im = new Float32Array(48); for (let h = 1; h < 48; h++) im[h] = 1 / Math.pow(h, 1.9); DEATHIR = { sr, ir, wave: c.createPeriodicWave(re, im) }; }
+  const out = c.createGain(); out.gain.value = 0.7 * level; out.connect(au.master);
+  const bus = c.createGain(); bus.connect(out); const wet = c.createGain(), rev = c.createConvolver(), vg = c.createGain(); wet.gain.value = 0.42; rev.buffer = DEATHIR.ir; vg.gain.value = 0.5; bus.connect(wet).connect(rev).connect(vg).connect(out);
+  const now = c.currentTime, rnd = (a, b) => a + Math.random() * (b - a);
+  const env = (pts, dest) => { const g = c.createGain(); g.gain.setValueAtTime(Math.max(pts[0][1], 0.0001), now + pts[0][0]); for (let i = 1; i < pts.length; i++) g.gain.linearRampToValueAtTime(Math.max(pts[i][1], 0.0001), now + pts[i][0]); g.connect(dest || bus); return g; };
+  const nz = (type, f, f2, q, t, d, dest) => { const s = c.createBufferSource(), fl = c.createBiquadFilter(), t0 = now + t; s.buffer = au.noise; s.loop = true; fl.type = type; fl.Q.value = q; fl.frequency.setValueAtTime(f, t0); if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t0 + d); s.connect(fl).connect(dest); s.start(t0, Math.random() * 2); s.stop(t0 + d + 0.1); return fl; };
+  const osc = (type, f, f2, t, d, dest) => { const o = c.createOscillator(), t0 = now + t; o.type = type; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + d); o.connect(dest); o.start(t0); o.stop(t0 + d + 0.1); };
+  const pn = (p) => { const s = c.createStereoPanner(); s.pan.value = p; s.connect(bus); return s; };
+  const hit = (t, d, type, f, f2, q, v, p) => nz(type, f, f2, q, t, d, env([[t, 0.0001], [t + 0.004, v], [t + d, 0.0001]], p === undefined ? bus : pn(p)));
+  const voice = (t, d, f0, f1, v, o) => { // the throat
+    const T0 = now + t, size = o.size || 1, out2 = env([[t, 0.0001], [t + d * (o.att || 0.14), v], [t + d * 0.62, v * 0.85], [t + d, 0.0001]]);
+    const s = c.createOscillator(); s.setPeriodicWave(DEATHIR.wave); s.frequency.setValueAtTime(f0, T0); s.frequency.exponentialRampToValueAtTime(Math.max(20, f1), T0 + d);
+    const sub = c.createOscillator(); sub.type = "triangle"; sub.frequency.setValueAtTime(f0 / 2, T0); sub.frequency.exponentialRampToValueAtTime(Math.max(10, f1 / 2), T0 + d);
+    const mix = c.createGain(); s.connect(mix); const subg = c.createGain(); subg.gain.value = 0.45; sub.connect(subg).connect(mix);
+    const jit = Math.min(o.jit === undefined ? 9 : o.jit, 25), ls = [s, sub];
+    for (const r of [3.3, 7.9, 13.1, 5.2]) { const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = r * rnd(0.8, 1.25); lg.gain.value = jit * rnd(0.5, 1); l.connect(lg); lg.connect(s.detune); lg.connect(sub.detune); ls.push(l); }
+    const gate = c.createGain(); gate.gain.value = 0.85; mix.connect(gate);
+    for (const [r, dp] of [[o.rough, 0.09], [o.rough * 1.37, 0.05], [o.rough * 0.61, 0.04]]) { const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = r * rnd(0.9, 1.1); lg.gain.value = dp; l.connect(lg).connect(gate.gain); ls.push(l); }
+    const ws = c.createWaveShaper(), cv = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 512 - 1; cv[i] = Math.tanh(x * 0.6) / Math.tanh(0.6); } ws.curve = cv; gate.connect(ws);
+    const fm = 1 / size;
+    for (const [a, b, q, gn] of [[380, 700, 9, 1.0], [820, 1150, 10, 0.75], [2400, 2000, 12, 0.1], [3300, 3000, 14, 0.04]]) { const bp = c.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = q; bp.frequency.setValueAtTime(a * fm, T0); bp.frequency.linearRampToValueAtTime(b * fm, T0 + d * 0.5); bp.frequency.linearRampToValueAtTime(a * fm * 1.05, T0 + d); const g = c.createGain(); g.gain.value = gn; ws.connect(bp).connect(g).connect(out2); }
+    nz("bandpass", 1100 * fm, 0, 0.6, t, d, env([[t, 0.0001], [t + d * 0.2, v * 0.28 * Math.min(o.air, 1.2)], [t + d, 0.0001]]));
+    const ch = c.createOscillator(); ch.type = "sine"; ch.frequency.setValueAtTime(f0 * 0.5, T0); ch.frequency.exponentialRampToValueAtTime(Math.max(12, f1 * 0.5), T0 + d); ch.connect(env([[t, 0.0001], [t + d * 0.15, v * 0.5], [t + d, 0.0001]])); ls.push(ch);
+    for (const x of ls) { x.start(T0); x.stop(T0 + d + 0.1); }
+  };
+  voice(0, 1.0, 96, 70, 0.9, { size: 1.3, att: 0.05, rough: 30, air: 1.3 }); // the roar
+  voice(0.95, 1.6, 74, 34, 0.65, { size: 1.35, rough: 20, jit: 55, air: 0.9 }); // it shakes and falls away
+  nz("bandpass", 700, 1900, 0.7, 2.4, 0.5, env([[2.4, 0.0001], [2.75, 0.1], [2.9, 0.0001]])); // the last breath
+  { // the body hits the ground: a knock that sets stone-like resonances ringing, a deep drop, grit and stones
+    const t = 2.9; hit(t, 0.03, "lowpass", 2200, 300, 0.7, 0.8);
+    for (const [f, q, dec, gn] of [[46, 32, 1.1, 1.0], [72, 30, 0.8, 0.85], [110, 28, 0.55, 0.6], [168, 24, 0.38, 0.4], [260, 20, 0.25, 0.25]]) nz("bandpass", f, 0, q, t, dec, env([[t, 0.0001], [t + 0.004, gn], [t + dec, 0.0001]]));
+    osc("sine", 70, 20, t, 1.4, env([[t, 0.0001], [t + 0.008, 0.85], [t + 1.4, 0.0001]]));
+    for (let i = 0; i < 22; i++) hit(t + 0.06 + rnd(0, 1.6), 0.05, "bandpass", rnd(500, 3200), 0, 4, rnd(0.04, 0.14), rnd(-0.8, 0.8));
+    nz("bandpass", 1200, 250, 0.9, t + 0.05, 2.0, env([[t + 0.05, 0.0001], [t + 0.95, 0.14], [t + 2.05, 0.0001]]));
+  }
+  setTimeout(() => { try { out.disconnect(); } catch { /* already gone */ } }, 9000);
+}
 function die(now) {
   if (S.grabbing) { S.grabbing = false; C.endSeize(); } // it lets go: you fall
   S.state = DEAD; S.enterAt = now; S.hunting = false; S.enraged = false; S.root.userData.windupAt = 0; removeFromRadar();
-  C.playTone({ freq: 70, type: "sawtooth", duration: 1.6, gain: 0.35, slideTo: 25 });
-  C.playNoiseBurst({ duration: 1.2, filterType: "lowpass", freq: 200, q: 0.5, gain: 0.25 });
+  sfxWardenDeath();
   C.pushToast(W.bane.fallenText, true);
   C.registerKill();
 }
@@ -661,6 +707,7 @@ const vol = (distance, range) => clamp01(1 - distance / range);
 function enter(state, now) {
   S.state = state; S.enterAt = now; S.hitDone = false; S.stuck = 0; if (state !== EMERGE) S.emerging = false; if (state !== POUND) S.poundUp = false;
   if (state === WINDUP) S.atk = pickAttack();
+  if (state === THROW) { S.atk = "throw"; S.trapReleased = false; }
   S.root.userData.windupAt = state === WINDUP && S.tgtLocal !== false ? now : 0; // client.js updateThreat() reads windupAt for the red screen-edge arrow / vignette (not when it is winding up at the friend)
   addToRadar(); // the Warden is on the danger radar (within radar range) whenever it is alive
   const A = W.audio;
@@ -773,12 +820,13 @@ function pose(dt, now) {
   const A = W.anim, rg = S.rig, E = W.eye, st = S.state;
   S.postureTarget = st === DEAD ? 0 : st === PATROL || st === GUARD || st === EMERGE ? 0.9 : st === COOLDOWN ? 0.55 : 1;
   S.posture += (S.postureTarget - S.posture) * Math.min(1, dt * A.postureRate);
-  if (st === STRIKE) { const t = clamp01((now - S.enterAt) / W.attack.strikeMs); S.strike = Math.sin(t * Math.PI * 0.5); S.wind = 1 - S.strike; }
+  if (st === THROW) { const t = (now - S.enterAt) / 1000, TT = W.trap; S.wind = clamp01(t / (TT.swingAt * 0.8)); S.strike = Math.sin(clamp01((t - TT.swingAt) / 0.3) * Math.PI * 0.5); } // the arm goes back and up (wind stays full), then whips forward (strike)
+  else if (st === STRIKE) { const t = clamp01((now - S.enterAt) / W.attack.strikeMs); S.strike = Math.sin(t * Math.PI * 0.5); S.wind = 1 - S.strike; }
   else { S.strike += (0 - S.strike) * Math.min(1, dt * A.windRate * 0.5); S.wind += (((st === WINDUP || (st === POUND && S.poundUp)) ? 1 : 0) - S.wind) * Math.min(1, dt * A.windRate); }
   const p = S.posture, w = S.wind, s = S.strike, tm = now / 1000;
   if (st !== GRAB) { S.gl += (0 - S.gl) * Math.min(1, dt * 6); S.gt += (0 - S.gt) * Math.min(1, dt * 6); }
   updateBar();
-  if (rg.boss) bossBody(rg.boss, dt, now, w, s);
+  if (rg.boss) { bossBody(rg.boss, dt, now, w, s); updateHeldTrap(now); } // (after the bones: the trap sits in the hand wherever the hand is)
   else {
   if (S.moving) S.phase += dt * A.phaseRate * (S.curSpeed / W.move.stalkSpeed); else S.phase += dt * 0.5;
   const sw = S.moving ? Math.sin(S.phase) * A.stepSwing : 0, cs = Math.cos(S.phase);
@@ -804,11 +852,11 @@ function pose(dt, now) {
   }
   }
   // eyes: dark while hidden, brighter with each state, a little brighter at night
-  const target = (st === PATROL ? E.patrol : st === ALERT || st === EMERGE ? E.alert : st === STALK || st === SEARCH || st === CHECK || st === GUARD ? E.stalk : st === WINDUP || st === POUND ? E.windup : st === STRIKE ? E.strike : st === COOLDOWN ? E.cooldown : E.hidden)
+  const target = (st === PATROL ? E.patrol : st === ALERT || st === EMERGE ? E.alert : st === STALK || st === SEARCH || st === CHECK || st === GUARD ? E.stalk : st === WINDUP || st === POUND || st === THROW ? E.windup : st === STRIKE ? E.strike : st === COOLDOWN ? E.cooldown : E.hidden)
     * (C.G.view && C.G.view.isNight ? E.nightMult : 1);
   S.eye += (target - S.eye) * Math.min(1, dt * E.fadeRate);
   const g = S.eye, on = g > 0.05, EC = W.eyeColor;
-  const redT = st === DEAD ? 0 : (S.hunting || st === ALERT || st === WINDUP || st === STRIKE || st === STALK || st === SEARCH || st === POUND) ? 1 : 0;
+  const redT = st === DEAD ? 0 : (S.hunting || st === ALERT || st === WINDUP || st === STRIKE || st === THROW || st === STALK || st === SEARCH || st === POUND) ? 1 : 0;
   S.red += (redT - S.red) * Math.min(1, dt * EC.redRate);
   const er = EC.calm[0] + (EC.hunting[0] - EC.calm[0]) * S.red, eg = EC.calm[1] + (EC.hunting[1] - EC.calm[1]) * S.red, eb = EC.calm[2] + (EC.hunting[2] - EC.calm[2]) * S.red;
   S.res.m.eye.color.setRGB(er * g, eg * g, eb * g);
@@ -871,6 +919,8 @@ function bossBody(B, dt, now, w, s) {
     lean += 0.25 * w + 0.45 * s - 0.3 * gl + 0.8 * gt;
     aR = holding ? 1.5 + 1.0 * gl - 2.0 * gt : gl > 0.001 || gt > 0.001 ? 1.5 + 1.0 * gl - 2.0 * gt : 1.5 * both;
     yawR = 0.2 * both * (1 - gl); aL = -0.5 * Math.max(both, gl); fR = holding ? 0.55 * (1 - gt) : gl > 0.001 ? 0.6 * gl * (1 - gt) : 0; neck = -0.2 * gl + 0.2 * gt;
+  } else if (atk === "throw") { // a one-armed overhand throw: the right arm goes back and up with the trap in the hand, the body leans back, then the arm whips forward and down and the trap leaves the hand
+    lean += -0.3 * w + 0.6 * s; twist = -0.4 * w + 0.55 * s; aR = lerp(2.7 * w, 0.3, s); yawR = -0.5 * w + 0.45 * s; fR = 0.9 * s + 0.2 * w * (1 - s); aL = -0.4 * Math.max(w, s); neck = -0.2 * w + 0.2 * s;
   } else { lean += -0.4 * w + 0.6 * s; aR = aL = lerp(lerp(0, BOSS.windArm, w), BOSS.strikeArm, s); fR = fL = 0.5 * s; neck = -0.35 * w + 0.15 * s; } // both arms over the head, then down in front
   // what makes it move like something heavy and alive: it leans into a run, the shoulders lead a turn and the body banks into it, it breathes and looks about while it is not hunting,
   // and a hit of the Bane throws its head and arms back for a moment
@@ -1047,11 +1097,186 @@ export function noteNoise(x, z, radius) {
   S.known = { x, z, t: now, heard: true }; startSearch(now);
 }
 
+// ── the spike trap ───────────────────────────────────────────────────────────────────────────────────────────────
+// The Warden throws it with its own hand: state THROW. It winds up with the trap in its right hand (a copy sits on the hand bone), swings, and at W.trap.releaseAt the trap leaves the hand
+// (the hand bone's world position) on a real arc to where it aims: your PREDICTED position (your walking, a little ahead of you) while it can see you, or the last place it SAW you
+// once it cannot (behind a tree, round a wall, out of sight): it never follows you through anything. The trap flies spinning, lands, opens, and is armed. Step on it (on foot: a jump clears it)
+// and it snaps shut on your foot: you cannot move; hold E while looking at it to free yourself; stuck too long and it keeps hurting you.
+// Two players: the computer that runs the Warden sends the throw ("wtrap": where the trap leaves the hand and how fast); both computers then fly the same arc and land the same trap. A player
+// stepping on one tells the other ("wtspr"), freeing it too ("wtx"). The damage goes through the game's own sendDamage (the server bounds it like any Warden hit).
+const _hp = new THREE_NS.Vector3(), _cf = new THREE_NS.Vector3(), _ct = new THREE_NS.Vector3();
+let TRAPRES = null, TRAPUI = null;
+function trapRes() {
+  if (TRAPRES) return TRAPRES;
+  const THREE = C.THREE;
+  TRAPRES = { base: new THREE.CylinderGeometry(0.55, 0.6, 0.07, 10), pad: new THREE.CylinderGeometry(0.15, 0.15, 0.05, 8), jaw: new THREE.BoxGeometry(0.62, 0.05, 0.95), spike: new THREE.ConeGeometry(0.04, 0.17, 5),
+    metal: new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.5, metalness: 0.6 }), rust: new THREE.MeshStandardMaterial({ color: 0x7a4426, roughness: 0.8, metalness: 0.3 }), tip: new THREE.MeshStandardMaterial({ color: 0xc9c6b4, roughness: 0.35, metalness: 0.7 }) };
+  return TRAPRES;
+}
+function setJaws(g, k) { for (const j of g.userData.jaws) j.rotation.z = j.userData.sx * (-0.06 - 1.2 * k); } // k: 0 shut, 1 wide open
+function buildTrapMesh(open) { // a round plate with a trigger pad and two toothed jaws
+  const THREE = C.THREE, R = trapRes(), g = new THREE.Group(), jaws = [];
+  const base = new THREE.Mesh(R.base, R.metal); base.position.y = 0.035; g.add(base);
+  const pad = new THREE.Mesh(R.pad, R.rust); pad.position.y = 0.09; g.add(pad);
+  for (const sx of [-1, 1]) {
+    const j = new THREE.Group(); j.position.set(sx * 0.55, 0.09, 0); j.userData.sx = sx;
+    const arm = new THREE.Mesh(R.jaw, R.rust); arm.position.x = -sx * 0.31; j.add(arm);
+    for (let i = 0; i < 5; i++) { const sp = new THREE.Mesh(R.spike, R.tip); sp.position.set(-sx * 0.55, 0.09, -0.36 + i * 0.18); j.add(sp); }
+    g.add(j); jaws.push(j);
+  }
+  g.userData.jaws = jaws; setJaws(g, open ? 1 : 0);
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; o.raycast = () => { }; } });
+  return g;
+}
+function handWorld(v) { // where the Warden's right hand is
+  const b = S.rig && S.rig.boss && S.rig.boss.bones.handR, rp = S.root.position;
+  if (b) b.getWorldPosition(v); else v.set(rp.x + Math.sin(S.yaw) * 0.8, rp.y + 2.6, rp.z + Math.cos(S.yaw) * 0.8);
+  return v;
+}
+function updateHeldTrap(now) { // the trap it carries: in its hand from the start of the throw until it lets go
+  const T = W.trap, carrying = S.state === THROW && (now - S.enterAt) / 1000 < T.releaseAt;
+  if (!S.held) { if (!carrying) return; S.held = buildTrapMesh(false); S.held.scale.setScalar(1.5); C.scene.add(S.held); }
+  S.held.visible = carrying; if (!carrying) return;
+  handWorld(_hp); S.held.position.copy(_hp); S.held.rotation.set(0.7, S.yaw, 0.5);
+}
+function maybeThrow(now) { // it has lost you and has places in mind (where it SAW you while it chased you): throw a trap at the next one; true = the throw has begun
+  const T = W.trap;
+  if (now > S.queueUntil) S.trapQueue.length = 0;
+  if (!T.enabled || !S.trapQueue.length || now < S.nextTrapAt || now < S.nextTrapRoll || S.grabbing || now < S.stagger || now < S.blindUntil) return false;
+  S.nextTrapRoll = now + T.rollSecs * 1000;
+  const rp = S.root.position;
+  while (S.trapQueue.length) {
+    const s = S.trapQueue.shift(), kd = Math.hypot(s.x - rp.x, s.z - rp.z);
+    if (kd < T.minDist || kd > T.maxDist || C.islandHeight(s.x, s.z) < W.territory.minLandHeight * 0.6) continue; // too close, too far (it throws from where it stands) or out at sea: that place is skipped
+    const a = Math.random() * Math.PI * 2, r = Math.random() * T.scatter; // a little off, so the traps lie around the place, not exactly on it
+    S.throwAim = { x: s.x + Math.cos(a) * r, z: s.z + Math.sin(a) * r };
+    enter(THROW, now); return true;
+  }
+  return false;
+}
+function releaseTrap(now) { // the trap leaves the hand and flies to the place it has in mind (never to where you are now: it cannot see you)
+  S.trapReleased = true;
+  const T = W.trap, D = S.D || W.difficulty[2], rp = S.root.position;
+  handWorld(_hp); const hx = _hp.x, hy = _hp.y, hz = _hp.z;
+  let { x: tx, z: tz } = S.throwAim || { x: rp.x + Math.sin(S.yaw) * 12, z: rp.z + Math.cos(S.yaw) * 12 };
+  if (C.islandHeight(tx, tz) < W.territory.minLandHeight * 0.6) { tx = rp.x + (tx - rp.x) * 0.5; tz = rp.z + (tz - rp.z) * 0.5; } // (never out to sea: half way)
+  const dist = Math.hypot(tx - hx, tz - hz), tf = Math.min(1.7, Math.max(0.55, dist / T.speed)), gy = C.islandHeight(tx, tz) + 0.05;
+  const d = { id: "w" + (++S.trapSeq) + Math.random().toString(36).slice(2, 6), x: +hx.toFixed(2), y: +hy.toFixed(2), z: +hz.toFixed(2), vx: +((tx - hx) / tf).toFixed(2), vy: +((gy - hy + 0.5 * T.gravity * tf * tf) / tf).toFixed(2), vz: +((tz - hz) / tf).toFixed(2) };
+  spawnProjectile(d);
+  if (C.pair && C.pair.on() && C.pair.online()) C.pair.evt("wtrap", d);
+  S.nextTrapAt = now + (S.trapQueue.length ? T.gapSecs : T.cooldownSecs) * 1000 * D.cooldown; // the next trap of this batch soon, the next batch much later
+}
+let TRAPMSG = null, trapMsgTimer = 0;
+function showTrapMsg() { // a soft line low on the screen: "The Warden throws a trap for you"
+  if (!TRAPMSG) {
+    TRAPMSG = document.createElement("div");
+    TRAPMSG.style.cssText = "position:fixed;left:50%;bottom:11%;transform:translateX(-50%);padding:6px 16px;border-radius:10px;background:rgba(10,14,12,.5);color:#f1e4d2;font:600 14px/1.3 ui-sans-serif,system-ui,sans-serif;letter-spacing:.02em;z-index:29;pointer-events:none;opacity:0;transition:opacity .4s";
+    TRAPMSG.textContent = "The Warden throws a trap for you"; document.body.appendChild(TRAPMSG);
+  }
+  TRAPMSG.style.opacity = "1"; clearTimeout(trapMsgTimer); trapMsgTimer = setTimeout(() => { if (TRAPMSG) TRAPMSG.style.opacity = "0"; }, 2600);
+}
+function spawnProjectile(d) { // a trap in the air (here, and on the friend's computer: the same arc)
+  if (C.player && !C.G.inCave && Math.hypot(C.player.position.x - d.x, C.player.position.z - d.z) < 90) showTrapMsg();
+  const mesh = buildTrapMesh(false); mesh.scale.setScalar(1.15); mesh.position.set(d.x, d.y, d.z); C.scene.add(mesh);
+  S.proj.push({ id: d.id, mesh, x: d.x, y: d.y, z: d.z, vx: d.vx, vy: d.vy, vz: d.vz, t: 0, sx: 7 + Math.random() * 4, sz: 5 + Math.random() * 4 });
+}
+function removeTrapObj(tr) { if (tr.mesh.parent) tr.mesh.parent.remove(tr.mesh); const i = S.traps.indexOf(tr); if (i !== -1) S.traps.splice(i, 1); if (C.G.trapped && C.G.trapped.trap === tr) { C.G.trapped = null; trapUiHide(); } }
+function landProjectile(p, gy, now) {
+  const T = W.trap, pl = C.player, dP = pl ? Math.hypot(pl.position.x - p.x, pl.position.z - p.z) : 99, v = vol(dP, 70);
+  if (gy < 0.3) { // into the sea: it sinks
+    p.mesh.parent.remove(p.mesh); C.burst(p.x, 0.1, p.z, 0xcfe8ff, 10); if (v > 0) C.playNoiseBurst({ duration: 0.3, filterType: "lowpass", freq: 900, q: 0.5, gain: 0.3 * v }); return;
+  }
+  p.mesh.rotation.set(0, Math.random() * Math.PI * 2, 0); p.mesh.scale.setScalar(1); p.mesh.position.set(p.x, gy, p.z);
+  const tr = { id: p.id, mesh: p.mesh, x: p.x, z: p.z, y: gy, born: now, armedAt: now + 500, open: 0, sprung: false, closeAt: 0 };
+  S.traps.push(tr);
+  while (S.traps.length > T.maxTraps) removeTrapObj(S.traps[0]);
+  C.burst(p.x, gy + 0.2, p.z, 0x7a6548, 14);
+  if (v > 0) { C.playNoiseBurst({ duration: 0.12, filterType: "bandpass", freq: 1700, q: 1.2, gain: 0.45 * v }); C.playTone({ freq: 95, type: "sine", duration: 0.25, gain: 0.4 * v, slideTo: 40 }); setTimeout(() => { if (S.traps.includes(tr)) C.playNoiseBurst({ duration: 0.08, filterType: "highpass", freq: 3200, q: 0.8, gain: 0.3 * v }); }, 260); } // the thud, then the jaws clacking open
+}
+function trapUi() {
+  if (TRAPUI) return TRAPUI;
+  const box = document.createElement("div"), msg = document.createElement("div"), sub = document.createElement("div"), bar = document.createElement("div"), fill = document.createElement("i");
+  box.style.cssText = "position:fixed;left:50%;bottom:22%;transform:translateX(-50%);min-width:290px;padding:12px 22px;border-radius:12px;background:rgba(10,14,12,.8);border:1px solid rgba(255,90,60,.6);color:#f3e9dc;font:700 18px/1.3 ui-sans-serif,system-ui,sans-serif;z-index:31;pointer-events:none;display:none;text-align:center";
+  sub.style.cssText = "font:600 12px/1.3 ui-sans-serif,system-ui,sans-serif;opacity:.75;margin-top:4px;min-height:16px";
+  bar.style.cssText = "position:relative;height:9px;border-radius:5px;background:rgba(255,255,255,.14);margin-top:8px;overflow:hidden";
+  fill.style.cssText = "position:absolute;left:0;top:0;bottom:0;width:0;background:#ff7a3c";
+  msg.textContent = "HOLD E TO REMOVE TRAP"; bar.appendChild(fill); box.append(msg, bar, sub); document.body.appendChild(box);
+  TRAPUI = { box, sub, fill }; return TRAPUI;
+}
+function trapUiHide() { if (TRAPUI) TRAPUI.box.style.display = "none"; }
+function springTrap(tr, now, mine) { // a foot in it (mine: it is this player's foot; otherwise the friend's, only the jaws close here)
+  tr.sprung = true; tr.closeAt = now;
+  const pl = C.player, dP = pl ? Math.hypot(pl.position.x - tr.x, pl.position.z - tr.z) : 99, v = vol(dP, 60);
+  if (v > 0) { C.playNoiseBurst({ duration: 0.1, filterType: "bandpass", freq: 2200, q: 1.5, gain: 0.6 * v }); C.playTone({ freq: 160, type: "square", duration: 0.12, gain: 0.3 * v, slideTo: 60 }); }
+  if (S.built && (!C.pair || !C.pair.on() || C.pair.owner())) noteNoise(tr.x, tr.z, W.trap.alertRadius); // the Warden (on the computer that runs it) hears the snap and heads for it
+  if (!mine) return;
+  const G = C.G, T = W.trap;
+  G.trapped = { trap: tr, progress: 0, since: now, nextTick: now + T.graceSecs * 1000 };
+  pl.position.x = tr.x; pl.position.z = tr.z; // the foot is in it
+  G.shakeW = false; G.shakeMag = 0.35; G.shakeUntil = now + 320;
+  C.pushToast("A trap snaps shut on your foot!", true);
+  if (C.pair && C.pair.on() && C.pair.online()) C.pair.evt("wtspr", { id: tr.id });
+  C.sendDamage("warden", { x: tr.x, z: tr.z }, T.snapDamage);
+}
+function updateTrapped(dt, now) { // caught: hold E while looking at the trap; letting go starts again; stuck for long and it keeps hurting
+  const G = C.G, tr = G.trapped, T = W.trap, ui = trapUi(), cam = C.camera;
+  cam.getWorldDirection(_cf); _ct.set(tr.trap.x - cam.position.x, tr.trap.y + 0.15 - cam.position.y, tr.trap.z - cam.position.z).normalize();
+  const ang = Math.acos(Math.max(-1, Math.min(1, _cf.dot(_ct)))) * 57.2958, aimed = ang <= T.aimDeg, holding = !!(G.keys && G.keys["e"]);
+  if (holding && aimed) tr.progress = Math.min(1, tr.progress + dt / T.removeSecs); else if (!holding) tr.progress = 0;
+  ui.box.style.display = "block"; ui.fill.style.width = Math.round(tr.progress * 100) + "%";
+  ui.sub.textContent = !aimed ? "Look at the trap (aim the camera down at your foot)" : holding ? "Keep holding..." : "";
+  if (tr.progress >= 1) { // free
+    const t = tr.trap; G.trapped = null; trapUiHide();
+    if (C.pair && C.pair.on() && C.pair.online()) C.pair.evt("wtx", { id: t.id });
+    removeTrapObj(t); C.burst(t.x, t.y + 0.3, t.z, 0x7a6548, 12);
+    C.playNoiseBurst({ duration: 0.12, filterType: "bandpass", freq: 1500, q: 1.2, gain: 0.4 }); C.playTone({ freq: 260, type: "triangle", duration: 0.2, gain: 0.2, slideTo: 420 });
+    C.pushToast("You pulled yourself free.", true); return;
+  }
+  if (now >= tr.nextTick) { tr.nextTick = now + T.tickSecs * 1000; C.sendDamage("warden", { x: tr.trap.x, z: tr.trap.z }, T.tickDamage); } // stuck too long: the wound gets worse (and can kill)
+}
+function updateTraps(dt, now) { // flying traps, landed traps, and the player caught in one (every frame, whether or not the Warden is awake)
+  if (!C || !S.proj) return;
+  const G = C.G, v = G.view, T = W.trap;
+  if (G.trapped && (!v || v.dead || v.gameOver || G.inCave || !S.traps.includes(G.trapped.trap))) { G.trapped = null; trapUiHide(); } // (it was freed by the friend, or the run is over)
+  if (!S.proj.length && !S.traps.length) return;
+  for (let i = S.proj.length - 1; i >= 0; i--) {
+    const p = S.proj[i]; p.t += dt; p.vy -= T.gravity * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    p.mesh.position.set(p.x, p.y, p.z); p.mesh.rotation.x += p.sx * dt; p.mesh.rotation.z += p.sz * dt; // it tumbles through the air
+    const gy = C.islandHeight(p.x, p.z);
+    if (p.t > 0.12 && p.vy < 0 && p.y <= gy + 0.06) { S.proj.splice(i, 1); landProjectile(p, gy, now); }
+    else if (p.t > 6) { S.proj.splice(i, 1); if (p.mesh.parent) p.mesh.parent.remove(p.mesh); }
+  }
+  const pl = C.player;
+  for (let i = S.traps.length - 1; i >= 0; i--) {
+    const tr = S.traps[i];
+    if (now - tr.born > T.lifeSecs * 1000) { removeTrapObj(tr); continue; }
+    if (tr.sprung) setJaws(tr.mesh, Math.max(0, 1 - (now - tr.closeAt) / 120)); // the jaws snap shut
+    else { tr.open = Math.min(1, tr.open + dt / 0.35); setJaws(tr.mesh, 1 - (1 - tr.open) * (1 - tr.open)); } // opening after the landing
+    if (!tr.sprung && pl && now >= tr.armedAt && tr.open >= 1 && !G.trapped && v && !v.dead && !v.gameOver && !G.inCave && !G.seized && !G.spectator && !G.escaping
+      && Math.hypot(pl.position.x - tr.x, pl.position.z - tr.z) < T.triggerRadius && pl.position.y - tr.y < 0.7 && (G.jumpY || 0) < 0.5) springTrap(tr, now, true); // (jumping over it is safe)
+  }
+  if (G.trapped) updateTrapped(dt, now);
+}
+function clearTraps() {
+  const G = C.G; if (G) G.trapped = null; trapUiHide();
+  for (const p of S.proj || []) if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+  for (const t of S.traps || []) if (t.mesh.parent) t.mesh.parent.remove(t.mesh);
+  if (S.held && S.held.parent) S.held.parent.remove(S.held);
+}
+export function applyTrapEvt(k, d) { // the friend's news about a trap (they run the Warden, or one of them stepped on / freed one)
+  if (!C || !d || typeof d.id !== "string" || d.id.length > 24) return;
+  if (k === "wtrap") {
+    if (![d.x, d.y, d.z, d.vx, d.vy, d.vz].every((n) => typeof n === "number" && Math.abs(n) < 1e4) || S.proj.some((p) => p.id === d.id) || S.traps.some((t) => t.id === d.id)) return;
+    spawnProjectile(d);
+  } else if (k === "wtspr") { const t = S.traps.find((q) => q.id === d.id); if (t && !t.sprung) springTrap(t, performance.now(), false); }
+  else if (k === "wtx") { const t = S.traps.find((q) => q.id === d.id); if (t) { C.burst(t.x, t.y + 0.3, t.z, 0x7a6548, 10); removeTrapObj(t); } }
+}
 export function updateWarden(dt) {
   updateWardenCore(dt);
   sendWardenSnapshot();
+  updateTraps(dt, performance.now());
 }
-const STATE_LIST = [DEAD, PATROL, ALERT, STALK, WINDUP, STRIKE, COOLDOWN, SEARCH, CHECK, POUND, GUARD, EMERGE, GRAB], ATK_LIST = ["slam", "swipe", "grab"];
+const STATE_LIST = [DEAD, PATROL, ALERT, STALK, WINDUP, STRIKE, COOLDOWN, SEARCH, CHECK, POUND, GUARD, EMERGE, GRAB, THROW], ATK_LIST = ["slam", "swipe", "grab", "throw"];
 let wsSentAt = 0;
 function sendWardenSnapshot() { // (the computer that runs the Warden → the friend's, ten times a second)
   if (!C || !C.pair || !C.pair.on() || !C.pair.owner() || !S.built || !C.pair.online()) return;
@@ -1082,7 +1307,7 @@ function updateWardenPuppet(dt, now) {
       if (n.st === DEAD && old !== DEAD) {
         if (S.grabbing) { S.grabbing = false; C.endSeize(); }
         S.hunting = false; removeFromRadar();
-        C.playTone({ freq: 70, type: "sawtooth", duration: 1.6, gain: 0.35, slideTo: 25 }); C.playNoiseBurst({ duration: 1.2, filterType: "lowpass", freq: 200, q: 0.5, gain: 0.25 }); C.pushToast(W.bane.fallenText, true);
+        sfxWardenDeath(); C.pushToast(W.bane.fallenText, true);
       } else if (n.st === ALERT && S.tgtLocal) { C.pushToast(W.hintText, true); C.playTone({ freq: 140, type: "sawtooth", duration: 0.7, gain: A.creakGain, slideTo: 90 }); S.beatStage = 0; S.nextBeatAt = now; }
       else if (n.st === WINDUP && dMe < 40) { C.sfxGrowlAt(S.root, A.growl); C.playTone({ freq: 48, type: "sawtooth", duration: 0.9, gain: 0.3, slideTo: 30 }); }
       else if (n.st === STRIKE && dMe < 30) { C.playNoiseBurst({ duration: 0.22, filterType: "bandpass", freq: 900, q: 0.7, gain: A.whooshGain }); C.playTone({ freq: 420, type: "sawtooth", duration: 0.2, gain: 0.2, slideTo: 120 }); if (S.tgtLocal) { G.shakeW = false; G.shakeMag = 0.3; G.shakeUntil = now + 420; } }
@@ -1137,8 +1362,7 @@ function updateWardenCore(dt) {
   let tgt = me;
   if (friendOut && (meUnder || Math.hypot(friend.x - rp.x, friend.z - rp.z) < Math.hypot(meX - rp.x, meZ - rp.z))) tgt = { x: friend.x, z: friend.z, local: false };
   S.tgtLocal = tgt.local;
-  const px = tgt.x, pz = tgt.z, under = tgt.local ? meUnder : false;
-  const dMe = meUnder ? 999 : Math.hypot(meX - rp.x, meZ - rp.z), homeMe = meUnder ? 999 : Math.hypot(meX - S.cx, meZ - S.cz);
+  const px = tgt.x, pz = tgt.z, under = tgt.local ? meUnder : false;  const dMe = meUnder ? 999 : Math.hypot(meX - rp.x, meZ - rp.z), homeMe = meUnder ? 999 : Math.hypot(meX - S.cx, meZ - S.cz);
   const dx = under ? 0 : px - rp.x, dz = under ? 0 : pz - rp.z, dist = under ? 999 : Math.hypot(dx, dz);
   const homeDist = under ? 999 : Math.hypot(px - S.cx, pz - S.cz);
   const tpos = { x: px, z: pz }, inSpotT = (sp) => (tgt.local ? playerInSpot(sp) : Math.hypot(sp.pos.x - px, sp.pos.z - pz) < C.SAFE_RADIUS);
@@ -1158,6 +1382,11 @@ function updateWardenCore(dt) {
 
   if (seen) { S.known = { x: px, z: pz, t: now }; S.seenAt = now; }
   else if (heard) { const e = W.senses.noiseError; S.known = { x: px + (Math.random() - 0.5) * e, z: pz + (Math.random() - 0.5) * e, t: now, heard: true }; }
+  { // the places it really SAW you while it chased you; once you are out of its sight for a moment it throws spike traps at a few of them (see maybeThrow)
+    const TQ = W.trap;
+    if (seen && !inShelter && !under && now >= S.nextSpotAt) { S.nextSpotAt = now + TQ.spotEverySecs * 1000; if (!S.seenSpots.some((s) => Math.hypot(s.x - px, s.z - pz) < TQ.spotGap)) { S.seenSpots.push({ x: px, z: pz }); if (S.seenSpots.length > TQ.maxSpots) S.seenSpots.shift(); } }
+    if (!seen && !under && S.seenSpots.length && now - S.seenAt > TQ.escapeSecs * 1000) { S.trapQueue = TQ.enabled && now >= S.nextTrapAt ? S.seenSpots.slice(-TQ.batch) : []; S.queueUntil = now + TQ.queueSecs * 1000; S.seenSpots = []; }
+  }
   if (inShelter && now - S.seenAt < 4000) { let bd = 1e9; for (const sp of builtSpots()) { const d = Math.hypot(sp.pos.x - px, sp.pos.z - pz); if (d < bd) { bd = d; S.suspect = sp.id; } } } // it saw you duck into a shelter
   if (S.lure && now > S.lure.until) S.lure = null;
   // shelter safety has priority over everything: no attack ever starts or lands while the player is protected
@@ -1191,6 +1420,7 @@ function updateWardenCore(dt) {
     }
     case PATROL: { // roams the island, pulled towards where you are; notices you by sight (cone in front) or hearing
       if (!under && seen) { enter(ALERT, now); break; }
+      if (!inShelter && !under && maybeThrow(now)) break; // (it keeps laying its traps while it roams, if it still has places in mind)
       if (!under && (heard || S.lure)) { if (S.lure) S.known = { x: S.lure.x, z: S.lure.z, t: now }; startSearch(now); break; }
       if (now < S.pauseUntil) { S.yaw += dt * W.patrol.scanRate; r.rotation.y = S.yaw; break; }
       if (!S.roamT || now > S.nextRoamAt || Math.hypot(S.roamT.x - rp.x, S.roamT.z - rp.z) < W.patrol.arrive) {
@@ -1213,6 +1443,7 @@ function updateWardenCore(dt) {
       lookAtPlayer = seen;
       const attackOk = seen && dist < W.detect.windupRadius && !solidBetween(rp.x, rp.z, px, pz) && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered && !blind;
       if (attackOk) { enter(WINDUP, now); break; }
+      if (!seen && !inShelter && !under && maybeThrow(now)) break; // it has just lost you: it starts throwing traps at the places it saw you
       let sp = spdBase * (S.enraged ? W.enrage.speedMult : 1);
       if (dist < W.hunt.closeRange) sp *= lerp1(1, W.hunt.closeBoost, 1 - dist / W.hunt.closeRange); // more dangerous the closer it gets
       const TR = W.defend.torch;
@@ -1226,6 +1457,7 @@ function updateWardenCore(dt) {
     }
     case SEARCH: { // at the last known spot, then a few points around it, looking about
       if (!under && seen) { enter(STALK, now); break; }
+      if (!inShelter && !under && maybeThrow(now)) break; // you got away: it throws traps at the places it saw you
       if (!under && heard && S.known) { S.searchPts[0] = { x: S.known.x, z: S.known.z }; S.searchI = 0; S.searchEnd = Math.max(S.searchEnd, now + 5000); }
       if (now >= S.searchEnd) { afterSearch(now); break; }
       if (now < S.scanUntil) { S.yaw += dt * W.search.scanRate * (S.searchI % 2 ? 1 : -1); r.rotation.y = S.yaw; break; }
@@ -1272,6 +1504,16 @@ function updateWardenCore(dt) {
       if (!gs || now > S.guardUntil) { S.known = null; S.caveIgnore = true; S.roamT = null; enter(PATROL, now); break; }
       if (Math.hypot(gs.x - rp.x, gs.z - rp.z) > 1.5) { step(gs.x, gs.z, spdBase, dt); faceX = gs.x - rp.x; faceZ = gs.z - rp.z; }
       else { faceX = gs.lx - rp.x; faceZ = gs.lz - rp.z; }
+      break;
+    }
+    case THROW: { // stops, winds up with the trap in its right hand, swings and lets go (the trap flies; see releaseTrap)
+      const TT = W.trap, t = (now - S.enterAt) / 1000;
+      if (under || inShelter || staggered || blind) { S.nextTrapAt = Math.max(S.nextTrapAt, now + 3000); enter(STALK, now); break; } // (hit, blinded or you ducked into shelter: the throw is off)
+      if (seen && !S.trapReleased) { S.trapQueue.length = 0; enter(ALERT, now); break; } // it sees you again before the trap has left its hand: it goes for you instead (traps are for when you got away)
+      const aim = S.throwAim || { x: px, z: pz };
+      lookAtPlayer = false; faceX = aim.x - rp.x; faceZ = aim.z - rp.z;
+      if (!S.trapReleased && t >= TT.releaseAt) releaseTrap(now);
+      if (t >= TT.total) enter(STALK, now);
       break;
     }
     case WINDUP: // rears back, arms up, eyes flare: a readable 900 ms telegraph, no damage
@@ -1323,7 +1565,7 @@ function updateWardenCore(dt) {
     }
     case COOLDOWN: // backs off from the player, eyes dim, no attacks until the timer is up
       lookAtPlayer = !under;
-      if (!under) { const retreat = W.detect.minApproach + 0.65; if (dist < retreat) step(rp.x - dx, rp.z - dz, Math.min(W.move.cooldownBackSpeed, Math.max(0.35, (retreat - dist) * 2.5)), dt); }
+      if (!under && !staggered && dist > W.detect.minApproach + 0.3) { step(px, pz, spdBase * 0.9, dt); faceX = px - rp.x; faceZ = pz - rp.z; } // (it does not back away after a blow: it keeps coming at you and strikes again as soon as it can)
       if (now >= S.nextAttackAt) enter(under ? GUARD : STALK, now);
       break;
   }

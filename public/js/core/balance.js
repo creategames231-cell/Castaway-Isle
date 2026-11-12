@@ -130,12 +130,12 @@ export const BALANCE = {
       relicStandoff: 2, itemStandoff: 2, // gun / ammo boxes / relics stay outside the territory
       maxStepHeight: 0.7,    // the Warden will not step up or down more than this in one move (terraces, walls)
     },
-    detect: { alertRadius: 9, alertExitExtra: 3, graceSecs: 1.2, windupRadius: 4.2, observeDot: 0.5, minApproach: 2.8 },
-    attack: { windupMs: 900, strikeMs: 380, hitAt: 0.45, reach: 5.0, cooldownSecs: 4, damageMin: 18, damageMax: 28, damageCap: 30,
+    detect: { alertRadius: 14, alertExitExtra: 3, graceSecs: 0.7, windupRadius: 5.8, observeDot: 0.5, minApproach: 3.8 }, // (a bigger Warden: it sees you from far, loses no time, and starts its swing from further away)
+    attack: { windupMs: 900, strikeMs: 380, hitAt: 0.45, reach: 6.8, cooldownSecs: 4, damageMin: 18, damageMax: 28, damageCap: 30,
       kinds: {                 // what it does when it attacks (chosen at random, by weight, when the wind-up starts; the arms show which one is coming)
         slam: { weight: 0.3 }, // both arms over the head, then down on you (damage as above)
-        swipe: { weight: 0.3, reach: 5.0, damageMin: 14, damageMax: 22, knockSpeed: 8.5, knockUp: 4 }, // a backhand: its right arm sweeps across and knocks you sideways through the air
-        grab: { weight: 0.4, reach: 4.4, windupMult: 1.15, liftSecs: 1.0, throwSecs: 0.4, releaseAt: 0.5, throwSpeed: 9.5, throwUp: 5.5, gravity: 16, damageMin: 20, damageMax: 28, handDrop: 1.3 }, // it seizes you, lifts you high over the ground and throws you away: the damage is the landing
+        swipe: { weight: 0.3, reach: 6.8, damageMin: 14, damageMax: 22, knockSpeed: 8.5, knockUp: 4 }, // a backhand: its right arm sweeps across and knocks you sideways through the air
+        grab: { weight: 0.4, reach: 6.0, windupMult: 1.15, liftSecs: 1.0, throwSecs: 0.4, releaseAt: 0.5, throwSpeed: 9.5, throwUp: 5.5, gravity: 16, damageMin: 20, damageMax: 28, handDrop: 1.3 }, // it seizes you, lifts you high over the ground and throws you away: the damage is the landing
       } },
     move: { emergeSpeed: 3.2, stalkSpeed: 1.3, returnSpeed: 2.2, cooldownBackSpeed: 1.4, leashMargin: 6, turnRate: 3.5, homeArrive: 0.6 },
     enrage: { secs: 6, speedMult: 1.2, chaseSpeed: 2.6, range: 40 }, // after the cache is taken
@@ -145,9 +145,9 @@ export const BALANCE = {
       3: { detect: 1.1, stalk: 1.15, windup: 0.9, cooldown: 0.85, damage: 1.05, sense: 1.15, breakMul: 0.75, search: 1.25 },
     },
     health: 100,             // its health, shown as "100 / 100" over its head; only the Warden's Bane can hurt it, and every hit of the Bane takes bane.damage of it (4: it takes 25 hits)
-    hunt: { enabled: true, speed: 5.0, loseRange: 45, loseSecs: 10, closeRange: 14, closeBoost: 1.2, persistent: true }, // persistent: once free it never gives up for good (it searches, then roams towards you). closeBoost: faster inside closeRange. loseRange/loseSecs only apply when persistent is false
+    hunt: { enabled: true, speed: 6.2, loseRange: 45, loseSecs: 10, closeRange: 14, closeBoost: 1.2, persistent: true }, // persistent: once free it never gives up for good (it searches, then roams towards you). closeBoost: faster inside closeRange. loseRange/loseSecs only apply when persistent is false
     body: { scaleX: 1.55, scaleY: 1.3 }, // overall size: roughly 3.8 m tall and very bulky
-    patrol: { speed: 2.0, pauseSecs: 3, waypoints: 8, ringMin: 20, ringMax: 52, arrive: 1.5, stuckSecs: 1.5, scanRate: 0.7 },
+    patrol: { speed: 2.0, pauseSecs: 1.5, waypoints: 8, ringMin: 20, ringMax: 52, arrive: 1.5, stuckSecs: 1.5, scanRate: 0.7 },
     sight: { range: 24, fovDot: 0.25, nearRadius: 7, torchMult: 1.4 }, // sees the player in a cone ahead (fovDot ~ +-75 deg) up to range, hears within nearRadius; a lit torch at night = easier to spot // once it wakes it hunts the player anywhere on land (walk 4.0, sprint 7.5); shelters still protect
     bane: {                  // the hidden weapon that can kill it
       minFromSpawn: 30, campClear: 10, itemClear: 8, relicClear: 6, tries: 600, territoryClear: 6,
@@ -156,6 +156,19 @@ export const BALANCE = {
       hint: "Ordinary weapons can't hurt it — find the hidden Bane blade in the Hidden cave!",
       hintOpen: "Ordinary weapons can't hurt it — find the Bane blade at the foot of the radio tower!", // (when there is no Hidden cave: Easy)
       shrugText: "It shrugs off ordinary weapons!", tookText: "Warden's Bane — only this can hurt the Warden!", fallenText: "The Hollow Warden has fallen!",
+    },
+    trap: {                  // the spike trap the Warden throws with its own hand (warden.js). Never from the sky: it is carried in the hand, swung, released, flies, lands and arms itself.
+      enabled: true,
+      // WHEN: never the moment it sees you. It chases and attacks you; the places where it SAW you are remembered (a spot every spotEverySecs, at least spotGap metres apart, the last maxSpots).
+      // Once you are out of its sight for escapeSecs it throws a trap at up to `batch` of them, one every gapSecs, then waits cooldownSecs before the next batch. The traps lie around those places (scatter).
+      spotEverySecs: 2.5, spotGap: 6, maxSpots: 6, escapeSecs: 1.5, batch: 3, queueSecs: 45, gapSecs: 4, cooldownSecs: 25, scatter: 2.5,
+      minDist: 4, maxDist: 34, rollSecs: 0.8, // metres from the Warden: a place nearer or further than this is skipped (it throws from where it stands)
+      alertRadius: 120, // a trap that snaps on someone makes the Warden turn up there (it senses it from this far)
+      swingAt: 0.95, releaseAt: 1.1, total: 1.6, // seconds from the start of the throw: the arm swings from swingAt, the trap leaves the hand at releaseAt
+      speed: 17, gravity: 20, // flight: metres per second (sets the flight time), gravity of the arc
+      triggerRadius: 0.95, removeSecs: 3.5, aimDeg: 38, // step on it within this radius; holding E this long frees you; the trap must be within this angle of where the camera looks
+      snapDamage: 8, graceSecs: 6, tickDamage: 3, tickSecs: 2.2, // the snap hurts; after graceSecs stuck it hurts every tickSecs until you are free
+      maxTraps: 5, lifeSecs: 150, // the oldest of the traps on the ground goes first; a trap rusts away after this long
     },
     cache: { ammo: 10, offsetMin: 9, offsetMax: 13 }, // paid through the normal pickup_ammo action
     clues: { count: 10, ringInset: 0.6, poleHeight: 1.5 },
@@ -202,13 +215,13 @@ export const BALANCE = {
       },
     },
     senses: {                // how the free Warden finds you (public/js/entities/warden.js)
-      sight: { range: 26, nightMult: 0.7, torchMult: 1.5, flashlightMult: 1.3, stormMult: 0.75, fovDot: 0.15, nearRadius: 8 },
-      hearing: { walk: 7, sprint: 30, jump: 14, gun: 42, flare: 40 }, // metres: it hears you inside this radius even without seeing you
+      sight: { range: 48, nightMult: 0.85, torchMult: 1.4, flashlightMult: 1.25, stormMult: 0.8, fovDot: -0.1, nearRadius: 12 }, // (it spots you from far away, in a wide cone ahead of it)
+      hearing: { walk: 11, sprint: 30, jump: 14, gun: 42, flare: 40 }, // metres: it hears you inside this radius even without seeing you
       sightLostSecs: 2.0,    // keeps chasing your real position this long after losing sight, then goes to the last known spot
       noiseError: 6,         // how far off its guess is when it only heard you
     },
     search: { secs: 11, points: 3, radius: 9, speedMult: 0.85, scanRate: 1.1 },
-    track: { bias: 0.55, retargetSecs: 7, jitter: 26, speedMult: 0.75 }, // roaming: heads for a point part-way to the player, with some error (so it feels like it knows the island)
+    track: { bias: 0.55, retargetSecs: 7, jitter: 26, speedMult: 0.9 }, // roaming: heads for a point part-way to the player, with some error (so it feels like it knows the island)
     shelter: { canBreak: true, checkRange: 30, inspectSecs: 2.2, breakSecs: 9, hitEverySecs: 0.95, weakMin: 0.7, weakMax: 1.35, collapseText: "The shelter collapses!", poundText: "It is tearing at the shelter!" },
     cave: { standoff: 11, guardSecs: 40, slowRadius: 9, slowMult: 0.45, keepOut: 4 }, // waits outside a cave you went into, slow near any entrance, never goes in
     squeeze: { radius: 2.6, perObstacle: 0.07, maxSlow: 0.35 }, // trees and rubble in the way slow it down (narrow passages)

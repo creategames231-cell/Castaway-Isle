@@ -3491,6 +3491,7 @@ function buildWaterfall(K, P, s) { // waterfall: a rock face with falling water 
   noteEntry(s, -1.4, -2.2, 0.6, "n-waterfall"); crateEntry(s, 1.7, -2.2, 0.6, "loc-waterfall");
   entryAt(s, 0, 2.4, 0.3, LT.waterfallWater, () => { // the pool at the foot of the falls: fresh water, same as a pond
     if (TLZ.G.view && TLZ.G.view.stamina < 12) { TLZ.pushToast(LT.waterfallExhausted, true); return false; }
+    if (TLZ.startPickupAnim) TLZ.startPickupAnim(); // (bends down to the water, like picking up food)
     TLZ.send({ type: "action", action: { type: "gather", resource: "water" } }); TLZ.playTone({ freq: 500, duration: 0.18, gain: 0.2, slideTo: 700 }); return false;
   });
 }
