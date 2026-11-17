@@ -53,7 +53,7 @@ const LEVELS = {
 };
 const MAPS = {
   forest: { name: "Whispering Forest", artifactsTotal: B.parts.length, partWord: "car part" }, // one part per entry of BALANCE.parts
-  ruins: { name: "Lost Civilization", artifactsTotal: B.parts.length, partWord: "boat part" },
+  // (the Lost Civilization map was taken out of the game: a new game on it is refused as an unknown map)
 };
 
 // the two sealed caves (BALANCE.sealedCave.sites): which state flags belong to which, and every zombie id there is

@@ -418,7 +418,8 @@ function sfxGrowlAt(c, intensity) {
   const dx = c.position.x - player.position.x, dz = c.position.z - player.position.z, d = Math.hypot(dx, dz) || 1;
   const rel = Math.atan2(dx * Math.cos(G.yaw) - dz * Math.sin(G.yaw), dx * Math.sin(G.yaw) + dz * Math.cos(G.yaw)); // 0 = ahead, +ve = right
   const pn = actx.createStereoPanner(); pn.pan.value = Math.max(-1, Math.min(1, Math.sin(rel) * 0.95)); pn.connect(creatureBus || masterGain);
-  const vol = intensity * Math.max(0.35, 1 - d / 40);
+  const vol = intensity * Math.max(0, 1 - d / 40); // (silent from 40 m on: a growl far away on the other side of the island must not be heard)
+  if (vol < 0.04) { try { pn.disconnect(); } catch { /* gone */ } return; }
   playNoiseBurst({ duration: 0.5, filterType: "lowpass", freq: 220 + Math.random() * 80, q: 0.5, gain: 0.2 * vol, destination: pn });
   playTone({ freq: 90 + Math.random() * 20, type: "sawtooth", duration: 0.5, gain: 0.13 * vol, slideTo: 60, destination: pn });
 }
@@ -536,7 +537,8 @@ function loadCharacterTemplate(name, path) {
   gltfLoader.load(
     path,
     async (gltf) => {
-      if (PHONE) await shrinkTextures(gltf.scene, 1024); // (the character's skin is a 4096 photo: a quarter of the memory at 2048, a sixteenth at 1024: it is a small figure on a phone)
+      try { if (PHONE) await shrinkTextures(gltf.scene, 1024); } catch (err) { console.warn(name + ": texture shrink failed, keeping full size", err); } // (the character's skin is a 4096 photo: a quarter of the memory at 2048, a sixteenth at 1024: it is a small figure on a phone. If a phone browser cannot do it, the model must still appear, never the placeholder capsule)
+      try {
       const model = gltf.scene;
       const box = new THREE.Box3().setFromObject(model);
       const size = new THREE.Vector3(); box.getSize(size);
@@ -553,10 +555,18 @@ function loadCharacterTemplate(name, path) {
       if (gltf.animations && gltf.animations.length) buildLocomotion(tpl, gltf.animations[0]);
       characterTemplates[name] = tpl;
       addRunClips();
+      } catch (err) { console.warn(name + " character could not be set up, trying again", err); charTrouble(name, path, err); }
     },
     undefined,
-    (err) => console.warn(name + " character failed to preload, using placeholder", err)
+    (err) => { console.warn(name + " character failed to preload, using placeholder", err); charTrouble(name, path, err); } // (a slow phone connection: another try)
   );
+  if (PHONE) setTimeout(() => { if (!characterTemplates[name] && !characterRetry[name + "t"]) { characterRetry[name + "t"] = true; if (G.character === name || (!G.character && name === "castaway")) pushToast("Character model still loading... (" + name + ")", true); } }, 30000);
+}
+const characterRetry = {};
+function charTrouble(name, path, err) { // the character did not load: try again (up to 3 times), and on a phone say why on screen (so it can be reported)
+  characterRetry[name] = (characterRetry[name] || 0) + 1;
+  if (PHONE && (G.character === name || (!G.character && name === "castaway"))) pushToast("Character failed (" + characterRetry[name] + "): " + String((err && (err.message || err.type)) || err).slice(0, 80), true);
+  if (characterRetry[name] <= 3) setTimeout(() => loadCharacterTemplate(name, path), 2000 * characterRetry[name]);
 }
 loadCharacterTemplate("castaway", "/models/castaway.glb");
 loadCharacterTemplate("castaway2", "/models/castaway2.glb");
@@ -896,13 +906,13 @@ function applyJumpPose(tpl, dt) {
   const armX = R_.arm * (1.7 * armsUp - 0.9 * armsBack);  // + = swing forward / up, - = back
   const hp = gear.pose;
   const side = R_.armSide * 0.55 * armsOut;               // arms open outwards a little at the top of the jump
-  const arm = (k, sgn, hpa, climbUp, pickAdd) => { // pitch about the left-right axis, abduct about the forward axis, then the hold-pose offset (gun / torch arm)
+  const arm = (k, sgn, hpa, climbUp, pickAdd, sideAdd) => { // pitch about the left-right axis, abduct about the forward axis, then the hold-pose offset (gun / torch arm)
     const b = jb[k]; if (!b) return;
-    const q = boneAxisQ(_jqA, b, "x", -(armX + R_.arm * (2.1 * climbUp + (pickAdd || 0)))).multiply(boneAxisQ(_jqB, b, "z", sgn * side)).multiply(_jqC.setFromEuler(_jqE.set(hpa[0], hpa[1], hpa[2])));
+    const q = boneAxisQ(_jqA, b, "x", -(armX + R_.arm * (2.1 * climbUp + (pickAdd || 0)))).multiply(boneAxisQ(_jqB, b, "z", sgn * (side + (sideAdd || 0)))).multiply(_jqC.setFromEuler(_jqE.set(hpa[0], hpa[1], hpa[2])));
     setBoneQ(b, q);
   };
-  arm("aL", 1, hp.l, reachL, 0.75 * pb + 0.25 * cw); arm("aR", -1, hp.r, reachR, 1.3 * pb - 0.55 * pcarry + 0.7 * cw); // the right hand does the reaching, the left swings a little for balance                // left arm opens towards +X (the character's left), right towards -X
-  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp + (k === "eR" ? 0.3 * pb + 0.9 * pcarry : 0.55 * pb) + (k === "eR" ? 0.9 : 0.8) * cw)).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
+  arm("aL", 1, hp.l, reachL, 0.75 * pb); arm("aR", -1, hp.r, reachR, 1.3 * pb - 0.55 * pcarry + 0.45 * cw, 0.4 * cw); // the right hand does the reaching, the left swings a little for balance                // left arm opens towards +X (the character's left), right towards -X
+  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp + (k === "eR" ? 0.3 * pb + 0.9 * pcarry : 0.55 * pb) + (k === "eR" ? 1.25 : 0.1) * cw)).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
   elbow("eL", hp.lf, reachL); elbow("eR", hp.rf, reachR);
   tpl.scene.position.y = tpl.baseY - 0.28 * crouch;       // the hips sink with the crouch
   if (gear.wB > 0.02) twoHandGrip(jb);                    // the hammer: the left hand goes to the handle too
@@ -1747,7 +1757,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   const bwT0 = performance.now();
   const stage = (label) => { if (DEBUG) console.log("[build] " + label + " +" + Math.round(performance.now() - bwT0) + "ms"); return new Promise((r) => setTimeout(r, 0)); };
   resetIndoor();
-  G.introSeen = false; DRV.intro = null; G.escaping = false; G.driving = false; escapeState = null; escapeWatchers.length = 0; rideCleanup(); // (a run that ended in the car must not leave the next one driving)
+  G.introSeen = false; G.bodyAboard = false; DRV.intro = null; G.escaping = false; G.driving = false; escapeState = null; escapeWatchers.length = 0; rideCleanup(); // (a run that ended in the car must not leave the next one driving)
   { const eb = document.getElementById("escapeBanner"); if (eb) eb.classList.remove("show"); document.body.classList.remove("ending"); camera.fov = 62; camera.updateProjectionMatrix(); }
   G.worldSeed = worldSeed > 0 ? Math.floor(worldSeed) : 0;
   G.map = mapId; seed = G.worldSeed || 1337;
@@ -2275,21 +2285,22 @@ function updateCamera() {
   const targetFov = G.sprintingNow ? 70 : 62;
   const nowF = performance.now(), dtF = Math.min(0.1, (nowF - (G.fovT || nowF)) / 1000); G.fovT = nowF;
   if (Math.abs(camera.fov - targetFov) > 0.02) { camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-5 * dtF)); camera.updateProjectionMatrix(); }
-  const distance = 3.5, height = 0.75;
-  let camX = player.position.x - Math.sin(G.yaw) * Math.cos(G.pitch) * distance;
-  let camZ = player.position.z - Math.cos(G.yaw) * Math.cos(G.pitch) * distance;
-  let camY = player.position.y - (G.jumpY || 0) * 0.6 + height + Math.sin(G.pitch) * distance * 0.6 + 1.2;
+  const spec = spectateFocus(dtF), P = spec ? spec.pos : player.position; // (a fallen player's camera looks at the friend / the body instead of the avatar, which must not move: the server checks it)
+  const distance = spec ? spec.dist : 3.5, height = 0.75;
+  let camX = P.x - Math.sin(G.yaw) * Math.cos(G.pitch) * distance;
+  let camZ = P.z - Math.cos(G.yaw) * Math.cos(G.pitch) * distance;
+  let camY = P.y - (G.jumpY || 0) * 0.6 + height + Math.sin(G.pitch) * distance * 0.6 + 1.2;
   { // indoors: keep the camera inside the walls, a little higher, looking down into the room
     const inNow = updateIndoor(dtF), b = INDOOR.cur;
     if (b && INDOOR.blend > 0.001) {
       const c = Math.cos(b.yaw), sn = Math.sin(b.yaw), dx = camX - b.x, dz = camZ - b.z, lx = dx * c - dz * sn, lz = dx * sn + dz * c, m = 0.45;
       const cx = Math.max(-b.hw + m, Math.min(b.hw - m, lx)), cz = Math.max(-b.hd + m, Math.min(b.hd - m, lz));
-      const wx = b.x + cx * c + cz * sn, wz = b.z - cx * sn + cz * c, wy = Math.max(camY, player.position.y + 2.7);
+      const wx = b.x + cx * c + cz * sn, wz = b.z - cx * sn + cz * c, wy = Math.max(camY, P.y + 2.7);
       camX += (wx - camX) * INDOOR.blend; camZ += (wz - camZ) * INDOOR.blend; camY += (wy - camY) * INDOOR.blend;
     }
     updateExitHint(inNow);
   }
-  if (G.inCave) { const pc = caveCameraPull(player.position.x, player.position.z, camX, camZ); camX = pc[0]; camZ = pc[1]; camY = Math.min(camY, caveHeight() - 0.3); } // tunnels are tight: pull the camera in, keep it under the ceiling
+  if (G.inCave) { const pc = caveCameraPull(P.x, P.z, camX, camZ); camX = pc[0]; camZ = pc[1]; camY = Math.min(camY, caveHeight() - 0.3); } // tunnels are tight: pull the camera in, keep it under the ceiling
   const now = performance.now();
   if (G.shakeUntil && now < G.shakeUntil) {
     const remain = (G.shakeUntil - now) / 420;
@@ -2304,7 +2315,7 @@ function updateCamera() {
   G.aimBlend = (G.aimBlend || 0) + (aimTarget - (G.aimBlend || 0)) * (1 - Math.exp(-6 * dtF));
   const ab = G.aimBlend, offX = -Math.cos(G.yaw) * AIM_SHOULDER * ab, offZ = Math.sin(G.yaw) * AIM_SHOULDER * ab;
   camera.position.set(camX + offX, camY + AIM_RISE * ab, camZ + offZ);
-  camera.lookAt(player.position.x + offX, player.position.y - (G.jumpY || 0) * 0.6 + 1.3 + LOOK_ABOVE_HEAD + AIM_LOOK_UP * ab, player.position.z + offZ);
+  camera.lookAt(P.x + offX, P.y - (G.jumpY || 0) * 0.6 + 1.3 + LOOK_ABOVE_HEAD + AIM_LOOK_UP * ab, P.z + offZ);
   player.rotation.y = G.yaw + (G.relYaw || 0);
   if (DEBUG && G.dbgCam) G.dbgCam(camera, player); // ?debug=1 only: test camera
 }
@@ -2558,7 +2569,7 @@ function updateInteraction() {
   }
 
   G.nearCorpse = null; // co-op: the fallen teammate close enough to pick up (the server allows a little more than this)
-  if (pairOn() && !(G.view && G.view.dead) && !G.carry && G.corpses && player) {
+  if (pairOn() && !(G.view && G.view.dead) && !G.carry && G.corpses && player && !G.deadSeatedId) {
     for (const id in G.corpses) { const c = G.corpses[id]; if (id !== G.you && (c.c || "") === (G.inCave || "") && Math.hypot(c.x - player.position.x, c.z - player.position.z) < 3.2) { G.nearCorpse = id; break; } }
   }
   const promptEl = document.getElementById("prompt");
@@ -2593,7 +2604,8 @@ function updateInteraction() {
     const ready = found >= total && G.view.hasFuel;
     const key = isTouch ? "Tap E" : "[E]";
     const veh = isBoatMap() ? "boat" : "car", fuelWord = isBoatMap() ? "pitch" : "fuel";
-    promptEl.textContent = ready ? key + " Build the " + veh + " \u2014 everything is here!" : "The " + veh + " needs: parts " + found + "/" + total + ", " + fuelWord + " " + (G.view.hasFuel ? 1 : 0) + "/1";
+    const needBody = pairOn() && !G.view.dead && G.partner && G.partner.dead && !G.bodyAboard && !bodyAtVehicle(); // the friend has fallen and their body is not here yet
+    promptEl.textContent = needBody ? (ready || G.view.boatBuilt ? "Go and carry your friend: you cannot escape without him or her." : "The " + veh + " needs: parts " + found + "/" + total + ", " + fuelWord + " " + (G.view.hasFuel ? 1 : 0) + "/1. Remember: you cannot escape without your friend's body.") : ready ? key + " Build the " + veh + " \u2014 everything is here!" : "The " + veh + " needs: parts " + found + "/" + total + ", " + fuelWord + " " + (G.view.hasFuel ? 1 : 0) + "/1";
     promptEl.style.display = "block";
   } else if (G.carry && G.carry.carrier === G.you) {
     promptEl.textContent = isTouch ? "Tap E to Put Teammate Down" : "Press E to Put Teammate Down"; promptEl.style.display = "block";
@@ -2831,7 +2843,7 @@ function glideMob(c, dt, now, isGuard) { // a creature or guard the other comput
     if (Math.hypot(ex, ez) > 8) { c.position.x = n.x; c.position.z = n.z; } else { c.position.x += ex * k; c.position.z += ez * k; }
     c.rotation.y += wrapAngle(n.yaw - c.rotation.y) * Math.min(1, dt * 10);
     if (n.s && Math.abs(c.scale.x - n.s) > 0.001) c.scale.setScalar(n.s);
-    if (n.fl & 2) { if (!ud.windupAt) { ud.windupAt = now; sfxGrowlAt(c, 1); } } else { if (ud.windupAt) ud.lungeAt = now; ud.windupAt = 0; }
+    if (n.fl & 2) { if (!ud.windupAt) { ud.windupAt = now; if (Math.hypot(player.position.x - c.position.x, player.position.z - c.position.z) < 14) sfxGrowlAt(c, 1); } } else { if (ud.windupAt) ud.lungeAt = now; ud.windupAt = 0; }
   }
   c.position.y = islandHeight(c.position.x, c.position.z) + 0.02;
   animateCreatureBob(c, dt, !!(n && (n.fl & 1)));
@@ -3209,7 +3221,7 @@ function updateZombiePuppets(dt) {
     z.position.y += (islandHeight(z.position.x, z.position.z) + 0.02 - z.position.y) * Math.min(1, dt * 12);
     const blind = !!(n && (n.fl & 4)) || now < (ud.blindUntil || 0);
     if (blind !== !!ud.blindOn) { ud.blindOn = blind; setZombieBlind(z, blind); }
-    if (n && (n.fl & 2)) { if (!ud.windupAt) { ud.windupAt = now; sfxZombieSnarl(z); } } else ud.windupAt = 0;
+    if (n && (n.fl & 2)) { if (!ud.windupAt) { ud.windupAt = now; if (Math.hypot(player.position.x - z.position.x, player.position.z - z.position.z) < 14) sfxZombieSnarl(z); } } else ud.windupAt = 0;
     const moving = !!(n && (n.fl & 1)) && !(n.fl & 8), spd = n ? n.sp : 0;
     animateZombie(z, dt, moving, moving ? spd : 0, now);
     if (ud.netState === 2 && now - ud.growlAt > 1500 + (ud.phase % 1) * 700) { ud.growlAt = now; sfxZombieGrowlAt(z, 0.85); }
@@ -3362,7 +3374,7 @@ function tickZombieAttack(z, dist, inShelter, now, tg) { // tg: who it goes for 
     }
     return;
   }
-  if (dist < 1.9 && !inShelter && now >= ud.nextAttackAt && !(now < ud.stunUntil)) { ud.windupAt = now; if (z.visible) sfxZombieSnarl(z); }
+  if (dist < 1.9 && !inShelter && now >= ud.nextAttackAt && !(now < ud.stunUntil)) { ud.windupAt = now; if (z.visible && (tg.local !== false || Math.hypot(player.position.x - z.position.x, player.position.z - z.position.z) < 14)) sfxZombieSnarl(z); }
 }
 
 // Sounds (all made in the browser, nothing to download): rock strikes and falls, the collapse, and the zombies. One growl per zombie per few seconds, so it never turns into a drone.
@@ -3390,7 +3402,9 @@ function panBus(x, z) { // a stereo panner at the world spot (x, z), seen from w
   return { pn, d };
 }
 function zombieBus(z) { // panned to where the zombie is, quieter with distance
-  const b = panBus(z.position.x, z.position.z); return b && { pn: b.pn, vol: Math.max(0.25, 1 - b.d / 45) };
+  const b = panBus(z.position.x, z.position.z); if (!b) return null;
+  const vol = Math.max(0, 1 - b.d / 38); if (vol < 0.05) { try { b.pn.disconnect(); } catch { /* gone */ } return null; } // (silent from about 38 m on)
+  return { pn: b.pn, vol };
 }
 function voiceAt(x, z, kind, vol, muffle) { // a zombie voice from a spot in the world, quieter with distance (audible up to about 80 m)
   const b = panBus(x, z); if (!b) return;
@@ -3947,8 +3961,8 @@ function holdPoseStep(dt) {
     P.r[0] += a * 0.9 * w; P.rf[0] += a * 0.5 * w;
   }
 }
-function kickWeapon() { gear.kickAt = performance.now(); }
-function swingWeapon() { gear.swingAt = performance.now(); }
+function kickWeapon() { gear.kickAt = performance.now(); G.actK = 8; G.actUntil = gear.kickAt + 350; } // (the friend sees the shot: act 8 / 7 in the next position messages)
+function swingWeapon() { gear.swingAt = performance.now(); G.actK = 7; G.actUntil = gear.swingAt + 450; }
 
 const _waypointTmp = new THREE.Vector3();
 function updateBoatWaypoint() {
@@ -4276,7 +4290,7 @@ function toggleTips(force) {
   if (open) {
     if (G.mapOpen) toggleBigMap(false);
     if (document.exitPointerLock) document.exitPointerLock();
-    const co = "<strong>Co-op:</strong> One of you guards, the other collects parts. If a teammate falls, press " + K("E") + " on them to carry them.";
+    const co = "<strong>Co-op:</strong> One of you guards, the other collects parts. If a teammate falls, press " + K("E") + " on them to carry them. <strong>If your friend died, you have to carry his or her body to the vehicle: without the body you can't escape.</strong> And if both of you are alive, the vehicle waits until your friend sits beside you: nobody escapes alone.";
     const mode = G.map === "ruins" ? (G.difficulty === "medium" ? "ruinsMedium" : G.difficulty === "hard" ? "ruinsHard" : "ruins") : (G.difficulty === "hard" ? "hard" : G.difficulty === "medium" ? "medium" : "easy");
     const listHtml = MODE_TIPS[mode].map((t) => "<li>" + t + "</li>").join("") + (pairOn() ? "<li>" + co + "</li>" : "");
     tipsEl.innerHTML = '<div class="tips-box"><h3>\u{1F4A1} Winning strategies</h3><ul>' + listHtml + '</ul><button data-close="1">Close</button></div>';
@@ -5147,6 +5161,15 @@ function partNoteGated(i) {
   const items = (G.view && G.view.items) || [], cfgN = G.cfgNotes || {};
   return !Object.keys(cfgN).some((id) => cfgN[id].floating && items.includes(id) && (cfgN[id].part || []).includes(i));
 }
+// The whole list and the lock code must always be seen: the panel is shown in full and, when the window is not tall enough, shrunk to fit (the mouse is locked to the game, so it cannot be scrolled).
+function fitPartsPanel() {
+  if (isTouch) return;
+  const top = parseFloat(partsPanel.style.top) || 0;
+  partsPanel.style.maxHeight = "none"; partsPanel.style.overflow = "visible"; partsPanel.style.transformOrigin = "top left"; partsPanel.style.transform = "";
+  const h = partsPanel.offsetHeight; partsPanel._fitted = h > 0; if (!h) return;
+  const avail = innerHeight - top - 64, k = h > avail ? Math.max(0.45, avail / h) : 1; // (64 px: the Menu button under it)
+  if (k < 1) partsPanel.style.transform = "scale(" + k.toFixed(3) + ")";
+}
 function updatePartsPanel() {
   const v = G.view; if (!v || G.menuMode || v.gameOver || !document.getElementById("app").classList.contains("playing") || (isTouch && !G.partsOpen)) { if (partsPanel.style.display !== "none") partsPanel.style.display = "none"; return; }
   if (isTouch) { // phones: the list is a centred card opened with the 📋 button (it used to sit over the joystick); it stays open until its X is pressed (or 📋 again), so it can be scrolled and read
@@ -5155,7 +5178,7 @@ function updatePartsPanel() {
     const nowMs = performance.now(); if (nowMs - (partsPanel._posAt || 0) < 300) { /* position refreshed 3x a second is plenty */ } else {
       partsPanel._posAt = nowMs;
       const obj = document.getElementById("objective"), anchor = obj && obj.style.display !== "none" && obj.getBoundingClientRect().height > 0 ? obj : document.getElementById("stats");
-      if (anchor) { const r = anchor.getBoundingClientRect(); partsPanel.style.left = Math.round(r.left) + "px"; partsPanel.style.right = "auto"; partsPanel.style.width = Math.round(r.width) + "px"; partsPanel.style.top = Math.round(r.bottom + 10) + "px"; partsPanel.style.maxHeight = Math.max(120, innerHeight - r.bottom - 90) + "px"; partsPanel.style.overflow = "hidden"; }
+      if (anchor) { const r = anchor.getBoundingClientRect(); partsPanel.style.left = Math.round(r.left) + "px"; partsPanel.style.right = "auto"; partsPanel.style.width = Math.round(r.width) + "px"; partsPanel.style.top = Math.round(r.bottom + 10) + "px"; fitPartsPanel(); }
     }
   }
   const items = v.items || [], found = v.foundArtifactIds || [], baseNotes = (B.zones.text.notes[G.map] || {}), cfgN = G.cfgNotes || {}, notes = {};
@@ -5164,7 +5187,7 @@ function updatePartsPanel() {
   const gate = gateFor(G.map, G.difficulty), gatedIds = gate ? Object.keys(cfgN).filter((id) => cfgN[id].floating && items.includes(id)).join(",") : ""; // Medium / Hard: a part is "???" until the floating note that explains it is picked up
   const collapsed = !isTouch && !!G.partsHidden;
   const key = (collapsed ? "folded|" : "") + (v.hasFuel ? "F|" : "") + hutsInfo().length + "|" + found.join(",") + "|" + items.join(",") + "|" + v.artifactsTotal + "|" + JSON.stringify(v.noteDigits || {}) + "|" + gatedIds + "|" + G.worldSeed + "|" + JSON.stringify(ZN.partAt || {}); // a new game (new seed / part layout) must redraw the hints
-  if (key === partsPanelKey) { partsPanel.style.display = "block"; return; } // (position above is refreshed every call)
+  if (key === partsPanelKey) { partsPanel.style.display = "block"; if (!partsPanel._fitted) fitPartsPanel(); return; } // (position above is refreshed every call)
   partsPanelKey = key;
   if (collapsed) { partsPanel.innerHTML = '<div style="font-weight:700;letter-spacing:.04em;color:#c8fa4b">📋 VEHICLE PARTS ' + found.length + "/" + B.parts.length + ' <span style="font-weight:400;opacity:.7">· press P to show</span></div>'; partsPanel.style.display = "block"; return; }
   let html = isTouch
@@ -5189,7 +5212,7 @@ function updatePartsPanel() {
       ? (cc.mode === "single" ? (cc.location === "tower" ? "The code is in the radio log at the radio tower." : cc.location === "waterfall" ? "The code is at the waterfall: take the note scratched in the rock behind the falling water." : "The code is at the " + cc.location + ".") : "One digit at the waterfall, one in the radio log at the radio tower, one in the Hidden cave.") : "";
     html += '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15)">LOCK CODE <b style="letter-spacing:.15em;color:#ffd24a">' + shown + "</b>" + (where ? '<div style="margin:2px 0 0;font-size:11px;opacity:.7">' + where + "</div>" : "") + "</div>";
   }
-  partsPanel.innerHTML = html; partsPanel.style.display = "block";
+  partsPanel.innerHTML = html; partsPanel.style.display = "block"; fitPartsPanel();
 }
 // a 3-digit code lock (the research station / buried library keypad): up / down on each digit, Enter to try, Esc to leave
 function trySolve(key, code) { // the SERVER checks the code: wait (up to 1.4 s) for "solved-<key>" to appear, or for its "wrong code" answer
@@ -5347,20 +5370,23 @@ const spectatorEl = document.getElementById("spectatorBanner");
 let spectatorShown = false;
 function updateHud() {
   const v = G.view; if (!v) return;
+  if (v.gameOver || v.win) { deadBanner.style.display = "none"; if (btnCarry && !btnCarry.classList.contains("hidden")) btnCarry.classList.add("hidden"); } // (no "Carrying ..." over the end screen)
+  if ((v.gameOver || v.win || G.menuMode) && deathShownAt) hideDeathNow(); // the run is over (you died, the friend escaped): the end screen alone is shown
   if (!!G.spectator !== spectatorShown) { spectatorShown = !!G.spectator; spectatorEl.style.display = spectatorShown ? "block" : "none"; }
-  { const pn = pairOn() ? (G.myName || "Guest") : "", el = document.getElementById("playerName"); if (el && el.textContent !== pn) { el.textContent = pn; el.style.display = pn ? "block" : "none"; } } // two players: your own name over the bars (nothing in a one-player game)
-  document.querySelector("#health>span").style.width = v.health + "%";
-  document.querySelector("#stamina>span").style.width = v.stamina + "%";
-  document.querySelector("#hunger>span").style.width = v.hunger + "%";
-  document.querySelector("#thirst>span").style.width = v.thirst + "%";
+  const hv = v.dead && !v.gameOver && pairOn() && G.partner && !G.partner.dead && !G.escaping ? G.partner : v; // (always the friend's bars while I am fallen, whichever view I have: my own are empty) // a fallen player who is watching the friend sees the friend's bars (and name), not their own empty ones
+  { const pn = pairOn() ? (hv !== v ? friendName() : G.myName || "Guest") : "", el = document.getElementById("playerName"); if (el && el.textContent !== pn) { el.textContent = pn; el.style.display = pn ? "block" : "none"; } } // two players: your own name over the bars (nothing in a one-player game)
+  document.querySelector("#health>span").style.width = hv.health + "%";
+  document.querySelector("#stamina>span").style.width = hv.stamina + "%";
+  document.querySelector("#hunger>span").style.width = hv.hunger + "%";
+  document.querySelector("#thirst>span").style.width = hv.thirst + "%";
   for (const row of statRows) {
-    const low = v[row.stat] < LOW_STAT;
+    const low = hv[row.stat] < LOW_STAT;
     if (low !== row.low) { row.low = low; row.el.classList.toggle("low", low); }
   }
-  document.getElementById("health-num").textContent = Math.round(v.health);
-  document.getElementById("stamina-num").textContent = Math.round(v.stamina);
-  document.getElementById("hunger-num").textContent = Math.round(v.hunger);
-  document.getElementById("thirst-num").textContent = Math.round(v.thirst);
+  document.getElementById("health-num").textContent = Math.round(hv.health);
+  document.getElementById("stamina-num").textContent = Math.round(hv.stamina);
+  document.getElementById("hunger-num").textContent = Math.round(hv.hunger);
+  document.getElementById("thirst-num").textContent = Math.round(hv.thirst);
   updateBackpackHud(v);
   let exitLine = "";
   if (G.inCave) exitLine = "  \u00b7  \u{1F573} " + caveName();
@@ -5380,7 +5406,7 @@ function updateHud() {
     show("btnSwitch", nw > 1); show("btnHolster", nw > 0);
   }
   if (boatSpot) {
-    boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt; refreshCarParts(v);
+    boatSpot.frame.visible = !v.boatBuilt; boatSpot.boat.visible = !!v.boatBuilt; refreshCarParts(v); syncDeadSeat(v);
     if (G.sitAfterBuild) { // co-op: the one who built the car sits down at the wheel at once (the friend has to walk to it and press E)
       if (performance.now() - G.sitAfterBuild > 8000) G.sitAfterBuild = 0;
       else if (v.boatBuilt && !G.escaping && !G.inCave && !v.dead && !v.gameOver) { G.sitAfterBuild = 0; if (friendInCar()) startRide(); else startDrive(); }
@@ -5852,11 +5878,19 @@ function dropBody() { const now = performance.now(); if (now - (G.carrySentAt ||
 function onCarryStart(ago) { // the server says I now carry my teammate: the lift (bend down, stand up with the body) happens now
   if (ago < 1500) { startPickupAnim(); G.carryLockUntil = performance.now() + Math.max(200, 1150 - ago); sfxPickup(); }
 }
-const bodyCtx = () => ({ me: G.you, mePos: player && player.position, meYaw: player ? player.rotation.y : 0, meSpeed: G.vel ? Math.hypot(G.vel.x, G.vel.z) : 0, here: G.inCave || "", ground: (x, z, c, y) => (c ? y : islandHeight(x, z)) });
+const _chestV = new THREE.Vector3(); // where my own chest is this frame (a body I carry is attached to it: remote-players.js carriedPose)
+function myChestPos() {
+  const tpl = characterTemplates[attachedCharacterKey]; if (!tpl || !tpl.scene || !player) return null;
+  if (tpl.chest === undefined) { tpl.chest = null; tpl.scene.traverse((o) => { if (!tpl.chest && o.isBone && /Spine(2|02)$/.test(o.name)) tpl.chest = o; }); }
+  if (!tpl.chest) return null;
+  tpl.chest.updateWorldMatrix(true, false); return tpl.chest.getWorldPosition(_chestV);
+}
+const bodyCtx = () => ({ me: G.you, mePos: player && player.position, meYaw: player ? player.rotation.y : 0, meSpeed: G.vel ? Math.hypot(G.vel.x, G.vel.z) : 0, meChest: myChestPos(), here: G.inCave || "", ground: (x, z, c, y) => (c ? y : islandHeight(x, z)) });
 function stepFallen(dt) { // I am the fallen one: no movement, no controls; the camera stays with my body (on the ground, or on my teammate's shoulder)
   if (G.vel) G.vel.x = G.vel.z = 0; G.jumpWind = 0; G.jumpY = 0; G.jumpVy = 0; G.sitting = false; G.jumpReq = false; G.seized = null; G.climb = null; G.lookout = null;
   const car = remote.carrierPose(G.you, bodyCtx()), rec = G.corpses && G.corpses[G.you];
-  if (car) player.position.set(car.x, car.y + 0.4, car.z); else if (rec) { player.position.set(rec.x, rec.y, rec.z); }
+  const seat = G.deadSeatedIdSelf && !G.escaping ? carSeatPose(-1) : null; // (my car is built: I sit in its passenger seat)
+  if (car) player.position.set(car.x, car.y + 0.4, car.z); else if (seat) player.position.set(seat.x, seat.y, seat.z); else if (rec) { player.position.set(rec.x, rec.y, rec.z); }
   return { sprinting: false, resting: true, sitting: false };
 }
 function stepCarryLift(dt) { // I am bending down to lift my teammate: I stay put until I stand up with them
@@ -5873,12 +5907,84 @@ if (btnCarry) btnCarry.addEventListener("touchstart", (e) => { e.preventDefault(
 function updateDeadBanner() {
   const v = G.view; let text = "";
   if (v && !v.gameOver && !G.menuMode && pairOn()) {
-    if (v.dead) text = G.carry && G.carry.body === G.you ? "You fell. " + friendName() + " is carrying you." : "You fell. " + friendName() + " can come and carry you. The game goes on.";
+    if (v.dead) text = ""; // (the death overlay below says it: YOU DIED / SPECTATING / who is being watched)
     else if (G.carry && G.carry.carrier === G.you) text = "Carrying " + friendName() + (isTouch ? " · tap the body button to put them down" : " · press X to put them down");
   }
   if (deadBanner.textContent !== text) deadBanner.textContent = text;
   if (btnCarry) { const show = !!(v && !v.dead && pairOn() && ((G.carry && G.carry.carrier === G.you) || G.nearCorpse)); if (btnCarry.classList.contains("hidden") === show) btnCarry.classList.toggle("hidden", !show); btnCarry.textContent = G.carry && G.carry.carrier === G.you ? "⬇" : "⬆"; }
   const want = text ? "block" : "none"; if (deadBanner.style.display !== want) deadBanner.style.display = want;
+}
+// ── Death spectator (co-op): a fallen player watches the friend who is still alive, and sees their own body when it is carried ──────────────────────────────────────────────────────────────
+// Only this screen changes: the camera flies to a focus point (never the avatar: the server checks where it is), the game goes on for the other player. The first seconds show the fall itself, then the camera
+// glides to the friend; whenever the friend carries the fallen body, the camera goes to that body (and the carrier) and stays with it until it is put down. Tab / arrows / the Switch button change the view.
+const specV = new THREE.Vector3(), SPEC = { on: false, dist: 3.5, since: 0, pick: "friend", want: "body", carried: false, friendOk: false };
+function spectateTarget(now) { // → { x, y, z, dist } where a fallen player's camera should look (null: not spectating)
+  const v = G.view; if (!v || !v.dead || v.gameOver || G.menuMode || !pairOn() || !player) return null;
+  let f = remote.partner(); const here = G.inCave || "";
+  if (f) { SPEC.lf = f; SPEC.lfAt = now; } else if (SPEC.lf && now - SPEC.lfAt < 90000) f = SPEC.lf; // (the friend's game has stalled for a moment: the camera stays where they were, it does not fly to my own body)
+  SPEC.carried = !!(G.carry && G.carry.body === G.you);
+  SPEC.friendOk = !!f && !(G.partner && G.partner.dead) && (f.c || "") === here; // (a friend in a cave while I am outside cannot be watched)
+  SPEC.want = SPEC.carried || SPEC.pick === "body" || !SPEC.friendOk || now - SPEC.since < 2200 ? "body" : "friend";
+  if (SPEC.want === "friend") return { x: f.x, y: f.y, z: f.z, dist: 3.5, yaw: f.yaw }; // (3.5 m: the friend's own camera distance)
+  const car = SPEC.carried ? remote.carrierPose(G.you, bodyCtx()) : null, rec = G.corpses && G.corpses[G.you];
+  if (car) return { x: car.x, y: car.y, z: car.z, dist: 5.4 }; // the carrier with the body on the shoulders: far enough to see the whole carry
+  if (rec) return { x: rec.x, y: rec.y - 0.5, z: rec.z, dist: 4.2 }; // (looking a little lower: the body lies on the ground)
+  return { x: player.position.x, y: player.position.y - 0.5, z: player.position.z, dist: 4.2 };
+}
+function spectateFocus(dt) { // → { pos, dist } for updateCamera, or null while this player is not spectating
+  const now = performance.now(), t = spectateTarget(now);
+  if (!t) { SPEC.on = false; return null; }
+  if (!SPEC.on) { SPEC.on = true; SPEC.since = now; SPEC.pick = "friend"; specV.copy(player.position); SPEC.dist = 3.5; }
+  const k = 1 - Math.exp(-4.5 * Math.min(0.1, dt)); // eased: about half a second to arrive
+  specV.x += (t.x - specV.x) * k; specV.y += (t.y - specV.y) * k; specV.z += (t.z - specV.z) * k; SPEC.dist += (t.dist - SPEC.dist) * k;
+  if (t.yaw !== undefined && Number.isFinite(t.yaw)) { // watching the friend: the view turns behind them, the way they face, as they see their own game (turning it by hand takes over for a few seconds)
+    if (SPEC.autoYaw !== undefined && Math.abs(wrapPi(G.yaw - SPEC.autoYaw)) > 0.002) SPEC.manualAt = performance.now();
+    if (performance.now() - (SPEC.manualAt || 0) > 2500) { // (slowly, and not for small turns: a friend who strafes, steps back or turns on the spot must not swing the camera round them)
+      const dy = wrapPi(t.yaw - G.yaw), ky = 1 - Math.exp(-1.1 * Math.min(0.1, dt));
+      if (Math.abs(dy) > 0.35) G.yaw = wrapPi(G.yaw + (dy - Math.sign(dy) * 0.35) * ky);
+      G.pitch += (0.16 - G.pitch) * ky;
+    }
+    SPEC.autoYaw = G.yaw;
+  } else SPEC.autoYaw = undefined;
+  return { pos: specV, dist: SPEC.dist };
+}
+const specViewer = () => (SPEC.on && !G.escaping && G.view && G.view.dead ? camera.position : player && player.position); // who the friend's avatar is sized for (its name tag, how cheaply it is drawn): the camera of a spectator, not their body lying far away
+function cycleSpectate() { // Tab / arrows / the Switch button: the friend <-> my own body
+  if (!SPEC.on || !G.view || !G.view.dead) return false;
+  SPEC.pick = SPEC.want === "friend" ? "body" : "friend"; SPEC.since = -1e9; return true;
+}
+const deathEl = document.createElement("div");
+{
+  const st = document.createElement("style");
+  st.textContent = "#deathFx{position:absolute;inset:0;z-index:19;pointer-events:none;display:none;opacity:0;transition:opacity .9s ease;overflow:hidden;font-family:Georgia,'Times New Roman',serif;color:#e8ded0;text-align:center}" +
+    "#deathFx .dxv{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 38%,rgba(70,0,0,.55) 100%)}" +
+    "#deathFx .dxv{transition:opacity 1.4s ease}#deathFx.settled .dxv{opacity:0}" + // (no black bars: the whole screen shows the game; the red edge fades once the scene has settled)
+    "#deathFx .dxn{position:absolute;left:0;right:0;top:40%;font-size:min(11vw,84px);letter-spacing:.22em;font-weight:700;color:#b3201a;text-shadow:0 0 28px rgba(160,0,0,.7);transition:top 1.2s ease,font-size 1.2s ease,opacity 1.2s ease}" +
+    "#deathFx.settled .dxn{top:max(25%,118px);font-size:min(5vw,30px);opacity:0}" + // (below the day / parts chips at the top of the screen)
+    "#deathFx .dxs{position:absolute;left:0;right:0;top:calc(40% + min(13vw,100px));font:600 min(4vw,22px)/1.2 system-ui,sans-serif;letter-spacing:.5em;opacity:0;transition:opacity 1.2s ease .8s,top 1.2s ease}" +
+    "#deathFx.settled .dxs{opacity:.9;top:max(25%,118px)}" +
+    "#deathFx .dxw{position:absolute;left:0;right:0;bottom:13%;font:600 15px/1.4 system-ui,sans-serif;opacity:0;transition:opacity 1s ease 1.4s;padding:0 14px;text-shadow:0 1px 6px #000}#deathFx.settled .dxw{opacity:1}" +
+    "#deathFx .dxw button{pointer-events:auto;margin-top:8px;padding:9px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.35);background:rgba(20,14,10,.7);color:#f4efe2;font:700 14px system-ui,sans-serif;cursor:pointer}";
+  document.head.appendChild(st);
+  deathEl.id = "deathFx";
+  deathEl.innerHTML = '<div class="dxv"></div><div class="dxn">YOU DIED</div><div class="dxs">SPECTATING</div><div class="dxw"><div class="dxl"></div><div class="dxk"></div><button type="button" class="dxbtn">Switch view</button></div>';
+  document.getElementById("app").appendChild(deathEl);
+  const btn = deathEl.querySelector(".dxbtn");
+  btn.addEventListener("touchstart", (e) => { e.preventDefault(); e.stopPropagation(); cycleSpectate(); }, { passive: false });
+  btn.addEventListener("click", () => cycleSpectate());
+}
+let deathShownAt = 0, deathTxt = "", deathNote = "", deathBtn = true;
+function hideDeathNow() { deathShownAt = 0; deathEl.classList.remove("on", "settled"); deathEl.style.opacity = "0"; deathEl.style.display = "none"; } // (at once: the end screen is coming up, nothing may be written over it)
+function updateDeathOverlay() {
+  const v = G.view, show = !!(v && v.dead && !v.gameOver && !G.menuMode && !G.escaping && pairOn() && SPEC.on), now = performance.now(); // (not while the ending plays: then the camera is in the car)
+  if (!show) { if (deathShownAt) { deathShownAt = 0; deathEl.classList.remove("on", "settled"); deathEl.style.opacity = "0"; setTimeout(() => { if (!deathShownAt) deathEl.style.display = "none"; }, 950); } return; }
+  if (!deathShownAt) { deathShownAt = now; deathEl.style.display = "block"; void deathEl.offsetWidth; deathEl.classList.add("on"); deathEl.style.opacity = "1"; }
+  const settled = now - deathShownAt > 2400; if (settled !== deathEl.classList.contains("settled")) deathEl.classList.toggle("settled", settled);
+  const nm = friendName(), txt = SPEC.want === "friend" ? "Watching: " + nm : SPEC.carried ? "Watching: your own body, carried by " + nm : "Watching: your own body";
+  const note = SPEC.carried ? "" : nm + " can come and carry you. The game goes on.";
+  if (txt !== deathTxt) { deathTxt = txt; deathEl.querySelector(".dxl").textContent = txt; }
+  if (note !== deathNote) { deathNote = note; deathEl.querySelector(".dxk").textContent = note; }
+  const btnOn = SPEC.friendOk && !SPEC.carried; if (btnOn !== deathBtn) { deathBtn = btnOn; deathEl.querySelector(".dxbtn").style.display = btnOn ? "" : "none"; }
 }
 function triggerEat() {
   if (!G.view) return;
@@ -6198,7 +6304,7 @@ function startSail(br) {
   for (let i = 0; i < 90; i++) { wx = sp.x + br.dir.x * i; wz = sp.z + br.dir.z * i; if (islandHeight(wx, wz) < -0.65) break; }
   Object.assign(DRV, { sail: true, x: sp.x, z: sp.z, h: Math.atan2(br.dir.x, br.dir.z), launchT: 0, launchFrom: { x: sp.x, z: sp.z }, launchTo: { x: wx, z: wz }, wake: 0, hintAt: 0, rollK: 0, row: 0, rowAmt: 0, lastCatch: 0 });
   G.rowPose = { phase: 0, amt: 0 };
-  if (player) player.visible = true; // you sit on the middle seat and row
+  if (player) player.visible = !(G.view && G.view.dead); // you sit on the middle seat and row (a fallen player watching the ending has no avatar in the boat)
   sfxBuild();
 }
 function updateSail(dt, br) {
@@ -6311,25 +6417,38 @@ function poseBoat(dt, br, launching, toTip, driver) {
 }
 // driving out: W / S accelerate and brake, A / D steer, along the causeway to the gate
 const DRV = { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: 62, shake: 0 };
+// The friend has fallen: they escape too, only if their body is brought to the vehicle (carried to it, or lying beside it). → "carried" | "near" | "" (not yet)
+function bodyAtVehicle() {
+  if (!boatSpot || !pairOn() || !G.partner || !G.partner.dead) return "";
+  const fid = G.partner.id, c = G.corpses && G.corpses[fid];
+  if (G.carry && G.carry.carrier === G.you && G.carry.body === fid) return "carried";
+  return c && Math.hypot(c.x - boatSpot.pos.x, c.z - boatSpot.pos.z) < 7 ? "near" : "";
+}
 function startDrive() {
   if (!boatSpot || !boatSpot.bridge || G.escaping) return;
+  if (pairOn() && G.partner && G.partner.dead && !G.bodyAboard) {
+    const at = bodyAtVehicle(), carried = at === "carried";
+    if (at) { G.bodyAboard = true; if (carried) dropBody(); showHint(friendName() + " is aboard. " + vehicleText("drive")); }
+    else { showHint("Go and carry your friend (" + friendName() + "): you cannot escape without him or her. Go to their body and press E, bring them to the " + (isBoatMap() ? "boat" : "car") + ", then sit."); sfxDenied(); return; }
+  }
   G.seatedAt = performance.now(); G.escaping = true; G.driving = true; Object.assign(DRV, { s: 0, lat: 0, v: 0, yawOff: 0, done: false, nextSnd: 0, fov: camera.fov, shake: 0, intro: null });
   if (player) player.visible = false; if (boatSpot.pillar) boatSpot.pillar.visible = false; // the exit light would blind the camera
   showHint(vehicleText("drive") + " (Press E to get out again.)"); sfxBuild();
   if (boatSpot.bridge.sea) startSail(boatSpot.bridge);
   if (pairOn()) { // co-op: I am the driver; the car (boat) waits for the friend to get in (if they are around) so they are not left behind
     G.rideRole = "driver"; G.friendSeated = false; G.rideTgt = null; DRV.snapAt = 0;
-    sendEvt("car", { t: "d" });
+    sendEvt("car", { t: "d", b: G.bodyAboard ? 1 : 0 });
     // the friend is NOT put in the seat: however far away they are, they walk to the car and press E themselves (then they are seated, here and on their screen). The car waits for them.
     if (partnerPos()) { G.driveWait = { until: performance.now() + 240000, hintAt: 0 }; showHint("Waiting for your friend: they walk to the " + (isBoatMap() ? "boat" : "car") + " and press E..."); }
   }
 }
-function driveWaiting() { // co-op: true while the vehicle holds for the friend to get in the passenger seat (until they are seated, have not come in a while, or are gone)
-  if (!G.driveWait) return false;
+function driveWaiting() { // co-op: true while the vehicle holds for the friend: they must get in the passenger seat first, however long it takes (nobody escapes alone); only a friend who has left the game is not waited for
   const nowW = performance.now(), what = isBoatMap() ? "boat" : "car";
-  if (G.friendSeated || nowW > G.driveWait.until || !partnerPos()) { const seated = G.friendSeated; G.driveWait = null; showHint(seated ? "Your friend is seated. " + vehicleText("drive") : vehicleText("drive")); return false; }
-  if (nowW > (G.driveWait.callAt || 0)) { G.driveWait.callAt = nowW + 2000; sendEvt("car", { t: "d" }); } // (asked again every two seconds: a friend who comes near is seated at once)
-  if (nowW > G.driveWait.hintAt) { G.driveWait.hintAt = nowW + 5000; showHint("Waiting for your friend to get in the " + what + " (they walk to it and press E)..."); }
+  if (pairOn() && DRV.s < 1 && G.partner && G.partner.dead && !G.bodyAboard) { if (nowW > (G.deadWaitAt || 0)) { G.deadWaitAt = nowW + 5000; showHint(friendName() + " has fallen: press E to get out, carry them to the " + what + ", then drive. You can only escape together."); } return true; }
+  if (!G.driveWait) return false;
+  if (G.friendSeated || !partnerPos()) { const seated = G.friendSeated; G.driveWait = null; showHint(seated ? "Your friend is seated. " + vehicleText("drive") : vehicleText("drive")); return false; }
+  if (nowW > (G.driveWait.callAt || 0)) { G.driveWait.callAt = nowW + 2000; sendEvt("car", { t: "d", b: G.bodyAboard ? 1 : 0 }); } // (asked again every two seconds: a friend who comes near is seated at once)
+  if (nowW > G.driveWait.hintAt) { G.driveWait.hintAt = nowW + 5000; showHint("Waiting for your friend to get in the " + what + " (they walk to it and press E). You can only escape together."); }
   return true;
 }
 function updateDrive(dt) {
@@ -6340,12 +6459,13 @@ function updateDrive(dt) {
   if (isTouch) { if (-joystickVec.y > 0.3) fwd = true; if (-joystickVec.y < -0.3) back = true; if (Math.abs(joystickVec.x) > 0.2) steer = Math.sign(joystickVec.x); }
   const waiting = driveWaiting();
   if (waiting) { fwd = false; back = false; steer = 0; } // co-op: the car waits for the friend
-  if (!waiting && !G.introSeen && !DRV.intro && !br.sea) startDriveIntro(br); // the first time you sit in the car: the camera shows the horde behind you, then you drive
+  if (!waiting && !G.introSeen && !DRV.intro && !br.sea && DRV.s >= INTRO_AT) startDriveIntro(br, DRV.s); // you are driving: out on the causeway the car brakes and the camera shows the horde on the road behind you
   if (DRV.intro) { fwd = false; back = false; steer = 0; }
   const arriving = DRV.s >= br.landS; // on the safe island: the car brakes by itself and the game ends when it has stopped
   if (arriving) { fwd = false; back = false; steer = 0; DRV.v = Math.max(0, DRV.v - 10 * dt); }
   if (fwd) DRV.v += V.accel * dt; else if (back) DRV.v -= V.brake * dt; else DRV.v -= Math.sign(DRV.v) * Math.min(Math.abs(DRV.v), 3 * dt);
   DRV.v = THREE.MathUtils.clamp(DRV.v, -4, V.maxSpeed);
+  if (DRV.intro) DRV.v += Math.sign(INTRO_CRUISE - DRV.v) * Math.min(Math.abs(INTRO_CRUISE - DRV.v), 7 * dt); // the scene: the car does not stop: it eases to a steady cruise and drives straight on while the camera looks at the horde
   const lim = br.width / 2 - 1.25; DRV.lat = THREE.MathUtils.clamp(DRV.lat + steer * THREE.MathUtils.clamp(DRV.v / 6, 0, 1) * V.steer * dt, -lim, lim);
   DRV.yawOff += (steer * 0.2 * THREE.MathUtils.clamp(DRV.v / 8, 0, 1) - DRV.yawOff) * Math.min(1, dt * 5);
   DRV.s = Math.max(0, DRV.s + DRV.v * dt);
@@ -6359,44 +6479,56 @@ function updateDrive(dt) {
   }
   updateBarrierDebris(wall, dt);
   poseCar(br, dt);
+  if (!carEng && !DRV.done) startCarEngine(); carEngineUpdate(THREE.MathUtils.clamp(Math.abs(DRV.v) / V.maxSpeed, 0, 1)); // (it idles while the scene plays)
   if (DRV.intro) updateDriveIntro(dt, br);
-  else { if (!carEng && !DRV.done) startCarEngine(); carEngineUpdate(THREE.MathUtils.clamp(Math.abs(DRV.v) / V.maxSpeed, 0, 1)); }
   if (G.rideRole === "driver" && pairOn()) { // co-op: tell the passenger where the car is (about ten times a second); the same few numbers put the car and the camera in the same place on their screen
     const nowS = performance.now();
     if (nowS - (DRV.snapAt || 0) > 90) { DRV.snapAt = nowS; sendEvt("car", { t: "s", s: +DRV.s.toFixed(2), l: +DRV.lat.toFixed(2), y: +DRV.yawOff.toFixed(3), v: +DRV.v.toFixed(2), w: wall.broken ? 1 : 0, d: DRV.done ? 1 : 0 }); }
   }
   if (!DRV.done && arriving && DRV.v <= 0.15) finishEscape(); // stopped on safe land: you made it
 }
-// The opening scene (Whispering Forest, the first time you sit in the car): the whole horde, the creatures and the Hollow Warden gather behind the car, growling. The camera flies round to them
-// (the front rows, then up at the Warden), then swings back to the driver at the wheel, and the drive starts (the barrier is broken later, as before). Nothing here hunts or counts.
-const INTRO_SECS = 9;
-function startDriveIntro(br) {
-  DRV.intro = { t0: performance.now() }; clearEscapeCrowd(); spawnEscapeCrowd(br, true); sfxIntroScore(); showHint("They are coming...");
+// The scene on the way to the barrier (Whispering Forest, the first time you drive): 40 m out on the causeway, while the car keeps driving (it only eases to a steady speed, it never stops), the camera flies back to show the whole horde, the creatures
+// and the Hollow Warden standing on the causeway behind you, growling. It pushes in on the front rows, drops low among the zombies, then looks up at the Warden as it roars, and finally flies back to the car, which has driven on all the while.
+// Then you drive on, break through the barrier and reach the safe land; the horde stays on the causeway behind you. Nothing here hunts or counts. In co-op both screens run it (the passenger's from the driver's numbers).
+const INTRO_AT = 40, INTRO_SECS = 11.2, INTRO_CRUISE = 10; // metres along the causeway where it starts (the horde then stands on the road behind), the whole scene in seconds, the speed (m/s) the car keeps while it plays
+const INTRO_GROWLS = [[1.6, 0.7], [2.6, 0.9], [3.6, 1.1], [4.4, 1.3], [5.0, 1.2], [5.8, 1.4], [6.4, 1.5], [7.6, 2.0], [8.6, 2.4], [9.0, 2.0], [10.2, 1.0]]; // [seconds into the scene, loudness]
+function startDriveIntro(br, atS) {
+  const sT = typeof atS === "number" ? atS : DRV.s;
+  DRV.intro = { t0: performance.now(), sT, br, score: false, gi: 0, cam0: null }; clearEscapeCrowd(); spawnEscapeCrowd(br, true, sT); showHint("They are coming...");
 }
 function endDriveIntro() {
-  DRV.intro = null; G.introSeen = true; clearEscapeCrowd();
+  DRV.intro = null; G.introSeen = true; stopIntroScore(); // (the horde stays standing on the causeway, turned to the car)
   camera.fov = DRV.fov; camera.updateProjectionMatrix();
-  showHint(vehicleText("drive") + " (Press E to get out again.)");
+  if (G.rideRole === "driver") showHint(vehicleText("drive") + " (Press E to get out again.)");
 }
 function updateDriveIntro(dt, br) {
-  const I = DRV.intro, t = (performance.now() - I.t0) / 1000;
-  if (t >= INTRO_SECS) { endDriveIntro(); return; }
-  const d = br.dir, rx = -d.z, rz = d.x, cy = boatSpot.boat.position.y;
+  const I = DRV.intro, tau = (performance.now() - I.t0) / 1000;
+  if (tau >= INTRO_SECS) { endDriveIntro(); return; }
+  const d = br.dir, rx = -d.z, rz = d.x, cy = boatSpot.boat.position.y, cs = DRV.s; // (cs: where the car is right now: it keeps driving the whole time)
+  if (!I.cam0) { I.cam0 = camera.position.clone(); I.wp = crowd.list.find((m) => m.type === "w"); }
+  const wo = I.wp && I.wp.obj, wp = wo ? wo.position : null, sW = wp ? (wp.x - br.start.x) * d.x + (wp.z - br.start.z) * d.z : I.sT - 40;
+  const cf = I.sT - 22 - 8; // the middle of the front rows
   const P = (s, lat, h) => ({ x: br.start.x + d.x * s + rx * lat, y: cy + h, z: br.start.z + d.z * s + rz * lat });
-  const wd = crowd.list.find((m) => m.type === "w"), wp = wd ? wd.obj.position : null;
-  const KF = [ // time, camera, target
-    { t: 0, p: P(-9, 0, 3.5), l: P(6, 0, 1.2) },                                  // the normal chase view behind the car
-    { t: 1.8, p: P(9, 6, 2.4), l: P(-12, 0, 1.0) },                                // round the car, out in front, looking back at the front rows
-    { t: 4.6, p: P(-1, 4.5, 1.5), l: P(-15, 0, 1.0) },                             // pushing in on the zombies and the creatures
-    { t: 6.6, p: P(-5, 3.2, 1.0), l: wp ? { x: wp.x, y: wp.y + 3.2, z: wp.z } : P(-23, 0, 3.6) }, // low, and up at the Hollow Warden
-    { t: 7.2, p: P(-5, 3.2, 1.0), l: wp ? { x: wp.x, y: wp.y + 3.2, z: wp.z } : P(-23, 0, 3.6) },
-    { t: INTRO_SECS, p: P(-9, 0, 3.5), l: P(6, 0, 1.2) },                          // and back to the player at the wheel
+  const wl = wp ? { x: wp.x, y: wp.y + 3.4, z: wp.z } : P(sW, 0, 3.6);
+  const KF = [ // seconds, camera, target (the first and the last are the chase view behind the car, wherever it is by then)
+    { t: 0, p: { x: I.cam0.x, y: I.cam0.y, z: I.cam0.z }, l: P(cs + 6, DRV.lat, 1.2) },  // the chase view behind the driving car
+    { t: 1.8, p: P(cs - 16, 9, 5.5), l: P(cf, 0, 1.5) },                                  // up and back, looking down the road at the horde far behind
+    { t: 3.6, p: P(cf + 22, 7, 3.2), l: P(cf - 3, 0, 1.2) },                              // closer, from the side: the whole crowd
+    { t: 5.2, p: P(cf + 6, 4.4, 1.6), l: P(cf - 8, 0, 1.2) },                             // pushing in on the front rows
+    { t: 6.6, p: P(cf + 2.5, 2.6, 0.9), l: P(cf - 4, 1.0, 1.5) },                         // down among them: the faces of the zombies and the creatures
+    { t: 8.0, p: P(sW + 10, 3.2, 1.0), l: wl },                                           // low, and up at the Hollow Warden
+    { t: 9.4, p: P(sW + 9, 3.0, 1.0), l: wl },                                            // (it roars)
+    { t: INTRO_SECS, p: P(cs - 9, DRV.lat * 1.4, 3.5), l: P(cs + 6, DRV.lat, 1.2) },     // and back to the car, which has driven on all the while
   ];
-  let i = 0; while (i < KF.length - 2 && t > KF[i + 1].t) i++;
-  const a = KF[i], b = KF[i + 1], k = easeK(THREE.MathUtils.clamp((t - a.t) / (b.t - a.t), 0, 1)), L = THREE.MathUtils.lerp;
+  let i = 0; while (i < KF.length - 2 && tau > KF[i + 1].t) i++;
+  const a = KF[i], b = KF[i + 1], k = easeK(THREE.MathUtils.clamp((tau - a.t) / (b.t - a.t), 0, 1)), L = THREE.MathUtils.lerp;
   camera.position.set(L(a.p.x, b.p.x, k), L(a.p.y, b.p.y, k), L(a.p.z, b.p.z, k));
+  const roar = THREE.MathUtils.clamp((tau - 7.6) / 0.6, 0, 1) * (1 - THREE.MathUtils.clamp((tau - 9.6) / 0.8, 0, 1)); // the Warden's roar shakes the shot
+  if (roar > 0) { const m = 0.06 * roar; camera.position.x += (Math.random() - 0.5) * m; camera.position.y += (Math.random() - 0.5) * m; camera.position.z += (Math.random() - 0.5) * m; }
   camera.lookAt(L(a.l.x, b.l.x, k), L(a.l.y, b.l.y, k), L(a.l.z, b.l.z, k));
-  const fov = 62 - 10 * Math.sin(Math.PI * THREE.MathUtils.clamp(t / INTRO_SECS, 0, 1)); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); } // a slightly tighter lens in the middle of the shot
+  const fov = 62 - 13 * Math.sin(Math.PI * THREE.MathUtils.clamp(tau / INTRO_SECS, 0, 1)); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); } // a tighter lens in the middle of the scene
+  if (!I.score && tau > 1.0) { I.score = true; sfxIntroScore(); } // (the score's big low hit lands 6.6 s in: that is the Warden shot, 7.6 s into the scene)
+  while (I.gi < INTRO_GROWLS.length && tau >= INTRO_GROWLS[I.gi][0]) { const g = INTRO_GROWLS[I.gi++]; sfxGrowl(g[1]); setTimeout(() => sfxGrowl(g[1] * 0.8), 170); if (g[1] >= 2) setTimeout(() => playTone({ freq: 52, type: "sawtooth", duration: 1.1, gain: 0.3, slideTo: 30 }), 60); }
 }
 // The car and the chase camera for the current DRV (s: how far along the causeway, lat: sideways, yawOff: the turn of the nose, v: speed). The driver's own numbers, or the driver's numbers as the passenger gets them.
 function poseCar(br, dt) {
@@ -6405,9 +6537,10 @@ function poseCar(br, dt) {
   const bump = Math.sin(performance.now() / 1000 * 22) * 0.015 * THREE.MathUtils.clamp(DRV.v / 10, 0, 1), y = (DRV.s > br.length - 8 ? 0.6 : Math.max(0.45, islandHeight(x, z))) + bump; // the road is flat; on the beach follow the ground; the safe island is a little higher
   car.visible = true; boatSpot.frame.visible = false; car.position.set(x, y, z); car.rotation.y = Math.atan2(d.x, d.z) + DRV.yawOff;
   for (const w of car.userData.car.wheelSpin) w.rotation.x += DRV.v * dt / 0.43;
-  if (player) { const st = carSeatPose(G.rideRole === "passenger" ? -1 : 1); if (st) { player.visible = true; player.position.set(st.x, st.y, st.z); player.rotation.set(0, st.yaw, 0); } } // you are seen in your seat too: the driver at the wheel, the passenger on the right (in every mode)
+  if (player && G.view && G.view.dead) player.visible = false; // (a fallen player watching the ending: only the camera is in the car)
+  else if (player) { const st = carSeatPose(G.rideRole === "passenger" ? -1 : 1); if (st) { player.visible = true; player.position.set(st.x, st.y, st.z); player.rotation.set(0, st.yaw, 0); } } // you are seen in your seat too: the driver at the wheel, the passenger on the right (in every mode)
   { // the chase camera; once the barrier is down and the crowd stands behind, it swings round in front of the car and looks back at them
-    const k = crowd.on ? easeK(THREE.MathUtils.clamp((performance.now() - crowd.t0 - 700) / 1600, 0, 1)) : 0, L = THREE.MathUtils.lerp;
+    const k = crowd.on && !crowd.scene ? easeK(THREE.MathUtils.clamp((performance.now() - crowd.t0 - 700) / 1600, 0, 1)) : 0, L = THREE.MathUtils.lerp;
     const cx = x - d.x * 9 + rx * DRV.lat * 0.4, cy = y + 3.5, cz = z - d.z * 9 + rz * DRV.lat * 0.4, lx = x + d.x * 6, ly = y + 1.2, lz = z + d.z * 6;
     if (k > 0) { camera.position.set(L(cx, x + d.x * 10 + rx * DRV.lat * 0.4, k), L(cy, y + 3.2, k), L(cz, z + d.z * 10 + rz * DRV.lat * 0.4, k)); camera.lookAt(L(lx, crowd.cx, k), L(ly, 2.4, k), L(lz, crowd.cz, k)); }
     else { camera.position.set(cx, cy, cz); camera.lookAt(lx, ly, lz); }
@@ -6428,8 +6561,21 @@ function carSeatPose(side) { // side +1: the driver's seat (left; the boat: the 
   const yaw = car.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw), lx = side * 0.45, lz = -0.3;
   return { x: car.position.x + lx * c + lz * s, y: car.position.y + 0.12, z: car.position.z - lx * s + lz * c, yaw };
 }
+// The game is about two survivors who escape together: a fallen friend (or I, if I have fallen) is seated in the passenger seat once their body has been brought to the vehicle (carried to it: see startDrive); the ride
+// and the ending are then the same for both (the fallen one only watches). The body that lay on the ground is not drawn any more, and a body that was being carried is put down first.
+function syncDeadSeat(v) {
+  const fr = G.partner && G.partner.dead ? G.partner.id : null, want = !!(boatSpot && v.boatBuilt && !v.gameOver && !v.win && pairOn() && G.bodyAboard), mineId = G.you, me = !!v.dead;
+  const wantId = want ? (me ? mineId : fr) : null;
+  if (wantId === (G.deadSeatedId || null)) return;
+  if (G.deadSeatedId) { if (G.deadSeatedId !== G.you) remote.seat(G.deadSeatedId, null); remote.hideBody(G.deadSeatedId, false); G.deadSeatedIdSelf = false; }
+  G.deadSeatedId = wantId;
+  if (!wantId) return;
+  remote.hideBody(wantId, true);
+  if (wantId === G.you) G.deadSeatedIdSelf = true; else remote.seat(wantId, () => carSeatPose(-1));
+  if (G.carry && G.carry.carrier === G.you && G.carry.body === wantId) dropBody(); // (the carrier puts the body down: the seat is its place now)
+}
 function seatAvatar(id, side) { if (!id) return; remote.seat(id, () => carSeatPose(side)); (G.seatedIds || (G.seatedIds = [])).push(id); }
-function rideCleanup() { stopIntroScore(); clearEscapeCrowd(); for (const id of G.seatedIds || []) remote.seat(id, null); G.seatedIds = []; G.riding = false; G.rideRole = null; G.driveWait = null; G.friendDriving = false; G.friendSeated = false; G.rideTgt = null; if (rideBanner) rideBanner.style.display = "none"; }
+function rideCleanup() { G.deadSeatedId = null; stopIntroScore(); clearEscapeCrowd(); for (const id of G.seatedIds || []) remote.seat(id, null); G.seatedIds = []; G.riding = false; G.rideRole = null; G.driveWait = null; G.friendDriving = false; G.friendSeated = false; G.rideTgt = null; if (rideBanner) rideBanner.style.display = "none"; }
 const friendInCar = () => pairOn() && !!G.friendDriving && (G.onlineIds || []).length > 1; // the friend is the driver (the car is a car, not the boat of the Lost Civilization)
 function startRide() { // the passenger seat
   if (!boatSpot || !boatSpot.bridge || G.escaping || !friendInCar()) return;
@@ -6479,6 +6625,8 @@ function updateRide(dt) {
   }
   updateBarrierDebris(br.wall, dt);
   poseCar(br, dt);
+  if (!G.introSeen && !DRV.intro && !br.sea && DRV.s >= INTRO_AT) startDriveIntro(br, DRV.s); // the passenger sees the same scene, from the driver's numbers
+  if (DRV.intro) updateDriveIntro(dt, br);
   if (!carEng && !DRV.done) startCarEngine(); if (!DRV.done) carEngineUpdate(THREE.MathUtils.clamp(Math.abs(DRV.v) / V.maxSpeed, 0, 1));
   if (DRV.done && now - DRV.doneAt > 9000 && !(G.view && G.view.gameOver)) { const el = document.getElementById("escapeBanner"); if (el) el.classList.remove("show"); document.body.classList.remove("ending"); endRide("Could not finish the escape. Try again."); } // the end never came
 }
@@ -6489,6 +6637,7 @@ function onCarEvt(from, d) { // the friend's news about the car
       if (from < G.you && G.driveWait) { endDrive(true); G.friendDriving = true; G.driverId = from; startRide(); }
       return;
     }
+    if (d.b) G.bodyAboard = true; // (the driver has brought my body to the vehicle: I sit in it)
     G.friendDriving = true; G.driverId = from; if (!(G.seatedIds || []).includes(from)) seatAvatar(from, 1);
     if (!G.escaping) showHint("Your friend is in the " + (isBoatMap() ? "boat" : "car") + "! Go to it and press E to sit beside them."); // (never seated automatically, however near: you walk to it and press E yourself)
   } else if (d.t === "p") { // the friend took the passenger seat
@@ -6499,7 +6648,7 @@ function onCarEvt(from, d) { // the friend's news about the car
     if (!nums.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) < 1e5)) return;
     G.rideTgt = sea ? { x: d.x, z: d.z, h: d.h, v: d.v, ra: d.ra, rk: d.rk, lt: d.lt, d: d.d ? 1 : 0, at: performance.now() } : { s: d.s, l: d.l, y: d.y, v: d.v, w: d.w ? 1 : 0, d: d.d ? 1 : 0, at: performance.now() }; G.rideLast = performance.now();
     if (!G.friendDriving) { G.friendDriving = true; G.driverId = from; }
-    if (!G.riding && !G.escaping && !G.inCave && (sea ? d.lt > 0.3 : d.s > 0.5) && !(G.view && (G.view.dead || G.view.gameOver))) startRide(); // the car has left with the friend at the wheel: you are in it, so you see the same ending
+    if (!G.riding && !G.escaping && !G.inCave && (sea ? d.lt > 0.3 : d.s > 0.5) && !(G.view && G.view.gameOver)) startRide(); // (a fallen player, who is only watching, sees the ending too) // the car has left with the friend at the wheel: you are in it, so you see the same ending
   } else if (d.t === "o") { // the passenger got out again: the seat is free, the car waits for them once more
     G.friendSeated = false; for (const id of G.seatedIds || []) if (id === from) remote.seat(id, null); G.seatedIds = (G.seatedIds || []).filter((id) => id !== from);
     if (G.rideRole === "driver") { if (partnerPos()) G.driveWait = { until: performance.now() + 240000, hintAt: 0 }; showHint("Your friend got out of the " + (isBoatMap() ? "boat" : "car") + "."); }
@@ -6520,19 +6669,19 @@ function breakBarrier(br) { // the car hits the barrier fast enough: every block
   DRV.v *= 0.8; DRV.shake = 0.7; pulseHitFlash(0.55, 450);
   playNoiseBurst({ duration: 0.7, filterType: "lowpass", freq: 900, q: 0.6, gain: 0.55 }); playTone({ freq: 140, type: "sawtooth", duration: 0.6, gain: 0.35, slideTo: 40 });
   showHint(B.vehicle.text.crash);
-  spawnEscapeCrowd(br);
+  // (no second look back at the horde when the wall breaks: the scene of the horde plays earlier, out on the causeway)
 }
 // ── The crowd that watches the car leave ─────────────────────────────────────────────────────────────────────────
 // The moment the barrier is down every zombie, creature and the Hollow Warden stand on the road behind the car, turned towards it, growling; the camera swings in front of the car to show them. It is laid out from fixed numbers
 // (no dice), so both players in a co-op game see the same crowd in the same places. They are only shown: nothing here hunts, bites or counts.
 var crowd = { list: [], on: false, t0: 0, nextGrowl: 0, cx: 0, cz: 0, cy: 1, wx: 0, wy: 3, wz: 0, camA: { x: 0, y: 2, z: 0 }, camB: { x: 0, y: 2, z: 0 }, far: 1e9 };
 function easeK(u) { return u * u * (3 - 2 * u); }
-function clearEscapeCrowd() { if (!crowd) return; for (const m of crowd.list) if (m.obj.parent) m.obj.parent.remove(m.obj); crowd.list.length = 0; crowd.on = false; }
-function spawnEscapeCrowd(br, intro) { // intro: the opening scene, the horde stands behind the car at the start of the causeway (wide, on the island side)
+function clearEscapeCrowd() { if (!crowd) return; for (const m of crowd.list) if (m.obj.parent) m.obj.parent.remove(m.obj); crowd.list.length = 0; crowd.on = false; crowd.scene = false; }
+function spawnEscapeCrowd(br, intro, carS) { // intro: the cinematic scene: the horde stands on the causeway 22 m behind carS (the point the scene is laid out from), the width of the road
   if (crowd.on) return;
-  const sea = !!br.sea, d = br.dir, rx = -d.z, rz = d.x, half = intro ? 7 : sea ? 9 : B.vehicle.bridgeWidth / 2 - 1.4, s0 = intro ? -4 : sea ? 0 : br.wallS, at = (s, lat) => ({ x: br.start.x + d.x * s + rx * lat, z: br.start.z + d.z * s + rz * lat });
+  const sea = !!br.sea, d = br.dir, rx = -d.z, rz = d.x, half = sea ? 9 : B.vehicle.bridgeWidth / 2 - 1.4, s0 = intro ? (typeof carS === "number" ? carS : 0) - 22 : sea ? 0 : br.wallS, at = (s, lat) => ({ x: br.start.x + d.x * s + rx * lat, z: br.start.z + d.z * s + rz * lat });
   crowd.on = true; crowd.t0 = performance.now(); crowd.nextGrowl = crowd.t0 + 600;
-  crowd.far = sea ? 140 : 1e9; // (the boat: the growls fade out once it is far from the shore)
+  crowd.far = sea ? 140 : intro ? 140 : 1e9; crowd.scene = !!intro; // (the growls fade out once the car is far away; the scene keeps the camera behind the car afterwards)
   const kinds = ["walker", "stalker", "runner", "brute", "heavy", "stalker", "walker", "runner"], N = PHONE ? 10 : sea ? 25 : 15, ROAD_Y = 0.47, rows = Math.ceil(N / 5); // (the boat's beach is wide: five rows of them, zombies and creatures)
   const gy = (x, z) => (intro ? Math.max(ROAD_Y, islandHeight(x, z)) : sea ? Math.max(islandHeight(x, z), boatSpot.pos.y - 0.3) : ROAD_Y); // the road is flat; on the beach the crowd stands on the ground
   for (let i = 0; i < N; i++) {
@@ -6565,7 +6714,8 @@ function updateEscapeCrowd(dt, carPos) { // everyone turned to the car, standing
   if (now > crowd.nextGrowl && !DRV.intro && Math.hypot(carPos.x - crowd.cx, carPos.z - crowd.cz) < crowd.far) {
     crowd.nextGrowl = now + 550 + Math.random() * 800;
     const pick = crowd.list[(Math.random() * crowd.list.length) | 0];
-    sfxGrowl(pick && pick.type === "w" ? 1.7 : 0.9); if (Math.random() < 0.4) setTimeout(() => sfxGrowl(0.7 + Math.random() * 0.5), 140);
+    const near = crowd.scene ? Math.max(0.15, 1 - Math.hypot(carPos.x - crowd.cx, carPos.z - crowd.cz) / crowd.far) : 1; // (after the scene the growls grow fainter as the car leaves them behind)
+    sfxGrowl((pick && pick.type === "w" ? 1.7 : 0.9) * near); if (Math.random() < 0.4) setTimeout(() => sfxGrowl((0.7 + Math.random() * 0.5) * near), 140);
   }
 }
 function updateBarrierDebris(wall, dt) {
@@ -6581,7 +6731,7 @@ function updateBarrierDebris(wall, dt) {
 }
 // the ending: the car has stopped on safe land
 function showEscapeEnding() { // the flash, the music and the banner (the driver and the passenger both play it)
-  pulseHitFlash(0.35, 900); stopCarEngine(); sfxEscape();
+  pulseHitFlash(0.35, 900); stopCarEngine(); sfxEscape(); hideDeathNow(); deadBanner.style.display = "none"; if (btnCarry) btnCarry.classList.add("hidden");
   document.body.classList.add("ending"); // the HUD panels fade away behind the message
   const el = document.getElementById("escapeBanner"); if (el) el.classList.add("show");
   { const sub = el && el.querySelector("p"); if (sub) sub.textContent = isBoatMap() ? B.vehicle.boatText.escapedSub : "Safe at last."; }
@@ -6795,7 +6945,8 @@ window.addEventListener("keydown", (e) => {
   if (G.shopOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "u") { e.preventDefault(); toggleShop(false); } return; } // the shop swallows the game keys while it is open
   if (G.tipsOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "k") { e.preventDefault(); toggleTips(false); } return; } // so does the strategies panel
   if (e.key.toLowerCase() === "k" && !e.repeat && started && !G.paused) { toggleTips(true); return; }
-  if (G.view && G.view.dead && started) { // a fallen player: only the pause menu and the map
+  if (G.view && G.view.dead && started) { // a fallen player: only the pause menu, the map and the spectator view
+    if ((e.key === "Tab" || e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.repeat && !G.paused) { if (cycleSpectate()) e.preventDefault(); return; }
     if (e.key === "Escape") { if (G.mapOpen) toggleBigMap(false); else if (!G.escaping) togglePauseMenu(); } else if (e.key.toLowerCase() === "m" && !e.repeat && !G.paused) toggleBigMap();
     return;
   }
@@ -7770,7 +7921,7 @@ function animate() {
     updateWardenStory(dt); // its banner / flash timers must keep running (and are cleared when the game is over)
     { const pe = document.getElementById("prompt"); if (pe && pe.style.display !== "none") pe.style.display = "none"; } // no stale "[E] get in" while driving
     if (G.view) updateToasts(G.view); // hints and toasts keep fading while you drive
-    if (pairOn()) remote.update(dt, G.inCave || "", player && player.position, bodyCtx()); // the friend is drawn too (in the car's seat), not left standing where they were
+    if (pairOn()) remote.update(dt, G.inCave || "", specViewer(), bodyCtx()); // the friend is drawn too (in the car's seat), not left standing where they were
     if (G.view && G.view.gameOver) { // the server ended the game (you escaped): show the end screen over the last view
       const eb = document.getElementById("escapeBanner"); if (eb) eb.classList.remove("show");
       updateHud();
@@ -7824,7 +7975,8 @@ function animate() {
   if (G.inStormHut || G.inCave) inShelterNow = true; // the storm hut shelters from storms only (not from creatures)
   G.audioMuffle = inShelterNow && !G.inCave; // inside a shelter or hut the outside world sounds dull and quieter (caves have their own echo instead)
   if (player) player.visible = !hideChar && !(G.view && G.view.dead); // (a fallen player is drawn as a body, by remote-players.js)
-  updateDeadBanner();
+  if (player && G.deadSeatedIdSelf && G.view && G.view.dead && !G.escaping) { const st = carSeatPose(-1); if (st) { player.visible = true; player.rotation.set(0, st.yaw, 0); } } // (a fallen player whose car is built: their avatar sits in the passenger seat; stepFallen puts it there)
+  updateDeadBanner(); updateDeathOverlay();
   const stormyNow = !!(G.view && G.view.weather === "storm");
   updateStormFeedback(stormyNow && !inShelterNow);
   if (G.codeOpen) { G.codeSkip = (G.codeSkip || 0) + 1; }
@@ -7835,7 +7987,7 @@ function animate() {
     G.accumDt = 0;
   }
   if (G.seats && G.seats.length > 1 && !G.spectator && player && now - posSent.t > 100) sendPos(now); // (only with a second player in the room)
-  remote.update(dt, G.inCave || "", player && player.position, bodyCtx());
+  remote.update(dt, G.inCave || "", specViewer(), bodyCtx());
   if (!G.codeOpen || G.codeSkip % 4 === 0) composer.render(); // (keypad open: a quarter of the frames, so the panel and the keys never wait for the GPU)
 }
 

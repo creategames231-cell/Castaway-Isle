@@ -167,6 +167,7 @@ export const BALANCE = {
       swingAt: 0.95, releaseAt: 1.1, total: 1.6, // seconds from the start of the throw: the arm swings from swingAt, the trap leaves the hand at releaseAt
       speed: 17, gravity: 20, // flight: metres per second (sets the flight time), gravity of the arc
       triggerRadius: 0.95, removeSecs: 3.5, aimDeg: 38, // step on it within this radius; holding E this long frees you; the trap must be within this angle of where the camera looks
+      catchDelaySecs: 0, catchHold: 12, // someone caught in a trap: the Warden comes straight for them and strikes as soon as it sees them (raise catchDelaySecs to make it wait catchHold m away first)
       snapDamage: 8, graceSecs: 6, tickDamage: 3, tickSecs: 2.2, // the snap hurts; after graceSecs stuck it hurts every tickSecs until you are free
       maxTraps: 5, lifeSecs: 150, // the oldest of the traps on the ground goes first; a trap rusts away after this long
     },

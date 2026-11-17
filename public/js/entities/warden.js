@@ -704,6 +704,9 @@ function inBuiltShelterRing(x, z, pad) { // same rule the creatures use: built s
 }
 const vol = (distance, range) => clamp01(1 - distance / range);
 
+// Who hears a fight: the player the Warden is attacking, and anyone standing within 14 m of it; a friend who is being attacked far away is not heard on this screen
+const HEAR_FIGHT = 14;
+const hearsFight = () => S.tgtLocal !== false || (!!C.player && Math.hypot(C.player.position.x - S.root.position.x, C.player.position.z - S.root.position.z) < HEAR_FIGHT);
 function enter(state, now) {
   S.state = state; S.enterAt = now; S.hitDone = false; S.stuck = 0; if (state !== EMERGE) S.emerging = false; if (state !== POUND) S.poundUp = false;
   if (state === WINDUP) S.atk = pickAttack();
@@ -713,16 +716,22 @@ function enter(state, now) {
   const A = W.audio;
   if (state === ALERT) {
     S.graceUntil = now + W.detect.graceSecs * 1000; S.beatStage = 0; S.nextBeatAt = now;
-    C.pushToast(W.hintText, true);
-    C.playTone({ freq: 140, type: "sawtooth", duration: 0.7, gain: A.creakGain, slideTo: 90 }); // wood creak
-    C.playNoiseBurst({ duration: 0.5, filterType: "highpass", freq: 3000, q: 0.5, gain: A.rustleGain }); // wet leaves
+    if (S.tgtLocal !== false) C.pushToast(W.hintText, true); // (a friend it has spotted: only the friend is told)
+    if (hearsFight()) {
+      C.playTone({ freq: 140, type: "sawtooth", duration: 0.7, gain: A.creakGain, slideTo: 90 }); // wood creak
+      C.playNoiseBurst({ duration: 0.5, filterType: "highpass", freq: 3000, q: 0.5, gain: A.rustleGain }); // wet leaves
+    }
   } else if (state === WINDUP) {
-    C.sfxGrowlAt(S.root, A.growl);
-    C.playTone({ freq: 48, type: "sawtooth", duration: 0.9, gain: 0.3, slideTo: 30 }); // low sub-growl
+    if (hearsFight()) {
+      C.sfxGrowlAt(S.root, A.growl);
+      C.playTone({ freq: 48, type: "sawtooth", duration: 0.9, gain: 0.3, slideTo: 30 }); // low sub-growl
+    }
   } else if (state === STRIKE) {
-    C.playNoiseBurst({ duration: 0.22, filterType: "bandpass", freq: 900, q: 0.7, gain: A.whooshGain });
-    C.playTone({ freq: 420, type: "sawtooth", duration: 0.2, gain: 0.2, slideTo: 120 });
-    C.G.shakeW = false; C.G.shakeMag = 0.3; C.G.shakeUntil = now + 420; // existing camera shake (full strength for the strike)
+    if (hearsFight()) {
+      C.playNoiseBurst({ duration: 0.22, filterType: "bandpass", freq: 900, q: 0.7, gain: A.whooshGain });
+      C.playTone({ freq: 420, type: "sawtooth", duration: 0.2, gain: 0.2, slideTo: 120 });
+    }
+    if (S.tgtLocal !== false) { C.G.shakeW = false; C.G.shakeMag = 0.3; C.G.shakeUntil = now + 420; } // existing camera shake (full strength for the strike): only for the one it hits
   }
 }
 // slam (both arms over the head, then down), swipe (a backhand that throws you sideways) or grab (it seizes you, lifts you and throws you away): by weight; only the model's body can grab and swipe
@@ -758,7 +767,13 @@ function stepOk(x, z, p, free) {
   const H = C.islandHeight;
   if (!S.emerging) for (const en of ZN.entrances) { const nd = Math.hypot(x - en.x, z - en.z); if (nd < W.cave.keepOut && nd < Math.hypot(p.x - en.x, p.z - en.z)) return false; } // it never walks into a cave mouth (it can always walk away from one)
   if (solidAtPoint(x, z, 0.7)) return false; // walls and locked doors of the new places
-  return H(x, z) >= W.territory.minLandHeight * 0.6 && Math.abs(H(x, z) - H(p.x, p.z)) <= W.territory.maxStepHeight && (free || !inBuiltShelterRing(x, z, 1));
+  // (a Warden that is already inside a shelter's ring - after looking the shelter over, or when one was built round it - may always walk OUT of it: every step is judged by whether it goes deeper in, otherwise it stood wedged there for good)
+  return H(x, z) >= W.territory.minLandHeight * 0.6 && Math.abs(H(x, z) - H(p.x, p.z)) <= W.territory.maxStepHeight && (free || !inBuiltShelterRing(x, z, 1) || shelterRingGap(x, z, 1) >= shelterRingGap(p.x, p.z, 1) - 0.001);
+}
+function shelterRingGap(x, z, pad) { // metres from the nearest built shelter's protected ring (negative: inside it)
+  const ids = C.G.view.shelters || []; let g = 1e9;
+  for (const s of C.campSpots) if (ids.includes(s.id)) g = Math.min(g, Math.hypot(x - s.pos.x, z - s.pos.z) - (C.SAFE_RADIUS + pad));
+  return g;
 }
 // slow-downs: trees / rubble in the way (narrow passages), the mouth of any cave, a flare that hit it
 function moveMult(p, now) {
@@ -935,6 +950,14 @@ function bossBody(B, dt, now, w, s) {
   bossTurn(B, B.bones.armL, -aL); bossTurn(B, B.bones.armR, -aR); if (yawR) bossTurn(B, B.bones.armR, yawR, _ay);
   bossTurn(B, B.bones.foreL, -fL); bossTurn(B, B.bones.foreR, -fR); bossTurn(B, B.bones.neck, neck); if (neckYaw) bossTurn(B, B.bones.neck, neckYaw, _ay);
   rg.root.updateMatrixWorld(true);
+  // safety net: if the body ever spreads (a hand flung far from the body, or a broken number in a bone), every bone goes back to its first pose and the clip poses it again: it can never stay stretched
+  if (B.bones.handR) { B.bones.handR.getWorldPosition(_wp); const rp = S.root.position; if (!(Math.hypot(_wp.x - rp.x, _wp.y - rp.y, _wp.z - rp.z) < 9)) bossReset(B); }
+}
+function bossReset(B) {
+  if (!B.rest) return;
+  for (const [bone, r] of B.rest) { bone.position.copy(r.p); bone.quaternion.copy(r.q); bone.scale.copy(r.s); const bt = bone.userData.bt; if (bt) bt.on = false; }
+  if (B.act) { const dur = B.act.getClip().duration; B.act.time = (B.act.time + dur * 0.37) % dur; B.mixer.update(0); }
+  S.rig.root.updateMatrixWorld(true);
 }
 function buildBossBody(THREE, R, body, rig) {
   const k = W.body.scaleX; // the root is scaled uniformly by this (see trySpawn), so the model is sized to give BOSS.height in the world
@@ -944,7 +967,8 @@ function buildBossBody(THREE, R, body, rig) {
   const mixer = new THREE.AnimationMixer(model); let act = null;
   if (BOSS.tpl.clip) { act = mixer.clipAction(BOSS.tpl.clip); act.play(); act.timeScale = 0; }
   rig.eyes = []; rig.glows = [];
-  rig.boss = { model, mixer, act, bones, inv: new THREE.Matrix4() };
+  const rest = new Map(); model.traverse((o) => { if (o.isBone) rest.set(o, { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() }); }); // (the first pose of every bone: what the safety net in bossBody puts back)
+  rig.boss = { model, mixer, act, bones, inv: new THREE.Matrix4(), rest };
   rig.body = body; rig.root = body.parent;
 }
 
@@ -1208,13 +1232,16 @@ function springTrap(tr, now, mine) { // a foot in it (mine: it is this player's 
   tr.sprung = true; tr.closeAt = now;
   const pl = C.player, dP = pl ? Math.hypot(pl.position.x - tr.x, pl.position.z - tr.z) : 99, v = vol(dP, 60);
   if (v > 0) { C.playNoiseBurst({ duration: 0.1, filterType: "bandpass", freq: 2200, q: 1.5, gain: 0.6 * v }); C.playTone({ freq: 160, type: "square", duration: 0.12, gain: 0.3 * v, slideTo: 60 }); }
-  if (S.built && (!C.pair || !C.pair.on() || C.pair.owner())) noteNoise(tr.x, tr.z, W.trap.alertRadius); // the Warden (on the computer that runs it) hears the snap and heads for it
+  if (S.built && S.state !== DEAD && (!C.pair || !C.pair.on() || C.pair.owner())) { // the Warden (on the computer that runs it) knows at once: it comes for whoever is caught, but gives them time to get free (see STALK)
+    S.caught = { trap: tr, x: tr.x, z: tr.z, at: now };
+    if ([PATROL, ALERT, SEARCH, CHECK, GUARD].includes(S.state) && !C.G.inCave) { S.known = { x: tr.x, z: tr.z, t: now }; S.seenAt = now; S.roamT = null; enter(STALK, now); }
+  }
   if (!mine) return;
   const G = C.G, T = W.trap;
   G.trapped = { trap: tr, progress: 0, since: now, nextTick: now + T.graceSecs * 1000 };
   pl.position.x = tr.x; pl.position.z = tr.z; // the foot is in it
   G.shakeW = false; G.shakeMag = 0.35; G.shakeUntil = now + 320;
-  C.pushToast("A trap snaps shut on your foot!", true);
+  C.pushToast("A trap snaps shut on your foot! Hold E to pull free - the Warden is coming!", true);
   if (C.pair && C.pair.on() && C.pair.online()) C.pair.evt("wtspr", { id: tr.id });
   C.sendDamage("warden", { x: tr.x, z: tr.z }, T.snapDamage);
 }
@@ -1309,8 +1336,8 @@ function updateWardenPuppet(dt, now) {
         S.hunting = false; removeFromRadar();
         sfxWardenDeath(); C.pushToast(W.bane.fallenText, true);
       } else if (n.st === ALERT && S.tgtLocal) { C.pushToast(W.hintText, true); C.playTone({ freq: 140, type: "sawtooth", duration: 0.7, gain: A.creakGain, slideTo: 90 }); S.beatStage = 0; S.nextBeatAt = now; }
-      else if (n.st === WINDUP && dMe < 40) { C.sfxGrowlAt(S.root, A.growl); C.playTone({ freq: 48, type: "sawtooth", duration: 0.9, gain: 0.3, slideTo: 30 }); }
-      else if (n.st === STRIKE && dMe < 30) { C.playNoiseBurst({ duration: 0.22, filterType: "bandpass", freq: 900, q: 0.7, gain: A.whooshGain }); C.playTone({ freq: 420, type: "sawtooth", duration: 0.2, gain: 0.2, slideTo: 120 }); if (S.tgtLocal) { G.shakeW = false; G.shakeMag = 0.3; G.shakeUntil = now + 420; } }
+      else if (n.st === WINDUP && ((S.tgtLocal && dMe < 40) || dMe < HEAR_FIGHT)) { C.sfxGrowlAt(S.root, A.growl); C.playTone({ freq: 48, type: "sawtooth", duration: 0.9, gain: 0.3, slideTo: 30 }); }
+      else if (n.st === STRIKE && ((S.tgtLocal && dMe < 30) || dMe < HEAR_FIGHT)) { C.playNoiseBurst({ duration: 0.22, filterType: "bandpass", freq: 900, q: 0.7, gain: A.whooshGain }); C.playTone({ freq: 420, type: "sawtooth", duration: 0.2, gain: 0.2, slideTo: 120 }); if (S.tgtLocal) { G.shakeW = false; G.shakeMag = 0.3; G.shakeUntil = now + 420; } }
     }
   }
   rp.y = C.islandHeight(rp.x, rp.z) + 0.02;
@@ -1321,6 +1348,24 @@ function updateWardenPuppet(dt, now) {
   const inShelter = C.isInShelter();
   fearFx(now, dist, inShelter); ambientAudio(now, Math.hypot(pl.position.x - S.cx, pl.position.z - S.cz), dist); huntAudio(now, dist);
   if (S.state !== PATROL && S.state !== GUARD) C.threat(dist);
+}
+// The claw sweeps everyone in its reach, not just the one it aimed at: two players standing together are both hit (the same damage rules, each on their own computer), so both of them see and feel the attack.
+function hitTheOther(kind, KD, tgt, friend, friendOut, now) {
+  const rp = S.root.position, G = C.G, reach = KD.reach || W.attack.reach, D = S.D || W.difficulty[2];
+  const lo = KD.damageMin !== undefined ? KD.damageMin : W.attack.damageMin, hi = KD.damageMax !== undefined ? KD.damageMax : W.attack.damageMax;
+  const amount = () => Math.min(W.attack.damageCap, (lo + Math.random() * (hi - lo)) * D.damage);
+  const fx = Math.sin(S.yaw), fz = Math.cos(S.yaw), lx = Math.cos(S.yaw), lz = -Math.sin(S.yaw);
+  if (tgt.local) { // it aimed at me: the friend, if they stand within reach too (on land, not behind a wall, not in a shelter), is hit as well
+    if (!friendOut || !C.pair || !C.pair.on() || !C.pair.online()) return;
+    if (Math.hypot(friend.x - rp.x, friend.z - rp.z) >= reach || solidBetween(rp.x, rp.z, friend.x, friend.z) || builtSpots().some((sp) => Math.hypot(sp.pos.x - friend.x, sp.pos.z - friend.z) < C.SAFE_RADIUS)) return;
+    C.pair.evt("wdmg", { a: +amount().toFixed(1), x: +rp.x.toFixed(1), z: +rp.z.toFixed(1) });
+    if (kind === "swipe") C.pair.evt("wthrow", { vx: +(lx * KD.knockSpeed + fx * KD.knockSpeed * 0.5).toFixed(2), vy: KD.knockUp, vz: +(lz * KD.knockSpeed + fz * KD.knockSpeed * 0.5).toFixed(2) });
+  } else { // it aimed at the friend: I am hit as well if I stand within reach
+    if (G.inCave || C.isInShelter() || Math.hypot(C.player.position.x - rp.x, C.player.position.z - rp.z) >= reach || solidBetween(rp.x, rp.z, C.player.position.x, C.player.position.z)) return;
+    const dodged = now < (G.dodgeSafeUntil || 0);
+    C.sendDamage("warden", rp, amount());
+    if (kind === "swipe" && !dodged) { C.throwPlayer(lx * KD.knockSpeed + fx * KD.knockSpeed * 0.5, KD.knockUp, lz * KD.knockSpeed + fz * KD.knockSpeed * 0.5, 16, null); C.playNoiseBurst({ duration: 0.3, filterType: "bandpass", freq: 600, q: 0.7, gain: 0.4 }); }
+  }
 }
 function updateWardenCore(dt) {
   if (!C) return;
@@ -1437,13 +1482,17 @@ function updateWardenCore(dt) {
       else if (now >= S.graceUntil) { startHunt(); enter(dist < W.detect.windupRadius && now >= S.nextAttackAt ? WINDUP : STALK, now); }
       break;
     case STALK: { // chasing: your real position while it sees you, otherwise the last place it saw / heard you
+      const cg0 = S.caught, holdsMe = !!cg0 && !!C.G.trapped && C.G.trapped.trap === cg0.trap, holdsFriend = !!cg0 && !!friend && friend.c === "" && Math.hypot(friend.x - cg0.x, friend.z - cg0.z) < 3.5;
+      const cg = cg0 && S.traps.includes(cg0.trap) && cg0.trap.sprung && (holdsMe || holdsFriend) && now - cg0.at < 90000 ? cg0 : (S.caught = null); // someone is really stuck in a trap: it knows exactly where (if they got away, or left, it forgets)
+      if (cg) { S.seenAt = now; S.known = { x: cg.x, z: cg.z, t: now }; }
+      const cgWait = !!cg && now < cg.at + W.trap.catchDelaySecs * 1000; // ...but it lets them struggle for a while before it strikes
       if (!seen && now - S.seenAt > W.senses.sightLostSecs * 1000) { startSearch(now); break; }
       if (!W.hunt.persistent && dist > W.hunt.loseRange) { S.lostTimer += dt; if (S.lostTimer > W.hunt.loseSecs) { S.hunting = false; S.enraged = false; S.lostTimer = 0; S.huntToasted = false; enter(PATROL, now); break; } } else S.lostTimer = 0;
-      const tgt = seen ? { x: px, z: pz } : S.known || { x: px, z: pz };
+      const tgt = cg ? { x: cg.x, z: cg.z } : seen ? { x: px, z: pz } : S.known || { x: px, z: pz };
       lookAtPlayer = seen;
-      const attackOk = seen && dist < W.detect.windupRadius && !solidBetween(rp.x, rp.z, px, pz) && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered && !blind;
+      const attackOk = seen && !cgWait &&dist < W.detect.windupRadius && !solidBetween(rp.x, rp.z, px, pz) && now >= S.graceUntil && now >= S.nextAttackAt && !inShelter && !staggered && !blind;
       if (attackOk) { enter(WINDUP, now); break; }
-      if (!seen && !inShelter && !under && maybeThrow(now)) break; // it has just lost you: it starts throwing traps at the places it saw you
+      if (!seen && !cg && !inShelter && !under && maybeThrow(now)) break; // it has just lost you: it starts throwing traps at the places it saw you
       let sp = spdBase * (S.enraged ? W.enrage.speedMult : 1);
       if (dist < W.hunt.closeRange) sp *= lerp1(1, W.hunt.closeBoost, 1 - dist / W.hunt.closeRange); // more dangerous the closer it gets
       const TR = W.defend.torch;
@@ -1451,7 +1500,8 @@ function updateWardenCore(dt) {
         sp *= TR.speedMult;
         if (now - S.flinchAt > 2500) { S.flinchAt = now; S.stagger = now + TR.flinchSecs * 1000; S.nextAttackAt = Math.max(S.nextAttackAt, now + TR.cooldownAdd * 1000); C.playNoiseBurst({ duration: 0.4, filterType: "highpass", freq: 2500, q: 0.6, gain: 0.25 }); C.playTone({ freq: 160, type: "sawtooth", duration: 0.35, gain: 0.18, slideTo: 90 }); }
       }
-      if (!staggered && Math.hypot(tgt.x - rp.x, tgt.z - rp.z) > (seen ? W.detect.minApproach : 1.5)) { step(tgt.x, tgt.z, sp, dt); faceX = tgt.x - rp.x; faceZ = tgt.z - rp.z; }
+      if (cgWait && Math.hypot(tgt.x - rp.x, tgt.z - rp.z) < W.trap.catchHold) { faceX = tgt.x - rp.x; faceZ = tgt.z - rp.z; lookAtPlayer = true; } // it stands over there, watching you wriggle
+      else if (!staggered && Math.hypot(tgt.x - rp.x, tgt.z - rp.z) > (seen ? W.detect.minApproach : 1.5)) { step(tgt.x, tgt.z, sp, dt); faceX = tgt.x - rp.x; faceZ = tgt.z - rp.z; }
       else if (!seen && Math.hypot(tgt.x - rp.x, tgt.z - rp.z) <= 1.5) startSearch(now);
       break;
     }
@@ -1528,6 +1578,7 @@ function updateWardenCore(dt) {
       const kind = S.atk || "slam", KD = W.attack.kinds[kind] || {};
       if (!S.hitDone && now - S.enterAt >= W.attack.strikeMs * W.attack.hitAt) {
         S.hitDone = true;
+        if (kind !== "grab" && !under) hitTheOther(kind, KD, tgt, friend, friendOut, now); // two players standing together: the claw hits both of them, and both see it
         if (!under && !inShelter && dist < (KD.reach || W.attack.reach) && !solidBetween(rp.x, rp.z, px, pz)) { // (a wall between you and it stops the claw)
           const dodged = tgt.local && now < (C.G.dodgeSafeUntil || 0);
           if (!tgt.local) { // the friend: their computer takes the damage (and the throw)
