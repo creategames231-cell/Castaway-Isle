@@ -875,6 +875,9 @@
         .howto-pick { align-self:stretch; }
       }
       @media (max-height:500px) { #screen-howto-pick { padding-bottom:calc(8px + env(safe-area-inset-bottom)); } .howto-card { padding:12px 10px; } .howto-card b { font-size:16px; } .howto-card span { font-size:12px; } }
+  
+
+
 </style>
   </head>
   <body>
@@ -905,6 +908,8 @@
         </div>
         <div class="screen hidden" id="screen-newgame">
           <div class="ng-sign"><h1>New Expedition</h1></div>
+          <h2>Your name <span style="font-weight:400;opacity:.7;font-size:.7em">(optional)</span></h2>
+          <input id="ngName" class="nameInput" maxlength="16" placeholder="Your name (or leave empty to play as a guest)" autocomplete="off" spellcheck="false" style="width:min(320px,86vw);padding:10px 14px;font:700 18px system-ui,sans-serif;text-align:center;border-radius:12px;border:2px solid #7a5a2a;background:rgba(0,0,0,.45);color:#fff">
           <h2>Choose your castaway</h2>
           <div id="charPick">
             <button class="pick-btn selected" data-char="castaway"><strong>Castaway</strong><span>The one who's been through it before.</span></button>

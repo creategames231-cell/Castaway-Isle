@@ -7,11 +7,12 @@
 // ceiling meshes (rock is jittered, stone is straight), and the walkable cells double as collision (caveClamp) and as the minimap (drawCaveMap).
 // Light: the world goes black inside (client.js updateSky), the flashlight (one SpotLight, key L) and the torch light the way.
 import { BALANCE } from "/js/core/balance.js";
+import { codeFor } from "/js/core/difficulty.js";
 import { makeKit } from "/js/world/terrain.js";
 
 const CV = BALANCE.caves;
 const BOAT = () => !!(TL && TL.G && BALANCE.vehicle.boatMaps.includes(TL.G.map)); // the Lost Civilization builds a boat: the can is a can of pitch there
-export const CAVE = { water: [], list: {}, current: null, groups: [], res: { geo: [], mat: [] }, anchors: {}, lamps: {}, busy: false, ret: null, mapId: "forest", door: null, debris: [], dust: null, floaters: [], partMap: null, notes: {} };
+export const CAVE = { water: [], list: {}, current: null, groups: [], res: { geo: [], mat: [] }, anchors: {}, lamps: {}, busy: false, ret: null, mapId: "forest", door: null, debris: [], dust: null, floaters: [], codeMarks: [], partMap: null, notes: {} };
 let TL = null, spot = null, spotTarget = null, fadeEl = null, nextDrip = 0, nextRumble = 0, lampLights = [];
 
 export function initCaves(ctx) {
@@ -538,6 +539,13 @@ function buildProps(K, def, mapId, R) {
         TL.send({ type: "action", action: { type: "gather", resource: "food" } }); TL.pushToast(CV.text.mushroomTaken, true); } });
     } else if (mk.t === "note") {
       plane(g, 0.36, 0.26, K.basic(0xf2e8c8, { side: THREE.DoubleSide }), 0, 0.03, 0, -Math.PI / 2, R() * 6, 0); root.add(g);
+      if (mk.note === "cave1") { // the Hidden cave's code digit: once you know where the code is (a glowing note read) and have not taken this digit yet, a soft glow marks the note (see updateCaves)
+        const mg = new THREE.Group(); mg.position.set(p.x, 0, p.z); mg.visible = false;
+        const mat = K.basic(0xffe9a8, { transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+        const halo = new THREE.Mesh(K.geo("cn-halo", () => new THREE.SphereGeometry(0.45, 12, 10)), mat); halo.position.y = 0.3; halo.raycast = () => {};
+        const beam = new THREE.Mesh(K.geo("cn-beam", () => new THREE.CylinderGeometry(0.16, 0.3, 2.6, 12, 1, true)), K.basic(0xffe9a8, { transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false })); beam.position.y = 1.3; beam.raycast = () => {};
+        mg.add(halo, beam); root.add(mg); CAVE.codeMarks.push({ g: mg, halo, id: "n-cave" });
+      }
       addEntry({ mesh: g, pos: new THREE.Vector3(p.x, 0, p.z), label: CV.text.note, onTake: () => { if (mk.note === "cave1" && TL.readNote) { TL.readNote("n-cave"); return; } TL.pushToast(CV.text.notes[mk.note] || "", true); TL.playTone({ freq: 300, type: "sine", duration: 0.3, gain: 0.18, slideTo: 460 }); } });
     } else if (mk.t === "crate") {
       box(g, 0.9, 0.65, 0.7, wood, 0, 0.33, 0); box(g, 0.95, 0.05, 0.75, steel, 0, 0.68, 0); root.add(g);
@@ -605,7 +613,7 @@ export function resetCaves() {
   for (const g of CAVE.groups) if (g.removeFromParent) g.removeFromParent();
   CAVE.door = null; CAVE.debris.length = 0; CAVE.dust = null; CAVE.water = [];
   CAVE.groups.length = 0; for (const g of CAVE.res.geo) g.dispose(); for (const m of CAVE.res.mat) m.dispose();
-  CAVE.floaters = []; CAVE.res.geo.length = 0; CAVE.res.mat.length = 0; CAVE.list = {}; CAVE.anchors = {}; CAVE.lamps = {}; CAVE.current = null; CAVE.busy = false; CAVE.ret = null;
+  CAVE.floaters = []; CAVE.codeMarks = []; CAVE.res.geo.length = 0; CAVE.res.mat.length = 0; CAVE.list = {}; CAVE.anchors = {}; CAVE.lamps = {}; CAVE.current = null; CAVE.busy = false; CAVE.ret = null;
   if (spot) spot.intensity = 0;
   for (const l of lampLights) l.intensity = 0;
 }
@@ -738,7 +746,11 @@ export function updateCaves(dt) {
   if (!TL || !spot) return;
   updateDoor(dt); updateDust(dt); updateForestWater(dt);
   if (CAVE.floaters.length) { const tt = performance.now() / 1000; for (const f of CAVE.floaters) { f.g.position.y = f.y0 + Math.sin(tt * 1.6 + f.ph) * 0.08; f.g.rotation.y += dt * 0.6; } } // the floating notes bob and turn
-  const G = TL.G, pl = TL.player, on = !!(G.hasFlashlight && G.flashOn && pl && G.view && !G.view.gameOver);
+  if (CAVE.codeMarks.length) { // the code note glows once the player knows where the code is (Hidden / Sealed cave note read) and has not got that digit yet; only on levels where a digit lies in this cave
+    const v = TL.G.view, items = (v && v.items) || [], known = codeFor(TL.G.map, TL.G.difficulty).mode === "three" && (items.includes("n-hidden-parts") || items.includes("n-sealed-parts")), tt = performance.now() / 1000;
+    for (const m of CAVE.codeMarks) { const got = !!(v && v.noteDigits && v.noteDigits[m.id]); m.g.visible = known && !got; if (m.g.visible) m.halo.scale.setScalar(1 + Math.sin(tt * 3) * 0.18); }
+  }
+  const G = TL.G, pl = TL.player, on =!!(G.hasFlashlight && G.flashOn && pl && G.view && !G.view.gameOver);
   spot.intensity += ((on ? CV.flash.intensity : 0) - spot.intensity) * Math.min(1, dt * 12);
   if (pl && spot.intensity > 0.5) {
     const cp = Math.cos(G.pitch), dirx = Math.sin(G.yaw) * cp, diry = -Math.sin(G.pitch), dirz = Math.cos(G.yaw) * cp;

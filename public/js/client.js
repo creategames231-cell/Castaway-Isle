@@ -5197,7 +5197,7 @@ function updatePartsPanel() {
     const got = found.includes("part-" + i);
     let hint = "";
     const open = !gate || Object.keys(cfgN).some((id) => cfgN[id].floating && items.includes(id) && (cfgN[id].part || []).includes(i)); // (Medium / Hard: only a floating note tells where a part is)
-    if (!got && open) { if (showAll && partSpot(p.name)) hint = "This part is " + partWhere(p.name) + "."; else if (i < 3 || showAll) hint = partVagueHint(p.name) || (/^cave/.test(spotOfPart(ZN.partAt, p.name) || "") ? "" : (i < 3 ? p.hint : "")); for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i].replace("{where}", partWhere(p.name)); } }
+    if (!got && open) { if (showAll && partSpot(p.name)) hint = "This part is " + partWhere(p.name) + "."; else if (i < 3 || showAll) hint = partVagueHint(p.name) || (/^cave/.test(spotOfPart(ZN.partAt, p.name) || "") ? "" : (i < 3 ? p.hint : "")); for (const id in notes) { const n = notes[id]; if (items.includes(id) && n.hints && n.hints[i]) hint = n.hints[i].replace("{where}", partWhere(p.name)); } if (hint && spotOfPart(ZN.partAt, p.name) === "cabin" && !/key/i.test(hint)) hint += " Take the cabin key first: it is in the toolbox at the lumber camp."; }
     html += '<div style="opacity:' + (got ? 1 : 0.85) + '">' + (got ? '<span style="color:#7dff6b">\u2713</span> ' + partLabel(i) : '<span style="opacity:.6">\u25A1</span> ' + (hint ? partLabel(i) : "???")) + (hint ? '<div style="margin:0 0 3px 16px;font-size:11px;opacity:.7">' + hint + "</div>" : "") + "</div>";
   });
   {
@@ -5208,7 +5208,7 @@ function updatePartsPanel() {
   { // the lock code: the digits you have found so far (a new random code every run)
     const nd = v.noteDigits || {}, cc = codeFor(G.map, G.difficulty);
     const shown = cc.mode === "single" ? (nd[singleCodeNote(cc)] ? String(nd[singleCodeNote(cc)].digit).split("").join(" ") : "? ? ?") : (B.zones.text.codeSlots[G.map] || []).map((id) => (nd[id] ? nd[id].digit : "?")).join(" ");
-    const where = G.map === "ruins" ? (cc.mode === "single" ? (G.difficulty === "easy" || items.includes("n-hidden-parts") ? "The code is written in the watchtower." : "") : items.includes("n-hidden-parts") ? "One number at the dry riverbed, one at the watchtower, one in the Hidden cave." : "") : G.map === "forest" && (G.difficulty === "easy" || items.includes("n-hidden-parts")) // Easy: always told; Medium / Hard: the glowing cave note says where the code is, shown here as a hint
+    const where = G.map === "ruins" ? (cc.mode === "single" ? (G.difficulty === "easy" || items.includes("n-hidden-parts") ? "The code is written in the watchtower." : "") : items.includes("n-hidden-parts") ? "One number at the dry riverbed, one at the watchtower, one in the Hidden cave." : "") : G.map === "forest" && (G.difficulty === "easy" || items.includes("n-hidden-parts") || items.includes("n-sealed-parts")) // Easy: always told; Medium / Hard: the glowing cave note says where the code is, shown here as a hint
       ? (cc.mode === "single" ? (cc.location === "tower" ? "The code is in the radio log at the radio tower." : cc.location === "waterfall" ? "The code is at the waterfall: take the note scratched in the rock behind the falling water." : "The code is at the " + cc.location + ".") : "One digit at the waterfall, one in the radio log at the radio tower, one in the Hidden cave.") : "";
     html += '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15)">LOCK CODE <b style="letter-spacing:.15em;color:#ffd24a">' + shown + "</b>" + (where ? '<div style="margin:2px 0 0;font-size:11px;opacity:.7">' + where + "</div>" : "") + "</div>";
   }
@@ -7113,7 +7113,7 @@ const COOP_ROOM = new URLSearchParams(location.search).get("room"); // set: this
   const pickChar = (key) => { G.character = key; try { localStorage.setItem("hf:coop:char", key); } catch { /* private mode */ } for (const sel of ["#coopChar .pick-btn", "#charPick .pick-btn"]) document.querySelectorAll(sel).forEach((b) => b.classList.toggle("selected", b.dataset.char === key)); };
   document.querySelectorAll("#coopChar .pick-btn").forEach((btn) => btn.addEventListener("click", () => pickChar(btn.dataset.char)));
   { // the name: one box in the co-op menu (before making or joining a game) and one in the lobby; both are the same name, kept on this device
-    const boxes = [L("coopName"), L("lobbyName")]; let t = 0; try { G.myName = cleanPlayerName(localStorage.getItem("hf:coop:name")); } catch { G.myName = ""; }
+    const boxes = [L("ngName"), L("coopName"), L("lobbyName")]; let t = 0; try { G.myName = cleanPlayerName(localStorage.getItem("hf:coop:name")); } catch { G.myName = ""; }
     for (const el of boxes) {
       el.value = G.myName || ""; el.addEventListener("input", () => {
         const v = cleanPlayerName(el.value); G.myName = v; for (const o of boxes) if (o !== el) o.value = v;

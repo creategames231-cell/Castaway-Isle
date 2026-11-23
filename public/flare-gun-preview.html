@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#10110f" />
+  <title>Flare Gun Preview — Castaway Isle</title>
+  <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}</script>
+  <style>
+    * { box-sizing:border-box }
+    html,body { width:100%;height:100%;margin:0;overflow:hidden;background:#10110f }
+    #scene { position:fixed;inset:0;touch-action:none;background:radial-gradient(ellipse at 50% 48%,#30332e 0,#1a1c19 42%,#10110f 78%) }
+    canvas { display:block;width:100%;height:100% }
+  </style>
+</head>
+<body>
+  <div id="scene" aria-label="3D preview of the Castaway Isle flare gun"></div>
+  <script type="module">
+    import * as THREE from "three";
+
+    const host=document.querySelector("#scene"),scene=new THREE.Scene();
+    const camera=new THREE.PerspectiveCamera(32,innerWidth/innerHeight,.1,50);
+    camera.position.set(1.15,.78,2.8);camera.lookAt(0,0,0);
+    const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+    renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+    renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;
+    host.appendChild(renderer.domElement);
+    scene.add(new THREE.HemisphereLight(0xe3e4d8,0x292923,2.2));
+    const key=new THREE.DirectionalLight(0xffe1c0,3.1);key.position.set(-3,5,4);scene.add(key);
+    const rim=new THREE.DirectionalLight(0xa9c7bd,2.2);rim.position.set(3,2,-4);scene.add(rim);
+
+    // Flare pistol geometry and materials match createGunHeld() in the game client.
+    const gun=new THREE.Group();
+    const wood=new THREE.MeshStandardMaterial({color:0x5a3a22,roughness:.75,flatShading:true});
+    const metal=new THREE.MeshStandardMaterial({color:0x4a4f54,roughness:.4,metalness:.8,flatShading:true});
+    const flare=new THREE.MeshStandardMaterial({color:0xff7a2a,emissive:0xff5a10,emissiveIntensity:.9,roughness:.5});
+    const handle=new THREE.Mesh(new THREE.BoxGeometry(.042,.115,.05),wood);handle.position.set(0,-.01,-.005);handle.rotation.x=.12;
+    const body=new THREE.Mesh(new THREE.BoxGeometry(.045,.055,.15),metal);body.position.set(0,.07,.04);
+    const barrel=new THREE.Mesh(new THREE.CylinderGeometry(.023,.026,.17,8),metal);barrel.rotation.x=Math.PI/2;barrel.position.set(0,.073,.15);
+    const muzzle=new THREE.Mesh(new THREE.CylinderGeometry(.03,.025,.035,8),flare);muzzle.rotation.x=Math.PI/2;muzzle.position.set(0,.073,.245);
+    const triggerGuard=new THREE.Mesh(new THREE.TorusGeometry(.022,.005,4,8,Math.PI),metal);triggerGuard.position.set(0,.035,.03);triggerGuard.rotation.z=Math.PI;
+    const hammer=new THREE.Mesh(new THREE.BoxGeometry(.015,.03,.02),metal);hammer.position.set(0,.11,-.03);
+    gun.add(handle,body,barrel,muzzle,triggerGuard,hammer);
+    const bounds=new THREE.Box3().setFromObject(gun),size=new THREE.Vector3();bounds.getSize(size);
+    const scale=.95/Math.max(size.x,size.y,size.z,.001);gun.scale.setScalar(scale);
+    const scaledBounds=new THREE.Box3().setFromObject(gun),center=scaledBounds.getCenter(new THREE.Vector3());
+    gun.position.set(-center.x,-center.y,-center.z);scene.add(gun);
+
+    let dragging=false,lastX=0,lastY=0;
+    renderer.domElement.addEventListener("pointerdown",e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;renderer.domElement.setPointerCapture(e.pointerId)});
+    renderer.domElement.addEventListener("pointermove",e=>{if(!dragging)return;gun.rotation.y+=(e.clientX-lastX)*.008;gun.rotation.x+=(e.clientY-lastY)*.004;lastX=e.clientX;lastY=e.clientY});
+    renderer.domElement.addEventListener("pointerup",()=>dragging=false);
+    const clock=new THREE.Clock();
+    function frame(){requestAnimationFrame(frame);if(!dragging){const t=clock.getElapsedTime();gun.rotation.y=Math.sin(t*.25)*.16}renderer.render(scene,camera)}
+    frame();
+    addEventListener("resize",()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2))});
+  </script>
+</body>
+</html>

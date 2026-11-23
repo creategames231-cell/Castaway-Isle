@@ -4,7 +4,7 @@
 //   shuffleZoneSlots / zoneLayoutFor   which of the island's slots every named area stands on in a given game
 // The SERVER decides the layout of a game (select_level) and sends it in the view; the client only builds what it is told.
 import { BALANCE } from "../core/balance.js";
-import { spotText } from "../core/difficulty.js";
+import { spotText, codeFor, singleCodeNote } from "../core/difficulty.js";
 
 const Z = BALANCE.zones;
 const D2R = Math.PI / 180;
@@ -3358,6 +3358,18 @@ export function readNote(id) {
   TLZ.playTone({ freq: 300, type: "sine", duration: 0.3, gain: 0.18, slideTo: 460 });
   if (hasItem(id)) show(); else { collect(id); setTimeout(show, 500); setTimeout(() => TLZ.pushToast(LT.noteSaved, true), 3300); }
 }
+// Medium: once the glowing cave note has told where the code is, a soft glow and a beam mark the note that holds it (until its digit is taken), so it is easy to find. Works for both players (G.view is the shared run state).
+const codeGlow = (s, lx, lz, ly, id) => {
+  const T = TLZ.THREE, p = worldAt(s, lx, lz), g = new T.Group(); g.position.set(p.x, TLZ.islandHeight(p.x, p.z) + ly - 0.6, p.z); g.visible = false;
+  const add = { transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false };
+  const halo = new T.Mesh(new T.SphereGeometry(0.6, 12, 10), new T.MeshBasicMaterial(Object.assign({ color: 0xffe9a8, opacity: 0.3 }, add))); halo.position.y = 0.6; halo.raycast = () => { };
+  const beam = new T.Mesh(new T.CylinderGeometry(0.2, 0.4, 7, 12, 1, true), new T.MeshBasicMaterial(Object.assign({ color: 0xffe9a8, opacity: 0.16, side: T.DoubleSide }, add))); beam.position.y = 3.5; beam.raycast = () => { };
+  g.add(halo, beam); TLZ.scene.add(g); ZN.groups.push(g);
+  ZN.anims.push((t) => {
+    const v = TLZ.G.view, cc = codeFor(TLZ.G.map, TLZ.G.difficulty), known = TLZ.G.difficulty === "medium" && cc.mode === "single" && singleCodeNote(cc) === id && !!v && (v.items || []).includes("n-hidden-parts");
+    g.visible = known && !(v.noteDigits && v.noteDigits[id]); if (g.visible) halo.scale.setScalar(1 + Math.sin(t * 3) * 0.18);
+  });
+};
 const noteEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.noteLabel, () => { readNote(id); return false; });
 const crateEntry = (s, lx, lz, ly, id) => entryAt(s, lx, lz, ly, LT.crate, () => { // food + water, once (server: hutsLooted)
   if (((TLZ.G.view && TLZ.G.view.hutsLooted) || []).includes(id)) { TLZ.pushToast(LT.crateEmpty, true); return false; }
@@ -3510,6 +3522,7 @@ function buildTower(K, P, s) { // radio tower: a steel mast with a blinking ligh
   anchor("tower", s, 6.6, 1, 0.75);
   ZN.anims.push((t) => { beacon.visible = Math.sin(t * 3.2) > 0; });
   solidAt(s, 4, 1, 3.2, 2.6); solidAt(s, 0, 0, 2.7, 2.7); // the shed and the mast
+  codeGlow(s, 4, 3.0, 1.0, "n-tower");
   entryAt(s, 4, 3.0, 1.0, LT.radioLabel, () => {
     TLZ.pushToast(LT.radioText, true); setTimeout(() => readNote("n-tower"), 1800); // the radio log: its digit comes from the server like every other note
     if (!hasItem("n-tower")) { revealAllPlaces(); setTimeout(() => TLZ.pushToast(LT.lookoutMap, true), 6500); }
@@ -3591,7 +3604,7 @@ function buildWatchtower(K, P, s) { // ancient watchtower: climb to the lookout 
       if (!hasItem("n-watchtower")) setTimeout(() => readNote("n-watchtower"), 3200);
     } };
   entryAt(s, LAD.x, LAD.zFoot, 1.0, () => (TLZ.G.lookout ? LT.lookoutDown : LT.lookoutUp), () => { TLZ.lookout(); return false; });
-  noteEntry(s, 2.8, 2.8, 0.9, "n-watchtower");
+  noteEntry(s, 2.8, 2.8, 0.9, "n-watchtower"); codeGlow(s, 2.8, 2.8, 0.9, "n-watchtower");
 }
 function buildRiverbed(K, P, s) { // dry riverbed: cracked mud, bones, a stranded boat; a buried stash under the sand and a carved note
   const { THREE, box, cyl, rock } = K, g = new THREE.Group(), R = mkRand(117), bone = K.mat(0xd8d0b8, 0.9), wood = K.mat(P.wood, 0.9), st = K.mat(0x9a8566, 1);
