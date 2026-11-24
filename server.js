@@ -321,7 +321,7 @@ function handlePos(room, ws, playerId, msg) {
     type: "peer", id: playerId, x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, sp: msg.sp,
     a: msg.a === 1 || msg.a === 2 ? msg.a : 0, // 0 idle, 1 walk, 2 run
     ch: msg.ch === "castaway2" ? "castaway2" : "castaway", c,
-    g: smallInt(msg.g, 63), h: smallInt(msg.h, 5), t: smallInt(msg.t, 2), f: smallInt(msg.f, 1), act: smallInt(msg.act, 15), // what they carry and hold (their avatar shows it): bits of owned gear, the item in the hand, the torch, the flashlight
+    g: smallInt(msg.g, 63), h: smallInt(msg.h, 5), t: smallInt(msg.t, 2), f: smallInt(msg.f, 1), act: smallInt(msg.act, 15), j: smallInt(msg.j, 3), jv: Number.isFinite(msg.jv) ? Math.max(0, Math.min(3, msg.jv)) : 0, cl: smallInt(msg.cl, 1), // (j / jv: take-off, in the air, landing and its clock; cl: on a ladder) what they carry and hold (their avatar shows it): bits of owned gear, the item in the hand, the torch, the flashlight
   });
 }
 

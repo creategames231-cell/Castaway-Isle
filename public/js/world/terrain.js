@@ -4,7 +4,7 @@
 //   shuffleZoneSlots / zoneLayoutFor   which of the island's slots every named area stands on in a given game
 // The SERVER decides the layout of a game (select_level) and sends it in the view; the client only builds what it is told.
 import { BALANCE } from "../core/balance.js";
-import { spotText, codeFor, singleCodeNote } from "../core/difficulty.js";
+import { spotText, codeFor, singleCodeNote, sprayChargesFor, torchInHutFor } from "../core/difficulty.js";
 
 const Z = BALANCE.zones;
 const D2R = Math.PI / 180;
@@ -2250,7 +2250,7 @@ export function resetTorch() {
     if (TS.res) { for (const g of TS.res.geo) g.dispose(); for (const m of TS.res.mat) m.dispose(); }
   }
   TS = tblank();
-  if (TL) { TL.G.hasShovel = false; TL.G.hasTorch = false; TL.G.torchStowed = false; }
+  if (TL) { TL.G.hasShovel = false; TL.G.hasTorch = false; TL.G.torchStowed = false; TL.G.digging = false; }
   if (torchHeld) torchHeld.visible = false;
   if (torchLight) torchLight.intensity = 0;
 }
@@ -2335,6 +2335,7 @@ function tbuild(THREE, kind) { // small hand-made props; geometries / materials 
 }
 function placeTorchItems() {
   TS.placed = true; TS.res = { geo: [], mat: [] };
+  if (torchInHutFor(TL.G.difficulty) && HS.huts.length) { placeHutTorch(); return; } // Easy / Medium: no spade, no buried torch: it lies in a hut
   const sites = torchSites(), THREE = TL.THREE, H = TL.islandHeight;
   const add = (kind, site, entry) => {
     if (!site) return null;
@@ -2354,12 +2355,21 @@ function placeTorchItems() {
     (TL.G.carried || (TL.G.carried = {})).torch = { mesh: it.mesh, dy: 0, item: it };
   }
 }
+// Easy / Medium: the torch lies on the floor of ONE hut (picked from the world seed, so both players have it in the same one) and shows as a flame on the map until it is taken.
+function placeHutTorch() {
+  const hut = HS.huts[Math.floor(worldRand(0x2e91)() * HS.huts.length) % HS.huts.length];
+  hut.group.updateMatrixWorld(true);
+  const it = makeTorchItem(new TL.THREE.Vector3(-0.7, 0.2, 0.9).applyMatrix4(hut.group.matrixWorld)); // (inside the door, beside where the fuel can / spray stand)
+  if ((TL.G.view || {}).hasTorch) { it.taken = true; TL.softHide(it.mesh); (TL.G.carried || (TL.G.carried = {})).torch = { mesh: it.mesh, dy: 0, item: it }; } // after a refresh: already in the pack
+  else { it.hidden = false; it.mapKind = "torch"; }
+}
 function startDig() {
   const G = TL.G;
   if (TS.dig) return false;
   if (!G.hasShovel) { TL.pushToast(TC.text.noShovel, true); TL.playTone({ freq: 180, type: "square", duration: 0.15, gain: 0.2, slideTo: 120 }); return false; }
   TS.dig = { until: performance.now() + TC.digSecs * 1000, nextTick: 0 };
   TL.pushToast(TC.text.digging, true);
+  TL.G.digging = true;
   return false; // the pickup is completed by updateTorch() when the digging is done
 }
 function finishDig() {
@@ -2382,7 +2392,7 @@ export function updateTorch(dt) {
   if (G.paused || G.escaping || !TL.player) return;
   const now = performance.now();
   if (!TS.placed) placeTorchItems();
-  if (!TS.hinted && !G.hasTorch && (v.isNight || (v.nightIn > 0 && v.nightIn <= BALANCE.time.duskWarnSecs))) { TS.hinted = true; TL.pushToast(TC.text.hint, true); }
+  if (!TS.hinted && !G.hasTorch && (v.isNight || (v.nightIn > 0 && v.nightIn <= BALANCE.time.duskWarnSecs))) { TS.hinted = true; TL.pushToast(torchInHutFor(G.difficulty) ? TC.text.hutHint : TC.text.hint, true); }
   if (TS.dig) { // digging: stay near the mound; thud + dirt sounds while it lasts
     const m = TS.mound, p = TL.player.position;
     if (Math.hypot(p.x - m.pos.x, p.z - m.pos.z) > TC.digCancelDist) { TS.dig = null; TL.pushToast(TC.text.digStopped, true); }
@@ -2399,10 +2409,10 @@ export function updateTorch(dt) {
     }
   }
   const sh = TS.shovel;
-  if (sh && !sh.taken) { // the "?" appears only when the player is close: not free, but not easy to miss
-    const near = TS.shovelRevealed || Math.hypot(TL.player.position.x - sh.pos.x, TL.player.position.z - sh.pos.z) <= TC.spadeHint.range; // a hut note reveals it for good
-    sh.hidden = !near; sh.mapKind = near ? "hint" : undefined;
-    if (near) { const u = 0.5 + 0.5 * Math.sin(now / 1000 * Math.PI * 2 * TC.spadeHint.pulseHz); sh.mesh.userData.glow.material.opacity = TC.spadeHint.glowMin + (TC.spadeHint.glowMax - TC.spadeHint.glowMin) * u; }
+  G.digging = !!TS.dig; // (client.js poses the body: kneeling, both hands on the spade)
+  if (sh && !sh.taken) { // Hard: the spade is on the map from the start ("Spade"); once it is taken the buried torch shows where it is to be dug up
+    sh.hidden = false; sh.mapKind = "spade";
+    const u = 0.5 + 0.5 * Math.sin(now / 1000 * Math.PI * 2 * TC.spadeHint.pulseHz); sh.mesh.userData.glow.material.opacity = TC.spadeHint.glowMin + (TC.spadeHint.glowMax - TC.spadeHint.glowMin) * u;
   }
   const lying = TS.torchItem && !TS.torchItem.taken && TS.torchItem.mesh.userData.flame;
   if (lying) { const f = 1 + Math.sin(now / 1000 * 11) * 0.12 + Math.sin(now / 1000 * 17) * 0.08; TS.torchItem.mesh.userData.flame.scale.set(1, f, 1); }
@@ -2581,22 +2591,20 @@ export function placeHuts() {
     const world = (p) => p.clone().applyMatrix4(g.matrixWorld);
     for (const pk of b.pickups) {
       const wp = world(pk.at);
+      if (pk.what === "note") { pk.mesh.visible = false; continue; } // no hut note any more: the spade is on the map from the start (Hard) or there is no spade at all (Easy / Medium)
       const e = { mesh: pk.mesh, pos: wp, taken: false, hidden: true };
       if (kind === "supply") {
         e.label = HC.text.supplyLabel;
         e.onTake = () => { if (TL.lootGate({ type: "hut_supplies", id: hut.id })) return false; TL.send({ type: "action", action: { type: "hut_supplies", id: hut.id } }); TL.pushToast(HC.text.supplyTaken + medNote(hut.id), true); TL.playTone({ freq: 360, type: "triangle", duration: 0.3, gain: 0.25, slideTo: 640 }); };
-      } else if (pk.what === "ammo") {
+      } else { // the cache hut's ammo
         e.label = HC.text.ammoLabel;
         e.onTake = () => { TL.send({ type: "action", action: { type: "pickup_ammo", id: hut.id + "-ammo" } }); TL.pushToast(HC.text.ammoTaken, true); };
-      } else {
-        e.label = HC.text.noteLabel;
-        e.onTake = () => { revealSpade(); TL.pushToast(HC.text.noteRead, true); TL.playTone({ freq: 300, type: "sine", duration: 0.35, gain: 0.2, slideTo: 520 }); };
       }
       hut.pickups.push(e); TL.ammoBoxes.push(e);
     }
     HS.huts.push(hut);
   }
-  if (HS.huts.length) addSprayToHut(THREE, HS.huts[Math.floor(worldRand(0x5b13)() * HS.huts.length)]); // the blinding spray lies in ONE of the huts, picked at random
+  if (HS.huts.length && sprayChargesFor(TL.G.difficulty)) addSprayToHut(THREE, HS.huts[Math.floor(worldRand(0x5b13)() * HS.huts.length)]); // the blinding spray lies in ONE of the huts, picked at random
   placeLandMedkits(TL.THREE);
   placeHutFuelCan(TL.THREE);
   return HS.huts.flatMap((h) => [h.pos, ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b2]) => ({ x: h.pos.x + a * 2.4, z: h.pos.z + b2 * 2.0 }))]); // keep grass / shrubs off the footprint
@@ -2615,8 +2623,6 @@ function addSprayToHut(THREE, hut) {
     onTake: () => { TL.send({ type: "action", action: { type: "take_spray" } }); TL.pushToast(BALANCE.spray.text.taken, true); TL.playTone({ freq: 420, type: "triangle", duration: 0.25, gain: 0.22, slideTo: 760 }); } };
   hut.pickups.push(e); TL.ammoBoxes.push(e); hut.spray = e;
 }
-
-function revealSpade() { if (TS && TS.shovel && !TS.shovel.taken) { TS.shovelRevealed = true; } }
 
 // push the player out of the walls (the doorway stays open); skipped when above the roof line (jumping) or far away
 const _hl = { x: 0, z: 0 };

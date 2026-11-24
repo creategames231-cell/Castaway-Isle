@@ -162,13 +162,10 @@ t("areas stay fixed, parts are shuffled per game and differ between games", () =
     assert.ok(seen.size >= 8, map + ": only " + seen.size + " different arrangements in 60 games");
   }
 });
-t("select_level stores partAt, and a restored game gets its remaining parts re-hidden", () => {
+t("select_level stores partAt, a restored game gets its remaining parts re-hidden, and the removed map is refused", () => {
   const f = applyAction(fresh(), "p", { type: "select_level", level: 1, map: "forest" }); // the Whispering Forest has a fixed layout per difficulty (Hard by default): never re-hidden
   assert.equal(f.partAt._d, "hard"); assert.deepEqual(rerollParts(f).partAt, f.partAt);
-  const s = applyAction(fresh(), "p", { type: "select_level", level: 1, map: "ruins" }); // the Lost Civilization still shuffles
-  assert.deepEqual(Object.keys(s.partAt).sort(), B.zones.movableParts.ruins.areas.slice().sort());
-  let moved = 0; for (let i = 0; i < 20; i++) if (JSON.stringify(rerollParts(s).partAt) !== JSON.stringify(s.partAt)) moved++;
-  assert.ok(moved >= 10);
+  assert.equal(act(fresh(), { type: "select_level", level: 1, map: "ruins" }).error, "unknown map"); // the Lost Civilization was taken out of the game: a new game on it is refused
   assert.deepEqual(rerollParts(fresh()).partAt, {}); // a game that has not started is left alone
 });
 t("every crate / dig-spot id the game sends is accepted", () => {

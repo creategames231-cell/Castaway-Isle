@@ -1,6 +1,6 @@
 import { BALANCE as B, wardenStageFor, partNameFor } from "../public/js/core/balance.js";
 import { zoneLayoutFor, partLayoutFor, mapScale } from "../public/js/world/terrain.js";
-import { isDifficulty, DEFAULT_DIFFICULTY, partAtFor, configNoteIds, codeFor, singleCodeNote, difficultyOf } from "../public/js/core/difficulty.js";
+import { isDifficulty, DEFAULT_DIFFICULTY, partAtFor, configNoteIds, codeFor, singleCodeNote, difficultyOf, sprayChargesFor } from "../public/js/core/difficulty.js";
 import { roomFor, lootContents, planLoot, stateKeyOf, nextLevelOf, upgradeCostOf, shopItem, shopPrice, shopBlock, GEAR, weaponsHeld, lightsHeld, weaponCapOf, lightCapOf } from "../public/js/core/backpack.js";
 
 export const meta = { game: "Castaway Isle", minPlayers: 1, maxPlayers: 2 }; // two-player co-op: both players share one run (server.js: the clock follows one player's ticks)
@@ -235,6 +235,7 @@ export function validateAction(state, playerId, action) {
       return { ok: true };
     case "take_spray": // the blinding spray hidden in one of the huts: once per game
       if (state.sprayTaken) return { ok: false, error: "already taken" };
+      if (!sprayChargesFor(difficultyOf(state))) return { ok: false, error: "no spray in this mode" };
       return { ok: true };
     case "use_spray": // one puff of the blinding spray (the client works out which zombies it hits)
       if (!(state.sprays > 0)) return { ok: false, error: "no spray left" };
@@ -548,7 +549,7 @@ export function applyAction(state, playerId, action) {
     return s;
   }
   if (action.type === "take_spray") {
-    s.sprayTaken = true; s.sprays = B.spray.charges; s.message = B.spray.text.taken;
+    s.sprayTaken = true; s.sprays = sprayChargesFor(difficultyOf(s)); s.message = B.spray.text.taken;
     return s;
   }
   if (action.type === "use_spray") {

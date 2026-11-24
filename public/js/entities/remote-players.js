@@ -65,9 +65,9 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
     if (p.lastAt) { const gap = t - p.lastAt; p.maxGap = Math.max(gap, (p.maxGap || 0.1) * 0.985); } // how late the news can be on this connection: the avatar is drawn that far in the past, so a slow or jumpy link (another network) still looks smooth
     p.snaps.push({ t, x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw });
     if (p.snaps.length > KEEP) p.snaps.shift();
-    p.c = msg.c || ""; p.a = msg.a; p.sp = msg.sp; p.lastAt = t;
-    const na = msg.act | 0, tNow = performance.now(); if (na === 7 && p.act !== 7) p.swingAt = tNow; if (na === 8 && p.act !== 8) p.kickAt = tNow; // (7: a blow with the spear / the Bane, 8: a shot: the arm does it once, from the moment the news comes)
-    p.carry = { g: msg.g | 0, h: msg.h | 0, t: msg.t | 0, f: msg.f | 0 }; p.act = na; // act: 0 none, 1 gather, 2 search / pick up, 3 dig, 4 eat / drink
+    p.c = msg.c || ""; p.a = msg.a; p.sp = msg.sp; p.lastAt = t; p.j = msg.j | 0; p.jv = +msg.jv || 0; p.cl = msg.cl | 0; // (jumping and climbing: their avatar does the same)
+    const na = msg.act | 0, tNow = performance.now(); if (na !== p.act) p.actAt = tNow; /* when what they are doing began (the pick-up, the drink, the dig and the hammer are timed from it) */ if (na === 7 && p.act !== 7) p.swingAt = tNow; if (na === 8 && p.act !== 8) p.kickAt = tNow; // (7: a blow with the spear / the Bane, 8: a shot: the arm does it once, from the moment the news comes)
+    p.carry = { g: msg.g | 0, h: msg.h | 0, t: msg.t | 0, f: msg.f | 0, d: na === 3 ? 1 : 0 }; p.act = na; // act: 0 none, 1 gather, 2 search / pick up, 3 dig (d: the spade is in their hands), 4 eat / drink, 5 breaking stone, 6 carrying a fallen friend, 7 a blow, 8 a shot
   }
   function onLeft(id) { const p = peers.get(id); if (p) { dispose(p); peers.delete(id); } }
   function clear() { for (const c of corpses.values()) disposeCorpse(c); corpses.clear(); for (const p of peers.values()) dispose(p); peers.clear(); for (const k in pool) { const m = pool[k]; if (m.gear) m.gear.dispose(); m.mixer.stopAllAction(); m.tag.material.map.dispose(); m.tag.material.dispose(); delete pool[k]; } }
@@ -287,8 +287,10 @@ export function createRemotePlayers({ scene, SkeletonUtils, getTemplate, phone, 
       M.mixer.update(p.accDt); p.accDt = 0;
       // The bend is laid on the bones AFTER the clip has posed them. A still pose (the frozen idle) is NOT written again by the mixer, so the bend of the last frame is still on the
       // bone: it is taken off first (unless the mixer did write the bone since: then the bone is fresh), and the new one is put on. Without this it would add up frame after frame.
+      const posed = !!(M.gear && M.gear.pose); // the avatar is posed by the same code as the local player (client.js layerPose): crouch, reach, drink, dig, hammer. Without it (no hands found on the model) the simple bend below is used
+      if (posed) M.gear.pose({ act: p.act | 0, h: p.carry ? p.carry.h : 0, torch: !!p.carry && p.carry.t === 2, swingAt: p.swingAt || -1e9, kickAt: p.kickAt || -1e9, cw: M.cw || 0, actAt: p.actAt || performance.now(), j: p.j | 0, jv: p.jv || 0, cl: p.cl | 0, y: p.disp.y }, Math.min(dt, 0.1));
       for (const e of M.bones) { if (e.d && e.b.quaternion.equals(e.after)) e.b.quaternion.premultiply(e.dInv); e.d = null; }
-      if ((Math.abs(M.lean || 0) > 0.01 || (M.cw || 0) > 0.01 || M.exAny) && M.bones.length) {
+      if (!posed && (Math.abs(M.lean || 0) > 0.01 || (M.cw || 0) > 0.01 || M.exAny) && M.bones.length) {
         M.group.updateMatrixWorld(true); M.group.getWorldQuaternion(_gq); _ax.set(1, 0, 0).applyQuaternion(_gq); // the model's left-right axis
         for (const e of M.bones) {
           const b = e.b; if (!b.parent) continue;

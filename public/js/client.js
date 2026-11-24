@@ -825,9 +825,11 @@ function startPickupAnim() {
   if (G.pickT > 0 || G.sitting || G.climb || G.lookout || G.jumpY > 0 || G.jumpWind > 0 || G.landT > 0 || (G.rowPose && G.rowPose.amt > 0.01)) return;
   G.pickT = PICK_SECS;
 }
+const EAT_ANIM_MS = 1500; // how long G.actK 4 (eat / drink) lasts: the hand goes up to the mouth and comes down again
+const mouthAt = (u) => jStep(u, 0.1, 0.35) * (1 - jStep(u, 0.75, 0.95)); // 0 -> 1 -> 0 over an eat / drink (u 0..1)
 const jEase = (x) => x * x * (3 - 2 * x);
 const jStep = (x, a, b) => jEase(Math.min(1, Math.max(0, (x - a) / (b - a))));
-function applyJumpPose(tpl, dt) {
+function ensureJb(tpl) { // the pose bones of a skeleton (the local player's, or a copy of it that is the other player's avatar) and their model axes
   if (!tpl.jb) {
     const jb = tpl.jb = {};
     const names = { s1: /Spine(1|01)$/, s2: /Spine(2|02)$/, hd: /Head$/, uL: /LeftUpLeg$/, uR: /RightUpLeg$/, kL: /LeftLeg$/, kR: /RightLeg$/, fL: /LeftFoot$/, fR: /RightFoot$/, aL: /LeftArm$/, aR: /RightArm$/, eL: /LeftForeArm$/, eR: /RightForeArm$/, sp: /Spine$/, nk: /(Neck|neck)$/ };
@@ -846,28 +848,38 @@ function applyJumpPose(tpl, dt) {
       if (!bone.userData.mAx) delete jb[k]; // not part of a skin: leave this bone alone
     }
   }
-  const jb = tpl.jb, rig = JUMP_RIGS[attachedCharacterKey] || JUMP_RIGS.castaway;
+  return tpl.jb;
+}
+// The body channels of a jump: j 1 = the take-off crouch (v: seconds left of it), 2 = airborne (v: seconds in the air), 3 = the landing (v: seconds left). The local player and the other player's avatar both use it.
+function jumpChannels(j, v, c) {
+  if (j === 1) {
+    const u = jEase(1 - v / WIND_SECS);
+    c.crouch = u; c.lean = 0.9 * u; c.armsBack = u; c.brace = 0;
+  } else if (j === 2) {
+    const a = v, p = Math.min(1, a / AIR_SECS);
+    const fromCrouch = 1 - jStep(a, 0, 0.09);             // the crouch springs open at take-off
+    c.crouch = fromCrouch; c.armsBack = fromCrouch * 0.8;
+    c.point = (1 - jStep(a, 0.05, 0.2)) * jStep(a, 0, 0.04); // toes point as the legs push off
+    c.tuck = jStep(a, 0.05, 0.26) * (1 - 0.7 * jStep(p, 0.55, 1)); // knees come up, stay bent at the top, then straighten on the way down
+    c.reach = jStep(p, 0.6, 1);                              // legs stretch toward the ground, feet flex ready to land
+    c.lean = 0.6 + 0.2 * Math.sin(Math.PI * p);
+    c.armsUp = jStep(a, 0.02, 0.2) * (1 - 0.65 * jStep(p, 0.45, 1));
+    c.armsOut = jStep(a, 0.15, 0.35) * (1 - jStep(p, 0.7, 1)) * 0.8;
+  } else if (j === 3) {
+    const u = 1 - v / LAND_SECS, s = Math.sin(Math.PI * Math.pow(u, 0.7));
+    c.crouch = s * 1.05; c.lean = s; c.armsUp = s * 0.45; c.brace = s;
+  }
+}
+function applyJumpPose(tpl, dt) {
+  ensureJb(tpl);
+  const rig = JUMP_RIGS[attachedCharacterKey] || JUMP_RIGS.castaway;
   // channels, 0..1: crouch (knees bent, hips low), tuck (knees drawn up in the air), reach (legs stretching toward the ground),
   // lean (torso forward), armsBack / armsUp (arm swing)
-  let crouch = 0, tuck = 0, point = 0, reach = 0, lean = 0, armsBack = 0, armsUp = 0, armsOut = 0, brace = 0;
-  if (G.jumpWind > 0) {                                   // A. take-off crouch
-    const u = jEase(1 - G.jumpWind / WIND_SECS);
-    crouch = u; lean = 0.9 * u; armsBack = u; brace = 0;
-  } else if (G.jumpY > 0) {                               // B. airborne
-    const a = G.jumpAir || 0, p = Math.min(1, a / AIR_SECS);
-    const fromCrouch = 1 - jStep(a, 0, 0.09);             // the crouch springs open at take-off
-    crouch = fromCrouch; armsBack = fromCrouch * 0.8;
-    point = (1 - jStep(a, 0.05, 0.2)) * jStep(a, 0, 0.04); // toes point as the legs push off
-    tuck = jStep(a, 0.05, 0.26) * (1 - 0.7 * jStep(p, 0.55, 1)); // knees come up, stay bent at the top, then straighten on the way down
-    reach = jStep(p, 0.6, 1);                              // legs stretch toward the ground, feet flex ready to land
-    lean = 0.6 + 0.2 * Math.sin(Math.PI * p);
-    armsUp = jStep(a, 0.02, 0.2) * (1 - 0.65 * jStep(p, 0.45, 1));
-    armsOut = jStep(a, 0.15, 0.35) * (1 - jStep(p, 0.7, 1)) * 0.8;
-  } else if (G.landT > 0) {                               // C. landing: absorb the impact, then recover
-    G.landT = Math.max(0, G.landT - dt);
-    const u = 1 - G.landT / LAND_SECS, s = Math.sin(Math.PI * Math.pow(u, 0.7));
-    crouch = s * 1.05; lean = s; armsUp = s * 0.45; brace = s;
-  }
+  const jc = { crouch: 0, tuck: 0, point: 0, reach: 0, lean: 0, armsBack: 0, armsUp: 0, armsOut: 0, brace: 0 };
+  if (G.jumpWind > 0) jumpChannels(1, G.jumpWind, jc);   // A. take-off crouch
+  else if (G.jumpY > 0) jumpChannels(2, G.jumpAir || 0, jc); // B. airborne
+  else if (G.landT > 0) { G.landT = Math.max(0, G.landT - dt); jumpChannels(3, G.landT, jc); } // C. landing: absorb the impact, then recover
+  let { crouch, tuck, point, reach, lean, armsBack, armsUp, armsOut, brace } = jc;
   G.carryW = (G.carryW || 0) + (((G.carry && G.carry.carrier === G.you) ? 1 : 0) - (G.carryW || 0)) * Math.min(1, dt * 4); const cw = G.carryW; // carrying a fallen teammate: both hands come up to hold the body on the shoulder
   let pb = 0, pcarry = 0; // pb: how far down the body is (0..1), pcarry: the item is being drawn in to the chest
   if (G.pickT > 0) { // D. pick-up
@@ -876,11 +888,17 @@ function applyJumpPose(tpl, dt) {
     pb = jStep(u, 0, PICK_GRAB_AT) * (1 - jStep(u, 0.46, 1)); pcarry = jStep(u, 0.5, 0.72) * (1 - jStep(u, 0.88, 1));
     crouch += 0.85 * pb;
   }
-  const R_ = rig;
-  holdPoseStep(dt); const bk = gear.body; crouch += bk.crouch; // (the weapon / hammer pose first: its body channels (lean, twist, knees) join the jump ones below)
+  { const du = G.actK === 4 ? 1 - Math.max(0, (G.actUntil || 0) - performance.now()) / EAT_ANIM_MS : 1; G.mouthK = du < 1 ? mouthAt(du) : 0; } // eating / drinking: the hand comes up to the mouth
+  holdPoseStep(dt); // (the weapon / hammer / spade pose first: its body channels (lean, twist, knees) join the jump ones in layerPose)
+  const rp = G.rowPose && G.rowPose.amt > 0.01 ? G.rowPose : null, cp = G.climbPose && G.climbPose.amt > 0.01 ? G.climbPose : null;
+  layerPose(tpl, rig, { crouch, tuck, point, reach, lean, armsBack, armsUp, armsOut, brace, pb, pcarry, cw, rp, cp, bk: gear.body, hp: gear.pose, mouth: G.mouthK || 0, tool: gear.wB > 0.02 ? (gear.spade && gear.spade.visible ? gear.spade : gear.breaker) : null, wTool: gear.wB });
+}
+// Lays a body pose, given as channels (C), on the bones of a skeleton: the local player's every frame (applyJumpPose), and the other player's avatar (buildAvatarGear.pose), so that both look the same.
+function layerPose(tpl, rig, C) {
+  const jb = tpl.jb, R_ = rig, { tuck, point, reach, brace, armsBack, pb, pcarry, cw, rp, cp, bk, hp } = C, mouth = C.mouth || 0; // mouth: the right hand brought up to the mouth (eating / drinking)
+  let crouch = C.crouch + bk.crouch, lean = C.lean, armsUp = C.armsUp, armsOut = C.armsOut;
   // angles in radians about the model's left-right axis: thighs swing forward (negative), knees bend so the heel goes back (positive), toes up (positive)
   // rowing (G.rowPose): seated, leaning back and forward with the stroke, the arms reaching for the catch and pulling in
-  const rp = G.rowPose && G.rowPose.amt > 0.01 ? G.rowPose : null;
   if (rp) { const cph = Math.cos(rp.phase); lean += 0.1 + 0.55 * (0.5 - 0.5 * cph) * (0.35 + 0.65 * rp.amt); armsUp += 0.5 + 0.55 * (0.5 - 0.5 * cph) * rp.amt; armsOut += 2.2 * Math.min(1, rp.amt * 2); } // (sitting is set below: hips on the thwart, thighs level, shins down; the hips are put on the seat by poseBoat)
   lean += 0.15 * cw;
   crouch = Math.min(crouch, 1.15); lean = Math.min(lean, 1); // a pick-up, a held weapon / hammer and a jump together must not add up to a deep hunch
@@ -888,7 +906,7 @@ function applyJumpPose(tpl, dt) {
   let thighR = 0.8 * crouch + 0.7 * tuck - 0.25 * reach;
   let kneeL = 1.3 * crouch + 1.55 * tuck + 0.1 * point, kneeR = 1.3 * crouch + 1.1 * tuck + 0.1 * point;
   // climbing a ladder (G.climbPose): the legs lift one after the other, the opposite arm reaches up, the body leans in
-  const cp = G.climbPose && G.climbPose.amt > 0.01 ? G.climbPose : null, sn = cp ? Math.sin(cp.phase) : 0;
+  const sn = cp ? Math.sin(cp.phase) : 0;
   const stepL = cp ? cp.amt * Math.max(0, sn) : 0, stepR = cp ? cp.amt * Math.max(0, -sn) : 0;
   const reachL = cp ? cp.amt * (0.5 - 0.5 * sn) : 0, reachR = cp ? cp.amt * (0.5 + 0.5 * sn) : 0; // left arm reaches while the right leg steps
   if (cp) { thighL += 1.15 * stepL; thighR += 1.15 * stepR; kneeL += 1.35 * stepL; kneeR += 1.35 * stepR; lean += 0.3 * cp.amt; }
@@ -902,20 +920,19 @@ function applyJumpPose(tpl, dt) {
   pitch("kL", kneeL); pitch("kR", kneeR);
   pitch("fL", ankle); pitch("fR", ankle);
   pitch("sp", R_.lean * 0.3 * lean + 0.33 * pb + 0.4 * bk.lean);          // torso leans forward (the pick-up hinge is shared by the three spine bones)
-  pitch("s1", 0.33 * pb + 0.35 * bk.lean, 0.5 * bk.twist); pitch("s2", 0.29 * pb + 0.25 * bk.lean, 0.5 * bk.twist); pitch("hd", -0.3 * pb + bk.head); // ...and the head tips back up so the eyes stay on the item
+  pitch("s1", 0.33 * pb + 0.35 * bk.lean, 0.5 * bk.twist); pitch("s2", 0.29 * pb + 0.25 * bk.lean, 0.5 * bk.twist); pitch("hd", -0.3 * pb + bk.head - 0.3 * mouth); // ...and the head tips back up so the eyes stay on the item (and back to drink)
   const armX = R_.arm * (1.7 * armsUp - 0.9 * armsBack);  // + = swing forward / up, - = back
-  const hp = gear.pose;
   const side = R_.armSide * 0.55 * armsOut;               // arms open outwards a little at the top of the jump
   const arm = (k, sgn, hpa, climbUp, pickAdd, sideAdd) => { // pitch about the left-right axis, abduct about the forward axis, then the hold-pose offset (gun / torch arm)
     const b = jb[k]; if (!b) return;
     const q = boneAxisQ(_jqA, b, "x", -(armX + R_.arm * (2.1 * climbUp + (pickAdd || 0)))).multiply(boneAxisQ(_jqB, b, "z", sgn * (side + (sideAdd || 0)))).multiply(_jqC.setFromEuler(_jqE.set(hpa[0], hpa[1], hpa[2])));
     setBoneQ(b, q);
   };
-  arm("aL", 1, hp.l, reachL, 0.75 * pb); arm("aR", -1, hp.r, reachR, 1.3 * pb - 0.55 * pcarry + 0.45 * cw, 0.4 * cw); // the right hand does the reaching, the left swings a little for balance                // left arm opens towards +X (the character's left), right towards -X
-  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp + (k === "eR" ? 0.3 * pb + 0.9 * pcarry : 0.55 * pb) + (k === "eR" ? 1.25 : 0.1) * cw)).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
+  arm("aL", 1, hp.l, reachL, 0.75 * pb); arm("aR", -1, hp.r, reachR, 1.3 * pb - 0.55 * pcarry + 0.45 * cw + 0.8 * mouth, 0.4 * cw); // the right hand does the reaching, the left swings a little for balance                // left arm opens towards +X (the character's left), right towards -X
+  const elbow = (k, hpf, climbUp) => { const b = jb[k]; if (!b) return; setBoneQ(b, boneAxisQ(_jqA, b, "x", -(0.5 * armsUp + 0.2 * crouch + 0.7 * climbUp + (k === "eR" ? 0.3 * pb + 0.9 * pcarry + 1.5 * mouth : 0.55 * pb) + (k === "eR" ? 1.25 : 0.1) * cw)).multiply(_jqC.setFromEuler(_jqE.set(hpf[0], hpf[1], hpf[2])))); };
   elbow("eL", hp.lf, reachL); elbow("eR", hp.rf, reachR);
   tpl.scene.position.y = tpl.baseY - 0.28 * crouch;       // the hips sink with the crouch
-  if (gear.wB > 0.02) twoHandGrip(jb);                    // the hammer: the left hand goes to the handle too
+  if (C.tool) twoHandGrip(jb, C.tool, C.wTool, tpl.scene); // the hammer / spade: the left hand goes to the handle too
 }
 // Both hands on the Heavy Rock Breaker: the right hand holds the end of the handle (the grip it is built around); the left arm is solved to reach a point higher up the handle,
 // wherever the swing has put it (two-bone reach with the elbow pointing down and out). The result is mixed in by gear.wB, so the hand comes to the handle and leaves it smoothly.
@@ -929,11 +946,11 @@ function turnBone(bone, from, to, w) { // turn the bone (and everything on it) s
   if (w < 1) _ikQ.f.copy(_ikQ.g.copy(bone.quaternion).slerp(_ikQ.f, w));
   setBoneFinal(bone, _ikQ.f); bone.updateMatrixWorld(true);
 }
-function twoHandGrip(jb) {
-  const aL = jb.aL, eL = jb.eL, aR = jb.aR, br = gear.breaker; if (!aL || !eL || !aR || !br || !br.visible) return;
-  const hand = eL.children.find((c) => c.isBone); if (!hand || !player) return;
-  const V = _ikV, w = Math.min(1, gear.wB);
-  player.updateMatrixWorld(true);
+function twoHandGrip(jb, br, wt, root) { // br: the tool in the right hand (the hammer or the spade), wt: how far the left hand is on it, root: the skeleton's model (the local player's or the other player's avatar)
+  const aL = jb.aL, eL = jb.eL, aR = jb.aR; if (!aL || !eL || !aR || !br || !br.visible) return;
+  const hand = eL.children.find((c) => c.isBone); if (!hand || !root) return;
+  const V = _ikV, w = Math.min(1, wt);
+  root.updateWorldMatrix(true, true);
   aL.getWorldPosition(V.S); eL.getWorldPosition(V.E); hand.getWorldPosition(V.H); br.localToWorld(V.T.set(0, GRIP2_Y, 0));
   const L1 = V.S.distanceTo(V.E), L2 = V.E.distanceTo(V.H); V.D.subVectors(V.T, V.S); let d = V.D.length(); if (d < 1e-3) return;
   V.D.normalize(); d = Math.min(d, L1 + L2 - 1e-3);
@@ -2469,8 +2486,9 @@ function updateMovement(dt) {
     const ground = islandHeight(player.position.x, player.position.z);
     const dead = G.view && G.view.gameOver;
     // A. wind-up: a short crouch before take-off (the jump itself, height and air time, is unchanged)
-    if (G.jumpReq && !(G.jumpY > 0) && !(G.jumpWind > 0) && !dead && ground > -0.6) { G.jumpWind = WIND_SECS; G.landT = 0; }
-    G.jumpReq = false;
+    // (a jump pressed a moment too early, still in the air or in the take-off crouch, is kept for 0.2 s and happens as soon as it can: running and jumping one after another never loses a press)
+    if (G.jumpReq && !(G.jumpY > 0) && !(G.jumpWind > 0) && !dead && ground > -0.6) { G.jumpWind = WIND_SECS; G.landT = 0; G.jumpReq = false; }
+    else if (G.jumpReq && (dead || performance.now() - (G.jumpReqAt || 0) > 200)) G.jumpReq = false;
     if (G.jumpWind > 0) {
       G.jumpWind -= dt;
       if (G.jumpWind <= 0) { G.jumpWind = 0; G.jumpVy = JUMP_SPEED; G.jumpY = 0.001; G.jumpAir = 0; footsteps.jump(player.position.x, player.position.z); } // B. take-off
@@ -3656,6 +3674,7 @@ function drawBigMap() {
     else { ctx.fillStyle = "rgba(160,175,190,0.28)"; ctx.strokeStyle = "#a9b8c6"; ctx.lineWidth = 2; ctx.fillRect(tx(sp.pos.x) - 6, tz(sp.pos.z) - 6, 12, 12); ctx.strokeRect(tx(sp.pos.x) - 6, tz(sp.pos.z) - 6, 12, 12); mapLabel(ctx, "Shelter spot", tx(sp.pos.x), tz(sp.pos.z) + 15, "#c4d0dc"); } // a free place to build a shelter (the same grey square as on the minimap)
   }
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "torch") { drawIcon(ctx, "torch", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Torch", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffd9a0"); }
+  for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "spade") { drawIcon(ctx, "spade", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Spade", tx(ab.pos.x), tz(ab.pos.z) + 12, "#dfe6ec"); }
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && ab.mapKind === "spray") { drawIcon(ctx, "spray", tx(ab.pos.x), tz(ab.pos.z), 10); mapLabel(ctx, "Spray", tx(ab.pos.x), tz(ab.pos.z) + 12, "#ffb0a8"); }
   { const f = friendOnMap(); if (f) { drawIcon(ctx, f.fallen ? "body" : f.inCave ? "friendCave" : "friend", tx(f.x), tz(f.z), 9); mapLabel(ctx, f.fallen ? friendName() + " (fallen" + (f.inCave ? ", in a cave" : "") + ")" : (f.inCave ? friendName() + " (in a cave)" : friendName()) + (G.partner ? "  ♥" + G.partner.health : ""), tx(f.x), tz(f.z) + 11, f.fallen ? "#ff9a9a" : "#bfeaff"); } }
   arrow(tx(px), tz(pz));
@@ -3687,7 +3706,7 @@ function switchWeapon() {
 // walk / run / jump animation). A rucksack on the back carries the weapons that are not in use. Pressing [X] plays a short
 // "reach over the shoulder" draw animation; the swap happens when the hand is behind the shoulder.
 // Items are built in "grip space": +Y runs along the handle, +Z is the way the weapon points, the origin is the closed fist.
-const gear = { tpl: null, rGrip: null, lGrip: null, bag: null, items: {}, stow: {}, shown: null, swap: null, wR: 0, wL: 0, swingAt: -1e9, kickAt: -1e9, breaker: null, breakAt: -1e9, breakUntil: 0, wB: 0, body: { lean: 0, twist: 0, crouch: 0, head: 0 }, pose: { r: [0, 0, 0], rf: [0, 0, 0], l: [0, 0, 0], lf: [0, 0, 0] } };
+const gear = { tpl: null, rGrip: null, lGrip: null, bag: null, items: {}, stow: {}, shown: null, swap: null, wR: 0, wL: 0, swingAt: -1e9, kickAt: -1e9, breaker: null, breakAt: -1e9, breakUntil: 0, wB: 0, spade: null, digUntil: 0, digPhase: 0, body: { lean: 0, twist: 0, crouch: 0, head: 0 }, pose: { r: [0, 0, 0], rf: [0, 0, 0], l: [0, 0, 0], lf: [0, 0, 0] } };
 const SWAP_SECS = 0.55;
 // Per-rig hand rotation (quaternion x, y, z, w) that turns grip space into the bone's local space, so the item points up/forward in the idle pose.
 const GRIP_Q = {
@@ -3700,6 +3719,7 @@ const isGunLike = (k) => k === "gun" || k === "shotgun"; // held at the shoulder
 const HOLD = {
   gun: { r: [-1.15, 0, -0.45], rf: [-0.1, 0, 0] },
   melee: { r: [-0.7, 0, -0.4], rf: [-0.3, 0, 0] },
+  spade: { r: [-0.9, 0, -0.35], rf: [-0.35, 0, 0] }, // the spade while the torch is dug up (holdPoseStep: the dig cycle)
   breaker: { r: [-0.9, 0, -0.35], rf: [-0.35, 0, 0] }, // the Heavy Rock Breaker carried in the hand while the stones are being broken (see holdPoseStep for the swing)
   reach: { r: [-1.5, 0, 0.5], rf: [-1.1, 0, 0] },
   torch: { l: [0.8, 0, -0.65], lf: [1.1, 0, 0] },
@@ -3771,6 +3791,19 @@ function createBreakerHeld() { // a long wooden handle with a heavy iron head; t
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   return g;
 }
+function createSpadeHeld() { // a digging spade in grip space like the breaker: wooden shaft along +Y from the fist (butt at -0.2, top at 0.65), a small D-grip at the butt, the flat steel blade beyond the top (the blade's faces point along +Z / -Z)
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x7a5530, roughness: 0.9, flatShading: true });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xaab1b6, metalness: 0.65, roughness: 0.4, flatShading: true });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.85, 7), wood); shaft.position.y = 0.225;
+  const dgrip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.2, 6), wood); dgrip.rotation.z = Math.PI / 2; dgrip.position.y = -0.2;
+  const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.1, 7), steel); socket.position.y = 0.67;
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.02), steel); blade.position.y = 0.87;
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.12, 4), steel); tip.rotation.y = Math.PI / 4; tip.scale.set(1, 1, 0.2); tip.position.y = 1.08; // the pointed edge of the blade
+  g.add(shaft, dgrip, socket, blade, tip);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
 function createBaneGrip() { const g = new THREE.Group(), b = createBaneHeld(THREE); b.scale.setScalar(0.55); b.position.y = -0.055; g.add(b); return g; }
 const RUCKSACK_OFFSET = [0, 0.04, -0.14]; // pack position behind the upper-back bone, in player space (x, y up, z back is negative); raise y to wear it higher
 const RUCKSACK_SCALE = 0.7; // overall size of the pack on the player's back (stowed-weapon offsets in ensureGear are scaled by the same factor)
@@ -3812,7 +3845,7 @@ function resetGear() {
   for (const k of ["rGrip", "lGrip", "bag"]) if (gear[k]) gear[k].removeFromParent();
   const th = torchHeldObject(); if (th) th.removeFromParent();
   G.holstered = false; G.torchStowed = false;
-  Object.assign(gear, { tpl: null, rGrip: null, lGrip: null, bag: null, breaker: null, items: {}, stow: {}, shown: null, swap: null, wR: 0, wL: 0 });
+  Object.assign(gear, { tpl: null, rGrip: null, lGrip: null, bag: null, breaker: null, spade: null, items: {}, stow: {}, shown: null, swap: null, wR: 0, wL: 0 });
 }
 function ensureGear(tpl) {
   if (gear.tpl === tpl && gear.rGrip) return true;
@@ -3833,6 +3866,7 @@ function ensureGear(tpl) {
   const make = { gun: createGunHeld, shotgun: createShotgunHeld, spear: createSpearHeld, bane: createBaneGrip };
   for (const k in make) { gear.items[k] = make[k](); gear.items[k].visible = false; gear.rGrip.add(gear.items[k]); }
   gear.breaker = createBreakerHeld(); gear.breaker.visible = false; gear.rGrip.add(gear.breaker); // (not a weapon of the backpack: it is in the hand only while the stones are being broken)
+  gear.spade = createSpadeHeld(); gear.spade.visible = false; gear.rGrip.add(gear.spade); // (likewise: only while digging up the torch)
   // rucksack: parented to the upper-back bone (so it follows the run cycle's body motion), placed once behind the shoulder blades
   const bag = new THREE.Group(), host = sp || tpl.scene;
   const qp = player.getWorldQuaternion(new THREE.Quaternion()), qh = host.getWorldQuaternion(new THREE.Quaternion());
@@ -3869,6 +3903,7 @@ function buildAvatarGear(root, holder, key) {
   const rGrip = mkGrip(hR, q.melee), lGrip = mkGrip(hL, q.torch), items = {}, make = { gun: createGunHeld, shotgun: createShotgunHeld, spear: createSpearHeld, bane: createBaneGrip };
   for (const k in make) { items[k] = make[k](); items[k].visible = false; rGrip.add(items[k]); }
   const breaker = createBreakerHeld(); breaker.visible = false; rGrip.add(breaker);
+  const spade = createSpadeHeld(); spade.visible = false; rGrip.add(spade);
   const bag = new THREE.Group(), host = sp || root, qp = holder.getWorldQuaternion(new THREE.Quaternion()), qh = host.getWorldQuaternion(new THREE.Quaternion());
   const at = host.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(...RUCKSACK_OFFSET).applyQuaternion(qp));
   bag.scale.setScalar(1 / (host.getWorldScale(new THREE.Vector3()).x || 1));
@@ -3889,16 +3924,33 @@ function buildAvatarGear(root, holder, key) {
   const flash = new THREE.Group(); flash.add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.026, 0.17, 8), new THREE.MeshStandardMaterial({ color: 0x3c4046, roughness: 0.5, metalness: 0.5 })));
   const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.03, 0.025, 8), new THREE.MeshBasicMaterial({ color: 0xfff2b0, fog: false })); lens.position.y = 0.095; flash.add(lens); flash.position.set(0, 0.06, 0); flash.visible = false; lGrip.add(flash);
   let lastKey = "";
+  const av = { scene: root, A: { key, pose: { r: [0, 0, 0], rf: [0, 0, 0], l: [0, 0, 0], lf: [0, 0, 0] }, body: { lean: 0, twist: 0, crouch: 0, head: 0 }, shown: null, swap: null, wR: 0, wL: 0, wB: 0, swingAt: -1e9, kickAt: -1e9, breakAt: 0, dbgU: null, digPhase: 0, cl: 0, cp: { amt: 0, phase: 0 } } }; // the avatar's skeleton and its own pose state (like the local `gear`)
   return {
     apply(b) {
-      const k = b.g + "|" + b.h + "|" + b.t + "|" + b.f; if (k === lastKey) return; lastKey = k;
-      const owned = { gun: !!(b.g & 1), spear: !!(b.g & 2), bane: !!(b.g & 4), shotgun: !!(b.g & 32) }, hold = b.h === 1 ? "gun" : b.h === 2 ? "spear" : b.h === 3 ? "bane" : b.h === 5 ? "shotgun" : null, hammer = b.h === 4;
-      if (hold || hammer) rGrip.quaternion.fromArray(q[hammer ? "melee" : gripClass(hold)]);
-      for (const n in items) { items[n].visible = !hammer && hold === n; stow[n].visible = owned[n] && (hammer || hold !== n); }
-      breaker.visible = hammer;
+      const k = b.g + "|" + b.h + "|" + b.t + "|" + b.f + "|" + (b.d | 0); if (k === lastKey) return; lastKey = k;
+      const owned = { gun: !!(b.g & 1), spear: !!(b.g & 2), bane: !!(b.g & 4), shotgun: !!(b.g & 32) }, hold = b.h === 1 ? "gun" : b.h === 2 ? "spear" : b.h === 3 ? "bane" : b.h === 5 ? "shotgun" : null, hammer = b.h === 4, dig = !!b.d && !hammer; // dig: they are digging up the torch (the spade is in their hands)
+      if (hold || hammer || dig) rGrip.quaternion.fromArray(q[hammer || dig ? "melee" : gripClass(hold)]);
+      for (const n in items) { items[n].visible = !hammer && !dig && hold === n; stow[n].visible = owned[n] && (hammer || dig || hold !== n); }
+      breaker.visible = hammer; spade.visible = dig;
       stow.torch.visible = !!(b.g & 8) && b.t === 1;
-      torchH.visible = !!(b.g & 8) && b.t === 2;
+      torchH.visible = !!(b.g & 8) && b.t === 2 && !dig;
       flash.visible = !!(b.g & 16) && b.f === 1 && !torchH.visible;
+    },
+    // The body pose of the other player (their screen sends what they are doing: S = { act, h, torch, swingAt, kickAt, cw, actAt, j, jv, cl, y }). The same channels and the same numbers as the local player's (holdPoseStep, layerPose),
+    // so the pick-up, the drink, the dig and the hammer blows look on their screen as they do on the player's own.
+    pose(S, dt) {
+      ensureJb(av);
+      const A = av.A, now = performance.now(), act = S.act | 0, h = S.h | 0, since = (now - (S.actAt || now)) / 1000;
+      A.shown = h === 1 ? "gun" : h === 2 ? "spear" : h === 3 ? "bane" : h === 5 ? "shotgun" : null; A.swingAt = S.swingAt; A.kickAt = S.kickAt;
+      const breaking = h === 4; A.dbgU = act === 5 ? since % B.sealedCave.strikeSecs : 0; // (the hammer: a blow after blow while they break stone, held ready when they only carry it)
+      holdPoseStep(dt, A, { breaking, digging: act === 3, torch: !!S.torch });
+      let pb = 0, pcarry = 0, crouch = 0, mouth = 0;
+      const jc = { crouch: 0, tuck: 0, point: 0, reach: 0, lean: 0, armsBack: 0, armsUp: 0, armsOut: 0, brace: 0 };
+      if (S.j) jumpChannels(S.j, S.jv || 0, jc); // in the air: the same jump as the player's own
+      A.cl += ((S.cl ? 1 : 0) - A.cl) * (1 - Math.exp(-12 * dt)); A.cp.amt = A.cl; A.cp.phase = (S.y || 0) / CLIMB_RUNG * Math.PI; // on a ladder: one limb per rung, from how high they are
+      if (act === 1 || act === 2) { const u = Math.min(1, since / PICK_SECS); pb = jStep(u, 0, PICK_GRAB_AT) * (1 - jStep(u, 0.46, 1)); pcarry = jStep(u, 0.5, 0.72) * (1 - jStep(u, 0.88, 1)); crouch = 0.85 * pb; } // gather / pick up: squat, reach, straighten up
+      else if (act === 4) { const u = since * 1000 / EAT_ANIM_MS; mouth = u < 1 ? mouthAt(u) : 0; } // eat / drink
+      layerPose(av, JUMP_RIGS[key] || JUMP_RIGS.castaway, { crouch: crouch + jc.crouch, tuck: jc.tuck, point: jc.point, reach: jc.reach, lean: jc.lean, armsBack: jc.armsBack, armsUp: jc.armsUp, armsOut: jc.armsOut, brace: jc.brace, pb, pcarry, cw: S.cw || 0, rp: null, cp: A.cl > 0.01 ? A.cp : null, bk: A.body, hp: A.pose, mouth, tool: A.wB > 0.02 ? (spade.visible ? spade : breaker) : null, wTool: A.wB });
     },
     state: () => ({ bag: bag.visible, held: Object.keys(items).filter((n) => items[n].visible), stowed: Object.keys(stow).filter((n) => stow[n].visible), hammer: breaker.visible, torch: torchH.visible, flash: flash.visible }),
     dispose() { for (const o of [rGrip, lGrip, bag]) { o.traverse((n) => { if (n.isMesh && n.geometry) n.geometry.dispose(); }); o.removeFromParent(); } },
@@ -3921,33 +3973,39 @@ function updateHeldWeapon(v) {
   }
   if (!owned.length) gear.shown = null;
   const breaking = now < gear.breakUntil && !!G.hasBreaker; // the hammer is in the hand (and the weapon goes back to the pack) from the first swing until a moment after the last
-  if (gear.shown || breaking) gear.rGrip.quaternion.fromArray((GRIP_Q[attachedCharacterKey] || GRIP_Q.castaway)[breaking ? "melee" : gripClass(gear.shown)]);
-  for (const k in gear.items) { gear.items[k].visible = !breaking && gear.shown === k; gear.stow[k].visible = owned.includes(k) && (breaking || gear.shown !== k); }
+  if (G.digging) gear.digUntil = now + 250;
+  const digging = !breaking && now < gear.digUntil, tool = breaking || digging; // digging up the torch: the spade is in both hands (the weapon goes back to the pack, like with the hammer)
+  if (gear.shown || tool) gear.rGrip.quaternion.fromArray((GRIP_Q[attachedCharacterKey] || GRIP_Q.castaway)[tool ? "melee" : gripClass(gear.shown)]);
+  for (const k in gear.items) { gear.items[k].visible = !tool && gear.shown === k; gear.stow[k].visible = owned.includes(k) && (tool || gear.shown !== k); }
   if (gear.breaker) gear.breaker.visible = breaking;
+  if (gear.spade) gear.spade.visible = digging;
   gear.stow.torch.visible = !!G.hasTorch && !!G.torchStowed;
 }
-// Arm offsets for this frame, eased in and out; called from applyJumpPose so they combine with the jump pose.
-function holdPoseStep(dt) {
-  const P = gear.pose, now = performance.now(), k = 1 - Math.exp(-9 * dt);
-  const breaking = now < gear.breakUntil && !!G.hasBreaker, bd = gear.body;
+// Arm offsets for this frame, eased in and out; called from applyJumpPose so they combine with the jump pose. A = whose pose it is: the local player's `gear`, or the state of the other player's avatar
+// (F then says what that player is doing: { breaking, digging, torch }, as the local game works it out from its own state). Same numbers for both, so the friend's screen shows what you see.
+function holdPoseStep(dt, A = gear, F = null) {
+  const P = A.pose, now = performance.now(), k = 1 - Math.exp(-9 * dt);
+  const breaking = F ? F.breaking : now < A.breakUntil && !!G.hasBreaker, bd = A.body;
+  const digging = F ? F.digging && !breaking : !breaking && now < A.digUntil, tool = breaking || digging; // digging: both hands on the spade, kneeling over the disturbed earth
+  const torchOn = F ? F.torch : !!G.hasTorch && !G.torchStowed;
   bd.lean = bd.twist = bd.crouch = bd.head = 0;
-  gear.wR += (((gear.shown || breaking) ? 1 : 0) - gear.wR) * k;
-  gear.wB += ((breaking ? 1 : 0) - gear.wB) * (1 - Math.exp(-12 * dt)); // how far both hands are on the handle (the left hand follows the shaft: twoHandGrip)
-  gear.wL += ((G.hasTorch && !G.torchStowed ? 1 : 0) - gear.wL) * k;
-  const base = breaking ? HOLD.breaker : isGunLike(gear.shown) ? HOLD.gun : HOLD.melee;
-  const swapS = gear.swap && !breaking ? Math.sin(Math.PI * Math.min(1, (now - gear.swap.t0) / (SWAP_SECS * 1000))) : 0; // 0 -> 1 -> 0: reach for the bag and come back
+  A.wR += (((A.shown || tool) ? 1 : 0) - A.wR) * k;
+  A.wB += ((tool ? 1 : 0) - A.wB) * (1 - Math.exp(-12 * dt)); // how far both hands are on the handle (the left hand follows the shaft: twoHandGrip)
+  A.wL += ((torchOn ? 1 : 0) - A.wL) * k;
+  const base = breaking ? HOLD.breaker : digging ? HOLD.spade : isGunLike(A.shown) ? HOLD.gun : HOLD.melee;
+  const swapS = A.swap && !tool ? Math.sin(Math.PI * Math.min(1, (now - A.swap.t0) / (SWAP_SECS * 1000))) : 0; // 0 -> 1 -> 0: reach for the bag and come back
   for (let i = 0; i < 3; i++) {
-    P.r[i] = base.r[i] * gear.wR * (1 - swapS) + HOLD.reach.r[i] * swapS;
-    P.rf[i] = base.rf[i] * gear.wR * (1 - swapS) + HOLD.reach.rf[i] * swapS;
-    const fl = (LEFT_FLIP[attachedCharacterKey] || [1, 1, 1])[i];
-    P.l[i] = HOLD.torch.l[i] * fl * gear.wL; P.lf[i] = HOLD.torch.lf[i] * fl * gear.wL;
+    P.r[i] = base.r[i] * A.wR * (1 - swapS) + HOLD.reach.r[i] * swapS;
+    P.rf[i] = base.rf[i] * A.wR * (1 - swapS) + HOLD.reach.rf[i] * swapS;
+    const fl = (LEFT_FLIP[A.key || attachedCharacterKey] || [1, 1, 1])[i];
+    P.l[i] = HOLD.torch.l[i] * fl * A.wL; P.lf[i] = HOLD.torch.lf[i] * fl * A.wL;
   }
-  const w = gear.wR * (1 - swapS);
-  if (isGunLike(gear.shown)) P.r[0] += w * Math.max(-0.8, Math.min(0.8, G.pitch || 0)) * 0.9;            // the gun follows where the camera looks
-  const ku = (now - gear.kickAt) / 170; if (ku >= 0 && ku < 1) { P.r[0] += 0.4 * (1 - ku) * w; P.rf[0] -= 0.25 * (1 - ku) * w; } // recoil
-  const su = (now - gear.swingAt) / 300;
+  const w = A.wR * (1 - swapS);
+  if (isGunLike(A.shown)) P.r[0] += w * Math.max(-0.8, Math.min(0.8, F ? 0 : G.pitch || 0)) * 0.9;            // the gun follows where the camera looks
+  const ku = (now - A.kickAt) / 170; if (ku >= 0 && ku < 1) { P.r[0] += 0.4 * (1 - ku) * w; P.rf[0] -= 0.25 * (1 - ku) * w; } // recoil
+  const su = (now - A.swingAt) / 300;
   if (breaking) { // a heavy swing: the hammer rises over the shoulder, hangs for a breath, then comes down hard exactly when the stone is struck (impactSecs), and rebounds
-    const I = B.sealedCave.impactSecs, u = gear.dbgU != null ? gear.dbgU : (now - gear.breakAt) / 1000; // (dbgU: ?debug=1 freezes the swing at one moment)
+    const I = B.sealedCave.impactSecs, u = A.dbgU != null ? A.dbgU : (now - A.breakAt) / 1000; // (dbgU: ?debug=1 freezes the swing at one moment; an avatar repeats the swing with it)
     let a = 0; // 0 = carried (the head up), +0.8 = the hammer over the shoulder, -0.85 = driven down in front of the player, its head forward and low
     if (u >= 0 && u < I * 0.7) { const x = u / (I * 0.7); a = 0.8 * x * x * (3 - 2 * x); }
     else if (u >= I * 0.7 && u < I) { const x = (u - I * 0.7) / (I * 0.3); a = 0.8 - 1.65 * x * x; }
@@ -3956,7 +4014,13 @@ function holdPoseStep(dt) {
     const upK = Math.max(0, a) / 0.8, downK = Math.max(0, -a) / 0.85; // the whole body puts its weight into the blow: it leans back and turns the shoulders for the wind-up, then drops into the knees and throws its weight forward on the hit
     bd.lean = (-0.3 * upK + 0.55 * downK) * w; bd.twist = (0.4 * upK - 0.3 * downK) * w; bd.crouch = (0.1 * upK + 0.45 * downK) * w; bd.head = -0.4 * bd.lean;
   }
-  if (su >= 0 && su < 1 && gear.shown && !isGunLike(gear.shown) && !breaking) {                                         // melee: wind up, strike, recover
+  if (digging) { // dig, lift, dig: the blade is driven into the earth (a = -1), levered up and brought back (a = -0.45) while the body kneels low over it, rocking forward with every thrust
+    A.digPhase = (A.digPhase + dt / 1.05) % 1;
+    const u = A.digPhase, d = u < 0.3 ? jEase(u / 0.3) : 1 - jEase((u - 0.3) / 0.7), a = -0.45 - 0.55 * d, wd = Math.min(1, A.wB);
+    P.r[0] += -1.7 * a * wd; P.rf[0] += 0.15 * d * wd;
+    bd.crouch = (0.8 + 0.12 * d) * wd; bd.lean = (0.45 + 0.3 * d) * wd; bd.twist = 0.12 * (d - 0.5) * wd; bd.head = -0.4 * bd.lean;
+  } else A.digPhase = 0;
+  if (su >= 0 && su < 1 && A.shown && !isGunLike(A.shown) && !tool) {                                         // melee: wind up, strike, recover
     const a = su < 0.3 ? su / 0.3 : su < 0.55 ? 1 - ((su - 0.3) / 0.25) * 2.4 : -1.4 + ((su - 0.55) / 0.45) * 1.4;
     P.r[0] += a * 0.9 * w; P.rf[0] += a * 0.5 * w;
   }
@@ -4233,7 +4297,7 @@ const K = (s) => "<kbd>" + s + "</kbd>";
 const MODE_TIPS = { // short per-mode tips (max 2 lines each)
   easy: [
     "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk: it keeps you safe from storms.",
-    "<strong>2. Get a light.</strong> Dig up the torch or find the flashlight for the night.",
+    "<strong>2. Get a light.</strong> Take the torch from a hut (marked on the map) or find the flashlight for the night.",
     "<strong>3. Arm yourself.</strong> Craft a spear (" + K("V") + ") or find the flare gun to kill creatures and zombies. " + K("Q") + " reloads.",
     "<strong>4. Collect the parts.</strong> Find all 8 parts and the fuel. Check the map and compass.",
     "<strong>5. Watch the Warden.</strong> The 3rd part wakes it, so be ready first.",
@@ -5549,7 +5613,7 @@ function updateExploreHint() {
   if (!exHintShown) { exploreHintEl.style.display = "block"; exHintShown = true; }
 }
 
-const MARK = { friend: "#4cc9ff", body: "#ff4d4d", spray: "#ff6a5a", torch: "#ffb13d", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", fuel: "#ff3b2f", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
+const MARK = { friend: "#4cc9ff", body: "#ff4d4d", spray: "#ff6a5a", torch: "#ffb13d", spade: "#c9d2d9", zone: "#ffd27a", hut: "#d9b27a", hint: "rgba(255,226,150,0.8)", exit: "#ff9f43", shelter: "#8affa0", water: "#4bc3fa", part: "#ffe066", gun: "#ff9f43", fuel: "#ff3b2f", ammo: "#7dff6b", dig: "rgba(214,176,112,0.7)" };
 // Where the can of fuel (boat maps: the pitch) is: Easy = one supply hut, otherwise the Hidden cave (its entrance on the island). null once it is found.
 function fuelMark() {
   if (G.view && G.view.hasFuel) return null;
@@ -5579,6 +5643,8 @@ function drawIcon(ctx, kind, x, y, s) {
     ctx.moveTo(x - s, y + s); ctx.lineTo(x - s, y - s * 0.1); ctx.quadraticCurveTo(x - s, y - s * 1.25, x, y - s * 1.25); ctx.quadraticCurveTo(x + s, y - s * 1.25, x + s, y - s * 0.1); ctx.lineTo(x + s, y + s);
   } else if (kind === "spray") { // the blinding spray can lying in one of the huts: a round dot with a cap
     ctx.arc(x, y + s * 0.15, s * 0.7, 0, Math.PI * 2); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.rect(x - s * 0.25, y - s * 0.95, s * 0.5, s * 0.4);
+  } else if (kind === "spade") { // the spade lying on the ground (Hard): a blade with a short handle
+    ctx.moveTo(x - s * 0.2, y - s); ctx.lineTo(x + s * 0.2, y - s); ctx.lineTo(x + s * 0.2, y - s * 0.1); ctx.lineTo(x + s * 0.7, y - s * 0.1); ctx.lineTo(x + s * 0.7, y + s * 0.25); ctx.lineTo(x, y + s); ctx.lineTo(x - s * 0.7, y + s * 0.25); ctx.lineTo(x - s * 0.7, y - s * 0.1); ctx.lineTo(x - s * 0.2, y - s * 0.1);
   } else if (kind === "dig") { // faint ring: disturbed earth (shown once the player has a spade)
     ctx.arc(x, y, s * 0.7, 0, Math.PI * 2);
   } else if (kind === "torch") { // a flame: the buried torch (shown once the player has a spade)
@@ -5666,7 +5732,7 @@ function drawCompass() {
   if (gunPickup && !(v && v.hasGun)) icon("gun", gunPickup.pos.x, gunPickup.pos.z, false);
   for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && !(ab.inCave && !ab.markAt)) {
     icon(ab.mapKind || "ammo", ab.markAt ? ab.markAt.x : ab.pos.x, ab.markAt ? ab.markAt.z : ab.pos.z, false); // (markAt: a pickup inside a cave is shown at the mouth of that cave)
-    if (ab.mapKind === "torch") { const tx = compassX(bearingOf(ab.pos.x - px, ab.pos.z - pz), heading, false); if (tx !== null) { ctx.font = "bold 17px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = "#ffd9a0"; ctx.strokeText("Torch", tx + 14, 21); ctx.fillText("Torch", tx + 14, 21); ctx.textAlign = "center"; } }
+    if (ab.mapKind === "torch" || ab.mapKind === "spade") { const nm = ab.mapKind === "torch" ? "Torch" : "Spade", tx = compassX(bearingOf(ab.pos.x - px, ab.pos.z - pz), heading, false); if (tx !== null) { ctx.font = "bold 17px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.fillStyle = ab.mapKind === "torch" ? "#ffd9a0" : "#dfe6ec"; ctx.strokeText(nm, tx + 14, 21); ctx.fillText(nm, tx + 14, 21); ctx.textAlign = "center"; } }
   }
   if (boatSpot) { // big, glowing exit marker
     const ex = compassX(bearingOf(boatSpot.pos.x - px, boatSpot.pos.z - pz), heading, true);
@@ -5738,7 +5804,7 @@ function updateMinimap() {
     { const fm = fuelMark(); if (fm && !fm.hut) plot("fuel", fm.x, fm.z + 3, 5.5, true, isBoatMap() ? "Pitch" : "Fuel"); } // Medium / Hard: the Hidden cave entrance
     for (const h of hutsInfo()) { if (h.fuel && !(G.view && G.view.hasFuel)) plot("fuel", h.x, h.z, 5.5, true, isBoatMap() ? "Pitch" : "Fuel"); else if (Math.hypot(h.x - px, h.z - pz) < 40) plot("hut", h.x, h.z, 4.5, false); } // huts show up on the map only when you are close (the hut with the fuel can always, until the fuel is found)
     if (gunPickup && !(G.view && G.view.hasGun)) plot("gun", gunPickup.pos.x, gunPickup.pos.z, 6, true);
-    for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && !(ab.inCave && !ab.markAt)) plot(ab.mapKind || "ammo", ab.markAt ? ab.markAt.x : ab.pos.x, ab.markAt ? ab.markAt.z : ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind === "spray" ? 5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : ab.mapKind === "spray" ? "Spray" : undefined);
+    for (const ab of ammoBoxes) if (!ab.taken && !ab.hidden && !(ab.inCave && !ab.markAt)) plot(ab.mapKind || "ammo", ab.markAt ? ab.markAt.x : ab.pos.x, ab.markAt ? ab.markAt.z : ab.pos.z, ab.mapKind === "torch" ? 5.5 : ab.mapKind === "spray" || ab.mapKind === "spade" ? 5 : ab.mapKind ? 3.6 : 4.5, true, ab.mapKind === "torch" ? "Torch" : ab.mapKind === "spray" ? "Spray" : ab.mapKind === "spade" ? "Spade" : undefined);
     if (boatSpot) plot("exit", boatSpot.pos.x, boatSpot.pos.z, B.exit.minimapIconSize, true, B.zones.exitName);
   }
   { // danger radar: any creature inside B.radar.range is a pulsing red dot; nothing beyond it
@@ -5991,7 +6057,7 @@ function triggerEat() {
   if (G.view.food < EAT_NEED) { showHint("Need " + EAT_NEED + " food in reserve (" + G.view.food + "/" + EAT_NEED + ")"); sfxDenied(); return; }
   send({ type: "action", action: { type: "consume", resource: "food", nearFire: isNearAnyShelter() } });
   sfxEat();
-  G.actK = 4; G.actUntil = performance.now() + 1500;
+  G.actK = 4; G.actUntil = performance.now() + EAT_ANIM_MS;
   T.ate = true;
 }
 function triggerDrink() {
@@ -5999,7 +6065,7 @@ function triggerDrink() {
   if (G.view.water < DRINK_NEED) { showHint("Need " + DRINK_NEED + " water in reserve (" + G.view.water + "/" + DRINK_NEED + ")"); sfxDenied(); return; }
   send({ type: "action", action: { type: "consume", resource: "water", nearFire: isNearAnyShelter() } });
   sfxDrink();
-  G.actK = 4; G.actUntil = performance.now() + 1500;
+  G.actK = 4; G.actUntil = performance.now() + EAT_ANIM_MS;
   T.drank = true;
 }
 function triggerBuild() {
@@ -6972,7 +7038,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "q" && !e.repeat && started && !G.paused) reloadGun();
   if (e.key.toLowerCase() === "t" && T.active && !G.paused) endTutorial(true);
   if (e.key.toLowerCase() === "f" && G.view && ownedWeapons(G.view).length) { e.preventDefault(); triggerAttack(); }
-  if (e.key === " " && started && !e.repeat && !G.paused) { e.preventDefault(); G.jumpReq = true; } // Space = jump
+  if ((e.code === "Space" || e.key === " ") && started && !e.repeat && !G.paused) { e.preventDefault(); G.jumpReq = true; G.jumpReqAt = performance.now(); } // Space = jump (also while running with Shift held; e.code works with any keyboard layout / input method, e.key may not)
   if ((e.key === "Control" || e.key === "Alt") && !e.repeat && started) { e.preventDefault(); triggerDodge(); }
   if (e.key === "Escape" && G.mapOpen) { toggleBigMap(false); }
   else if (e.key === "Escape" && started && !G.escaping) { togglePauseMenu(); }
@@ -7036,7 +7102,7 @@ if (isTouch) {
   document.getElementById("btnParts").addEventListener("touchstart", (e) => { e.preventDefault(); G.partsOpen = !G.partsOpen; });
   partsPanel.addEventListener("click", (e) => { if (e.target.closest("[data-pclose]")) G.partsOpen = false; });
   partsPanel.addEventListener("touchstart", (e) => { if (e.target.closest("[data-pclose]")) { e.preventDefault(); G.partsOpen = false; } }, { passive: false }); // only the X closes it: a touch anywhere else is a scroll
-  document.getElementById("btnJump").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) G.jumpReq = true; });
+  document.getElementById("btnJump").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) { G.jumpReq = true; G.jumpReqAt = performance.now(); } });
   document.getElementById("btnDodge").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) triggerDodge(); });
   document.getElementById("btnFlash").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) toggleFlashlight(); });
   document.getElementById("btnTorch").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) toggleTorchStow(); });
@@ -7562,8 +7628,9 @@ function sendPos(now) {
   const hammer = !!G.hasBreaker && (now2 < gear.breakUntil || now2 < (G.hammerShowUntil || 0));
   const gb = v ? (v.hasGun ? 1 : 0) | (v.hasSpear ? 2 : 0) | (G.hasBane ? 4 : 0) | (G.hasTorch ? 8 : 0) | (G.hasFlashlight ? 16 : 0) | (v.hasShotgun ? 32 : 0) : 0, hb = hammer ? 4 : gear.shown === "gun" ? 1 : gear.shown === "spear" ? 2 : gear.shown === "bane" ? 3 : gear.shown === "shotgun" ? 5 : 0;
   syncGround(); if (pairOn()) { syncNodes(); syncPickups(); if (now2 - (G.nmAt || 0) > 4000) { G.nmAt = now2; sendEvt("nm", { n: G.myName || "" }); } } // (and our own name, now and then: the friend may have joined a moment ago)
-  const act = G.hasBreaker && now2 < gear.breakUntil ? 5 : now2 < (G.actUntil || 0) ? G.actK | 0 : G.carry && G.carry.carrier === G.you ? 6 : 0; // 6: carrying a fallen teammate // 5: really swinging the hammer at the stones (holding it is not a swing)
-  send({ type: "pos", act, g: gb, h: hb, t: G.hasTorch ? (G.torchStowed ? 1 : 2) : 0, f: G.flashOn ? 1 : 0, tp: jumped ? 1 : 0, x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +player.rotation.y.toFixed(3), sp: +Math.min(sp, 20).toFixed(2), a, ch: attachedCharacterKey || G.character || "castaway", c: G.inCave || "" });
+  const act = G.hasBreaker && now2 < gear.breakUntil ? 5 : G.digging ? 3 : now2 < (G.actUntil || 0) ? G.actK | 0 : G.carry && G.carry.carrier === G.you ? 6 : 0; // 6: carrying a fallen teammate // 5: really swinging the hammer at the stones (holding it is not a swing)
+  const jmp = G.jumpWind > 0 ? 1 : G.jumpY > 0 ? 2 : G.landT > 0 ? 3 : 0, jv = jmp === 1 ? G.jumpWind : jmp === 2 ? G.jumpAir || 0 : jmp === 3 ? G.landT : 0, onLadder = !!(G.climbPose && G.climbPose.amt > 0.5); // the friend's avatar jumps and climbs like I do: j 1 take-off / 2 in the air / 3 landing (jv: its clock), cl on a ladder
+  send({ type: "pos", act, j: jmp, jv: +jv.toFixed(2), cl: onLadder ? 1 : 0, g: gb, h: hb, t: G.hasTorch ? (G.torchStowed ? 1 : 2) : 0, f: G.flashOn ? 1 : 0, tp: jumped ? 1 : 0, x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +player.rotation.y.toFixed(3), sp: +Math.min(sp, 20).toFixed(2), a, ch: attachedCharacterKey || G.character || "castaway", c: G.inCave || "" });
 }
 setInterval(() => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(PING); }, 30000);
 
@@ -7936,7 +8003,7 @@ function animate() {
   if (!G.inCave || pairOn()) updateCreatures(dt); // nothing hunts you underground (yet); with a friend outside the creatures still hunt them
   updateWardenStory(dt); updateWarden(dt); // the Warden's signs / escape scene, then the Warden itself (it only waits outside a cave you are in)
   updateTorch(dt);
-  { const th = torchHeldObject(); if (th && G.hasBreaker && performance.now() < gear.breakUntil) th.visible = false; } // both hands are on the hammer: the torch is not in the left hand
+  { const th = torchHeldObject(); if (th && ((G.hasBreaker && performance.now() < gear.breakUntil) || performance.now() < gear.digUntil)) th.visible = false; } // both hands are on the hammer: the torch is not in the left hand
   updateSeaRoute(dt);
   if (player) updateNearPlants(player.position.x, player.position.z, !G.inCave); // real grass tufts and ferns around you (forest)
   updateCaves(dt);
@@ -8012,7 +8079,7 @@ if (DEBUG) {
     footsteps, audioDebug: () => actx && { state: actx.state, lp: worldLP && Math.round(worldLP.frequency.value), rev: revIn && +revIn.gain.value.toFixed(3), revTone: revLP && Math.round(revLP.frequency.value), wind: windGain && +windGain.gain.value.toFixed(3), crickets: cricketGain && +cricketGain.gain.value.toFixed(3), muffle: !!G.audioMuffle, prefs: audioPrefs, buses: { sfx: masterGain.gain.value, foot: footBus.gain.value, creat: creatureBus.gain.value, music: musicBus.gain.value, out: outGain.gain.value } },
     zombies: () => zombies.map((z) => ({ id: z.userData.id, kind: z.userData.kind, state: z.userData.state, hp: z.userData.health, yaw: z.rotation.y, x: +z.position.x.toFixed(2), z: +z.position.z.toFixed(2), home: [Math.round(z.userData.home.x), Math.round(z.userData.home.z)] })),
     killZombie: (id) => { const z = zombies.find((q) => q.userData.id === id); if (z) damageZombie(z, 99, player.position.x, player.position.z); return !!z; },
-    G, THREE, torch: () => { const t = torchDebug(); return t && { shovel: t.shovel && t.shovel.pos.toArray(), mound: t.mound && t.mound.pos.toArray(), torchItem: !!t.torchItem, dig: !!t.dig, hasShovel: !!G.hasShovel, hasTorch: !!G.hasTorch, spadeHint: !!t.shovel && !t.shovel.hidden && t.shovel.mapKind === "hint", moundMap: t.mound && !t.mound.hidden ? t.mound.mapKind : null, light: +t.light.toFixed(2), heldVisible: !!(torchHeldObject() && torchHeldObject().visible) }; },
+    G, THREE, torch: () => { const t = torchDebug(); return t && { shovel: t.shovel && t.shovel.pos.toArray(), mound: t.mound && t.mound.pos.toArray(), torchItem: !!t.torchItem, dig: !!t.dig, hasShovel: !!G.hasShovel, hasTorch: !!G.hasTorch, spadeHint: !!t.shovel && !t.shovel.hidden && t.shovel.mapKind === "spade", moundMap: t.mound && !t.mound.hidden ? t.mound.mapKind : null, light: +t.light.toFixed(2), heldVisible: !!(torchHeldObject() && torchHeldObject().visible) }; },
     zonesFound: () => ZN.found,
     clamp: (x0, z0, x1, z1) => { const p = { x: x1, z: z1 }; const blocked = cliffClamp(p, x0, z0); return { blocked, x: p.x, z: p.z, h: islandHeight(p.x, p.z) }; },
     height2: islandHeight,

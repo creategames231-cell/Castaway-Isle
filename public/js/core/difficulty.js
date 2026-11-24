@@ -182,5 +182,9 @@ export function codeFor(map, difficulty) {
 }
 const SINGLE_NOTE = { waterfall: "n-waterfall", tower: "n-tower", station: "n-station", riverbed: "n-riverbed", watchtower: "n-watchtower" };
 export const singleCodeNote = (code) => SINGLE_NOTE[code.location] || "n-waterfall";
+// The blinding spray only helps against the zombies in the caves: Easy has none (no caves / far fewer zombies), so no spray lies in a hut there. Medium and Hard get at least 2 puffs.
+export const sprayChargesFor = (difficulty) => (difficulty === "easy" ? 0 : Math.max(2, B.spray.charges));
+// The torch: on Hard it is buried (a note in a hut shows the spade, the spade shows the disturbed earth, dig there). On Easy and Medium none of that: the torch simply lies in one of the huts and is marked on the map.
+export const torchInHutFor = (difficulty) => difficulty === "easy" || difficulty === "medium";
 export function difficultyOf(state) { return state && isDifficulty(state.difficulty) ? state.difficulty : DEFAULT_DIFFICULTY; } // a run saved before the modes existed is Hard
 export function configOf(state) { return DIFFICULTY_CONFIG[difficultyOf(state)]; }

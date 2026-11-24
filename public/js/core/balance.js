@@ -256,7 +256,8 @@ export const BALANCE = {
     spadeHint: { range: 20, pulseHz: 1.4, glowMin: 0.12, glowMax: 0.4 }, // within this many metres the unfound spade shows as a faint "?" on the minimap / compass and its glow pulses
     dust: { color: 0x8a6a44, count: 10 },
     text: {
-      hint: "Nights are dark. A torch lies buried on this island \u2014 find a digging tool, then look for disturbed earth.",
+      hint: "Nights are dark. A torch lies buried on this island \u2014 take the spade (marked on your map), then dig where the torch shows.",
+      hutHint: "Nights are dark. A torch lies in one of the huts — it is marked on your map.", // Easy / Medium
       shovel: "You found a spade! A faint ring on the map marks freshly disturbed earth \u2014 dig there.",
       shovelLabel: "[E] Take the spade",
       noShovel: "The earth is freshly turned\u2026 you need something to dig with.",
@@ -446,7 +447,7 @@ export const BALANCE = {
     },
   },
   spray: {                   // the blinding spray: lies in ONE random hut (terrain.js placeHuts), is used with key R (client.js), blinds the zombies in front of you (src/logic.js keeps the count)
-    charges: 3,              // puffs in the can
+    charges: 2,              // puffs in the can (Medium and Hard; Easy has no spray, see sprayChargesFor in difficulty.js)
     range: 8, halfAngle: 42, // metres and degrees either side of where you face: a zombie inside this cone is hit
     blindSecs: 15,           // a blinded zombie cannot see you: it stumbles about and its bites miss, then it recovers
     cooldownSecs: 0.8,
