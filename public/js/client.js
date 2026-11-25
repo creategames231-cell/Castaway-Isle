@@ -514,12 +514,16 @@ function stopCarEngine() {
 
 let nearestThreatDist = Infinity, zombieNearDist = Infinity; // (zombieNearDist: the same, for the zombies alone: they have their own voices)
 const gltfLoader = new GLTFLoader();
+// Light models (index.html asks a slow phone, Settings > 3D Models switches): the big character / tree / pillar / creature files are swapped for their light copies in /models/lite (same shapes, smaller textures). Desktop: standard.
+const LIGHT_MODELS = (await (window.__modelsChoice || Promise.resolve("standard"))) === "light";
+const LITE_RE = /^\/models\/(castaway|castaway2|castaway-running|tree|pillar|creature)\.glb$/;
 // Game models (~45 MB) are queued until the menu characters are on screen (or 3s pass / New Game is opened),
 // so the first paint is never stuck behind them.
 const deferredGameLoads = [];
 let gameAssetsReleased = false;
 const _gltfLoad = gltfLoader.load.bind(gltfLoader);
 gltfLoader.load = (url, ...rest) => {
+  if (LIGHT_MODELS) url = url.replace(LITE_RE, "/models/lite/$1.glb");
   if (gameAssetsReleased || url.indexOf("/menu-") !== -1) return _gltfLoad(url, ...rest);
   deferredGameLoads.push(() => _gltfLoad(url, ...rest));
 };
@@ -553,7 +557,7 @@ function loadCharacterTemplate(name, path) {
       tpl.rest = snapshotRestPose(model); // untouched bind pose, used to retarget the male run cycle onto this rig
       model.traverse((o) => { if (!tpl.spine && /spine$/i.test(o.name)) tpl.spine = o; if (!tpl.head && /head$/i.test(o.name)) tpl.head = o; });
       if (gltf.animations && gltf.animations.length) buildLocomotion(tpl, gltf.animations[0]);
-      characterTemplates[name] = tpl;
+      characterTemplates[name] = tpl; window.__charsReady = true; // (index.html: the "loading slowly?" offer is not needed any more)
       addRunClips();
       } catch (err) { console.warn(name + " character could not be set up, trying again", err); charTrouble(name, path, err); }
     },
@@ -7415,6 +7419,11 @@ try { // is the browser drawing with the CPU? (hardware acceleration switched of
   }
 } catch { /* no renderer info: the frame-time watcher still lowers the graphics when needed */ }
 for (const lv of ["Low", "Medium", "High"]) document.getElementById("qual" + lv).addEventListener("click", () => polish.setQuality(lv.toLowerCase()));
+{ // Settings > 3D Models: Standard / Light (kept in localStorage, the page reloads so the other files are fetched)
+  const std = document.getElementById("modelsStd"), lite = document.getElementById("modelsLite");
+  std.classList.toggle("selected", !LIGHT_MODELS); lite.classList.toggle("selected", LIGHT_MODELS);
+  for (const [btn, want] of [[std, false], [lite, true]]) btn.addEventListener("click", () => { if (want === LIGHT_MODELS) return; try { localStorage.setItem("castaway.models", want ? "light" : "standard"); } catch { /* storage unavailable */ } location.reload(); });
+}
 
 const DEFAULT_LEVEL = 1; // the difficulty picker is gone: every game is played on Calm Shores' rules (change this number to retune: 1 calm, 2 restless, 3 storm)
 let selectedDifficulty = DEFAULT_DIFFICULTY; // Easy / Medium / Hard (Whispering Forest only): the host's pick, sent with the new game; the picker itself comes in phase 4

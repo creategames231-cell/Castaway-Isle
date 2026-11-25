@@ -875,7 +875,39 @@
         .howto-pick { align-self:stretch; }
       }
       @media (max-height:500px) { #screen-howto-pick { padding-bottom:calc(8px + env(safe-area-inset-bottom)); } .howto-card { padding:12px 10px; } .howto-card b { font-size:16px; } .howto-card span { font-size:12px; } }
-  
+      /* Mobile fit pass: keep every panel inside the visible phone viewport and make its content scrollable. */
+      @media (max-width: 820px), (max-height: 560px) and (pointer: coarse) {
+        html, body { width:100%; height:100%; min-height:0; }
+        #app { width:100%; height:100vh; height:100dvh; min-height:0; overflow:hidden; }
+        #overlay { padding:calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); }
+        .screen:not(.hidden) { box-sizing:border-box; width:min(640px, 100%); max-width:100%; max-height:calc(100vh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+        #screen-coop:not(.hidden), #screen-lobby:not(.hidden) { width:min(640px, 100%); max-height:calc(100vh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y:auto; }
+        #shop, #tips, #swap, #bigmap { padding:calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); }
+        #shop .shop-box, #tips .tips-box, #swap .shop-box { box-sizing:border-box; max-width:100%; max-height:calc(100vh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+        #bigmap .bm-box { box-sizing:border-box; max-width:100%; max-height:100%; overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+        #bigmapCanvas { max-width:100%; max-height:calc(100dvh - 190px); }
+        #pack { padding:calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); }
+        #pack .pk-box { max-width:100%; max-height:100%; }
+        #pack .pk-body, #pack .pk-left, #pack .pk-right { overscroll-behavior:contain; }
+        .touch #inventory #packBtn, .touch #inventory #shopBtn, .touch #inventory #tipsBtn { width:44px !important; height:44px !important; flex:none; }
+        .touch .touch-btn { min-width:44px; min-height:44px; }
+        .touch button, .touch [role="button"] { -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+      }
+      @media (max-width: 820px) and (orientation: portrait) {
+        #bigmap .bm-box { width:100%; max-height:100%; }
+        #bigmapCanvas { width:min(78vw, 54dvh); height:min(78vw, 54dvh); }
+        #bigmap .bm-side { width:auto; }
+        #screen-newgame .row { flex-wrap:wrap; }
+        #screen-newgame .row > button { min-width:min(140px, 42vw); min-height:44px; }
+        #screen-menu .menu-buttons { width:100%; }
+        #screen-menu .menu-btn { width:100%; max-width:100%; min-width:0; padding:0 12px; gap:8px; font-size:clamp(16px, 4.8vw, 19px); white-space:nowrap; justify-content:center; }
+        #screen-menu .menu-btn svg { width:21px; height:21px; flex:none; margin:0; }
+        #screen-menu .menu-btn.primary { width:100%; height:50px; padding:0 12px; font-size:clamp(19px, 5.4vw, 22px); }
+      }
+      @media (max-height: 500px) and (pointer: coarse) {
+        #overlay { align-items:flex-start; }
+        #screen-menu:not(.hidden), #screen-newgame:not(.hidden), #screen-instructions:not(.hidden), #screen-howto-pick:not(.hidden) { max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+      }
 
 
 </style>
@@ -1186,6 +1218,10 @@
           <div class="settings-row"><label>Graphics Quality</label>
             <div class="row"><button class="menu-btn" id="qualHigh">High</button><button class="menu-btn" id="qualMedium">Medium</button><button class="menu-btn" id="qualLow">Low</button></div>
           </div>
+          <div class="settings-row"><label>3D Models</label>
+            <div class="row"><button class="menu-btn" id="modelsStd">Standard</button><button class="menu-btn" id="modelsLite">Light</button></div>
+            <small style="display:block;margin-top:6px;opacity:.75">Light = much smaller files and faster loading on slow phones. The page reloads when you change it.</small>
+          </div>
           <div class="settings-row"><label>Tutorial Hints</label>
             <div class="row"><button class="menu-btn selected" id="tutOn">On</button><button class="menu-btn" id="tutOff">Off</button></div>
           </div>
@@ -1294,6 +1330,45 @@
       <div class="hud" id="help">WASD/Arrows move · Shift sprint · E interact · X pick up / put down a fallen friend · 1 eat · 2 drink · B build shelter/car · C sit · V craft spear · Click/F attack · Esc pause menu</div>
       <button class="hud" id="btnPauseMenu" style="pointer-events:auto; bottom:14px; left:14px; background:rgba(0,0,0,.45); border:1px solid rgba(255,255,255,.3); color:#f4f4f5; border-radius:8px; padding:8px 12px; font-size:12px; cursor:pointer;">☰ Menu</button>
     </div>
+    <script>
+      // Light 3D models for slow phones. The standard character / tree / creature files are ~45 MB (4096 px skins); the light ones (/models/lite, same shapes, smaller textures) are ~6 MB.
+      // Desktop and laptop: always standard, nothing is asked. A phone that looks weak (4 GB of memory or less, or 4 cores or fewer) is asked once, before anything is downloaded; every phone can
+      // also switch in Settings > 3D Models, or from the "loading slowly?" button below. The choice is kept in localStorage ("castaway.models"); client.js waits for it (window.__modelsChoice).
+      (function () {
+        var KEY = "castaway.models", saved = null;
+        try { saved = localStorage.getItem(KEY); } catch (e) { /* storage unavailable */ }
+        var phone = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
+        function save(v) { try { localStorage.setItem(KEY, v); } catch (e) { /* storage unavailable */ } }
+        function box(html) {
+          var d = document.createElement("div");
+          d.style.cssText = "position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(6,8,10,.88);padding:18px;font-family:system-ui,sans-serif;color:#f1ead8;text-align:center";
+          d.innerHTML = '<div style="max-width:420px;background:#14171c;border:2px solid #9a7430;border-radius:16px;padding:22px 20px">' + html + '</div>';
+          document.body.appendChild(d); return d;
+        }
+        function btn(label, primary) { return '<button style="display:block;width:100%;margin:10px 0 0;padding:13px;border-radius:10px;border:0;font-size:17px;font-weight:700;' + (primary ? 'background:#ffc437;color:#2a1604' : 'background:#2a2f38;color:#eadfc8') + '">' + label + '</button>'; }
+        window.__modelsChoice = new Promise(function (resolve) {
+          try {
+            if (saved === "light" || saved === "standard") { resolve(saved); return; }
+            var mem = navigator.deviceMemory || 0, cores = navigator.hardwareConcurrency || 0;
+            if (!(phone && ((mem && mem <= 4) || (cores && cores <= 4)))) { resolve("standard"); return; }
+            var d = box('<h2 style="margin:0 0 8px;font-size:22px">Slow phone?</h2><p style="margin:0;line-height:1.4;font-size:16px">Light models load much faster and use less memory. The game looks a little simpler. You can change this later in Settings &gt; 3D Models.</p>' + btn("Use Light models (recommended)", true) + btn("Keep Standard models", false));
+            var bs = d.querySelectorAll("button");
+            bs[0].onclick = function () { save("light"); d.remove(); resolve("light"); };
+            bs[1].onclick = function () { save("standard"); d.remove(); resolve("standard"); };
+          } catch (e) { resolve("standard"); }
+        });
+        window.__modelsChoice.then(function (c) { // a phone that is still waiting for its character after 15 s: offer the light models
+          if (!phone || c === "light") return;
+          setTimeout(function () {
+            if (window.__charsReady) return;
+            var d = box('<p style="margin:0;line-height:1.4;font-size:16px">Loading slowly? The light models are much smaller.</p>' + btn("Switch to Light models", true) + btn("Keep waiting", false));
+            var bs = d.querySelectorAll("button");
+            bs[0].onclick = function () { save("light"); location.reload(); };
+            bs[1].onclick = function () { d.remove(); };
+          }, 15000);
+        });
+      })();
+    </script>
     <script type="module" src="/js/client.js"></script>
   </body>
 </html>
