@@ -1800,7 +1800,7 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   resetTorch();
   resetHuts();
   resetZones();
-  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none"; G.shopOpen = false; if (shopEl) shopEl.style.display = "none"; G.tipsOpen = false; if (tipsEl) tipsEl.style.display = "none"; G.packOpen = false; if (packEl) packEl.style.display = "none"; G.lookout = null; G.climb = null; G.climbPose = null; G.rowPose = null; G.carried = {}; G.dropping = {}; closeSwap();
+  resetCaves(); G.inCave = null; G.hasFlashlight = false; G.flashOn = false; bigTerrain = null; G.mapOpen = false; if (bigEl) bigEl.style.display = "none"; G.shopOpen = false; if (shopEl) shopEl.style.display = "none"; G.tipsOpen = false; if (tipsEl) tipsEl.style.display = "none"; G.packOpen = false; if (packEl) packEl.style.display = "none"; G.lookout = null; G.climb = null; G.climbPose = null; G.rowPose = null; G.carried = {}; G.dropping = {}; closeSwap(); closeWheel(false);
   scars.length = 0;
   if (island) scene.remove(island);
   if (player) scene.remove(player);
@@ -1857,6 +1857,21 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
     fireLight.position.copy(pos).add(lantern ? lantern.position : new THREE.Vector3(0.15, 1.05, -0.25));
     scene.add(fireLight);
     campSpots.push({ id: i, pos, flag: flagMesh, tent: tentMesh, fire: fireLight });
+  }
+  { // one more shelter spot in the middle of the lumber camp (the server accepts spot ids up to 39)
+    const lc = ZN.active && ZN.spots && ZN.spots.lumber;
+    if (lc) {
+      const lx = -1.5, lz = -1, c = Math.cos(lc.yaw || 0), sn = Math.sin(lc.yaw || 0); // (a free patch between the log piles and the open shed, turned with the camp)
+      const x = lc.x + lx * c + lz * sn, z = lc.z - lx * sn + lz * c, h = islandHeight(x, z);
+      const pos = new THREE.Vector3(x, h, z);
+      const flagMesh = createTentFlag(); flagMesh.position.copy(pos); scene.add(shadowify(flagMesh));
+      const tentMesh = createTent(isRuins); tentMesh.position.copy(pos); tentMesh.visible = false; scene.add(shadowify(tentMesh));
+      const fireLight = new THREE.PointLight(0xffab54, 0, 6.5, 2);
+      const lantern = tentMesh.userData.lanternGroup;
+      fireLight.position.copy(pos).add(lantern ? lantern.position : new THREE.Vector3(0.15, 1.05, -0.25));
+      scene.add(fireLight);
+      campSpots.push({ id: B.map.shelterSpots, pos, flag: flagMesh, tent: tentMesh, fire: fireLight });
+    }
   }
 
   await stage("camps");
@@ -2403,7 +2418,7 @@ function stepTrapped(dt) { // caught in a spike trap: no walking, running, jumpi
   return { sprinting: false, resting: false, sitting: false };
 }
 function updateMovement(dt) {
-  if (G.keys["q"]) G.yaw += B.camera.keyTurnRate * dt; // keyboard look fallback
+  if (G.wheelOpen) { G.sprint = false; joystickVec.x = joystickVec.y = 0; } // the action wheel is open: no walking (keys were cleared when it opened)
   if (G.keys["r"]) G.yaw -= B.camera.keyTurnRate * dt;
   if (G.view && G.view.dead) return stepFallen(dt); // co-op: I have fallen (my teammate may carry me): no controls
   if (G.climb) return stepClimb(dt); // climbing the watchtower ladder (up or down)
@@ -4302,7 +4317,7 @@ const MODE_TIPS = { // short per-mode tips (max 2 lines each)
   easy: [
     "<strong>1. Wood, then shelter.</strong> Build a shelter (" + K("B") + ", 10 wood) before dusk: it keeps you safe from storms.",
     "<strong>2. Get a light.</strong> Take the torch from a hut (marked on the map) or find the flashlight for the night.",
-    "<strong>3. Arm yourself.</strong> Craft a spear (" + K("V") + ") or find the flare gun to kill creatures and zombies. " + K("Q") + " reloads.",
+    "<strong>3. Arm yourself.</strong> Craft a spear (" + K("V") + ") or find the flare gun to kill creatures and zombies. " + K("Z") + " reloads.",
     "<strong>4. Collect the parts.</strong> Find all 8 parts and the fuel. Check the map and compass.",
     "<strong>5. Watch the Warden.</strong> The 3rd part wakes it, so be ready first.",
     "<strong>6. Kill the Warden.</strong> Collect the <strong>Warden's Bane</strong> (lying at the foot of the radio tower). Only that blade hurts it."
@@ -4327,7 +4342,7 @@ const MODE_TIPS = { // short per-mode tips (max 2 lines each)
     "<strong>1. Shelter and light.</strong> Build a shelter (" + K("B") + ") to survive storms, and carry a torch or flashlight.",
     "<strong>2. Take the Heavy Rock Breaker.</strong> It lies in the <strong>quarry</strong>. It opens the Hidden cave and the Sealed cave.",
     "<strong>3. Find the cave note.</strong> The glowing note in the <strong>Hidden cave</strong> shows where all 8 parts are.",
-    "<strong>4. Arm yourself.</strong> Zombies come out when the cave opens. Collect a spear, flare gun or shotgun (" + K("Q") + " reloads) to kill them.",
+    "<strong>4. Arm yourself.</strong> Zombies come out when the cave opens. Collect a spear, flare gun or shotgun (" + K("Z") + " reloads) to kill them.",
     "<strong>5. Build the boat.</strong> Put all 8 parts on the hull and sail to the other land.",
     "<strong>6. Kill the Warden.</strong> Collect the <strong>Warden's Bane</strong> (in the Hidden cave). Only that blade hurts it."
   ],
@@ -4335,13 +4350,13 @@ const MODE_TIPS = { // short per-mode tips (max 2 lines each)
     "<strong>1. Shelter and light.</strong> Build a shelter (" + K("B") + ") to survive storms, and carry a torch or flashlight.",
     "<strong>2. Take the Heavy Rock Breaker.</strong> It lies in the <strong>quarry</strong>. It opens the Hidden cave and the Sealed cave.",
     "<strong>3. Find both cave notes.</strong> <strong>Hidden cave</strong> = 4 parts, <strong>Sealed cave</strong> = the other 4.",
-    "<strong>4. Prepare for the caves.</strong> Flares, blinding spray, a medkit and a weapon that kills zombies (" + K("Q") + " reloads).",
+    "<strong>4. Prepare for the caves.</strong> Flares, blinding spray, a medkit and a weapon that kills zombies (" + K("Z") + " reloads).",
     "<strong>5. Watch the Warden.</strong> The 3rd part wakes it. Only the hidden Bane kills it.",
     "<strong>6. Kill the Warden.</strong> Collect the <strong>Warden's Bane</strong> (in the Hidden cave). Only that blade hurts it."
   ],
   ruins: [
     "<strong>1. Shelter and light.</strong> Build a shelter (" + K("B") + ") to survive storms, and carry a torch or flashlight.",
-    "<strong>2. Arm yourself.</strong> Collect a spear, flare gun or shotgun to kill creatures and zombies. " + K("Q") + " reloads.",
+    "<strong>2. Arm yourself.</strong> Collect a spear, flare gun or shotgun to kill creatures and zombies. " + K("Z") + " reloads.",
     "<strong>3. Read the notes.</strong> Quarry, Riverbed, Watchtower and Library notes show where parts are.",
     "<strong>4. Open the Hidden cave.</strong> Take the Heavy Rock Breaker from the <strong>quarry</strong>. Its note has the last code number.",
     "<strong>5. Build the boat.</strong> Put all 8 parts on the hull and sail to the other land.",
@@ -4360,7 +4375,8 @@ function toggleTips(force) {
     if (document.exitPointerLock) document.exitPointerLock();
     const co = "<strong>Co-op:</strong> One of you guards, the other collects parts. If a teammate falls, press " + K("E") + " on them to carry them. <strong>If your friend died, you have to carry his or her body to the vehicle: without the body you can't escape.</strong> And if both of you are alive, the vehicle waits until your friend sits beside you: nobody escapes alone.";
     const mode = G.map === "ruins" ? (G.difficulty === "medium" ? "ruinsMedium" : G.difficulty === "hard" ? "ruinsHard" : "ruins") : (G.difficulty === "hard" ? "hard" : G.difficulty === "medium" ? "medium" : "easy");
-    const listHtml = MODE_TIPS[mode].map((t) => "<li>" + t + "</li>").join("") + (pairOn() ? "<li>" + co + "</li>" : "");
+    const wheelTip = "<strong>Press " + K("Q") + " for the action wheel.</strong> Eat food, drink water, use a medkit, switch / holster / reload weapons, flashlight, torch, blinding spray, craft a spear, build a shelter or the vehicle, open the backpack. Move with the arrow keys and press " + K("Enter") + " (or click).";
+    const listHtml = "<li>" + wheelTip + "</li>" + MODE_TIPS[mode].map((t) => "<li>" + t + "</li>").join("") + (pairOn() ? "<li>" + co + "</li>" : "");
     tipsEl.innerHTML = '<div class="tips-box"><h3>\u{1F4A1} Winning strategies</h3><ul>' + listHtml + '</ul><button data-close="1">Close</button></div>';
   }
 }
@@ -4375,8 +4391,8 @@ let packSig = "", packSel = "", packActs = {}; // packSel: the row or card you t
 const PACK_ITEMS = [ // supplies: count from the game state, limit from the backpack level
   { id: "food", res: "food", key: "food", icon: "\u{1F34E}", name: "Food", desc: "Wild fruit and rations. Eating restores hunger.", use: { label: "Eat", hint: "[1]", fn: () => triggerEat() } },
   { id: "water", res: "water", key: "water", icon: "\u{1F4A7}", name: "Water", desc: "Fresh water. Drinking restores thirst.", use: { label: "Drink", hint: "[2]", fn: () => triggerDrink() } },
-  { id: "medkit", res: "medicine", key: "medkits", icon: "\u{1FA79}", name: "Medkit", desc: "Heals you when you are hurt.", use: { label: "Use", hint: "[G]", fn: () => useMedkit() } },
-  { id: "wood", res: "wood", key: "wood", icon: "\u{1FAB5}", name: "Wood", desc: "Needed for shelters and for crafting a spear.", use: { label: "Craft spear", hint: "[V]", fn: () => triggerCraftSpear() } },
+  { id: "medkit", res: "medicine", key: "medkits", icon: "\u{1FA79}", name: "Medkit", desc: "Heals you when you are hurt.", use: { label: "Use", hint: "", fn: () => useMedkit() } },
+  { id: "wood", res: "wood", key: "wood", icon: "\u{1FAB5}", name: "Wood", desc: "Needed for shelters and for crafting a spear.", use: { label: "Craft spear", hint: "", fn: () => triggerCraftSpear() } },
   { id: "stone", res: "stone", key: "stone", icon: "\u{1FAA8}", name: "Stone", desc: "Rough stone gathered on the island." },
   { id: "ammo", res: null, key: "ammo", icon: "\u{1F525}", name: "Flares", desc: "Rounds for the flare gun." },
   { id: "shells", res: null, key: "shells", icon: "\u{1F4A5}", name: "Shells", desc: "Shells for the shotgun. The shop sells more." },
@@ -4390,8 +4406,8 @@ const PACK_ACTIONS = [ // phones only: they replace the build / sit / craft / pa
 function packGear(v) { // single items you carry (not counted): weapons first, then lights and tools. tag = a small badge, use = the button on its card
   const out = [], wpn = activeWeapon(v), eq = (k) => wpn === k && !G.holstered;
   const weapon = (id, icon, name, desc) => out.push({ id, icon, name, desc, tag: eq(id) ? "Equipped" : "", use: eq(id) ? { label: "Put away", hint: "[H]", fn: () => toggleHolster() } : { label: "Equip", hint: "", fn: () => { G.weapon = id; G.holstered = false; } } });
-  if (v.hasGun) weapon("gun", "\u{1F52B}", "Flare gun", "Fires a flare. Loaded: " + (v.mag || 0) + ", reserve: " + (v.ammo || 0) + ". [Q] reloads.");
-  if (v.hasShotgun) weapon("shotgun", "\u{1F4A5}", "Shotgun", "Hits every zombie in front of you. Loaded: " + (v.magS || 0) + ", reserve: " + (v.shells || 0) + ". [Q] reloads.");
+  if (v.hasGun) weapon("gun", "\u{1F52B}", "Flare gun", "Fires a flare. Loaded: " + (v.mag || 0) + ", reserve: " + (v.ammo || 0) + ". [Z] reloads.");
+  if (v.hasShotgun) weapon("shotgun", "\u{1F4A5}", "Shotgun", "Hits every zombie in front of you. Loaded: " + (v.magS || 0) + ", reserve: " + (v.shells || 0) + ". [Z] reloads.");
   if (v.hasSpear) weapon("spear", "\u{1F531}", "Spear", "A crafted melee weapon.");
   if (v.hasBane) weapon("bane", "⚔️", "Warden's Bane", "A weapon made to fight the Warden.");
   if (v.hasTorch) out.push({ id: "torch", icon: "\u{1F526}", name: "Torch", desc: "A light. You can carry a torch or a flashlight, not both.", tag: G.torchStowed ? "" : "In hand", use: { label: G.torchStowed ? "Take out" : "Put away", hint: "[J]", fn: () => toggleTorchStow() } });
@@ -4406,6 +4422,7 @@ function packTotals(v) { // what the header shows: everything counted against th
   for (const it of PACK_ITEMS) { if (!it.res) continue; used += Math.max(0, Math.floor(Number(v[it.key]) || 0)); const c = capacityOf(v, it.res); if (c === Infinity) inf = true; else cap += c; }
   return { used, cap, inf };
 }
+const posNow = () => (player ? { x: +player.position.x.toFixed(2), y: +(player.position.y - (G.jumpY || 0)).toFixed(2), z: +player.position.z.toFixed(2), c: G.inCave || "" } : {}); // where I stand (a one-player game sends no positions, so drops / pickups carry it)
 const SHARE_IDS = ["food", "water", "medkit", "wood", "ammo", "shells"]; // what can be handed to the friend (the weapons are in packGear)
 function friendNear() { // co-op: the friend is alive and close enough to hand things over (the server allows a little more)
   if (!pairOn() || !player || !G.partner || G.partner.dead || (G.view && G.view.dead)) return false;
@@ -4419,7 +4436,7 @@ function renderPack(v, force) {
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const near = friendNear();
   const giveHtml = (item, n, weapon) => { // co-op: put it on the ground where you stand, for anybody (the friend) to pick up; how many: the − / + buttons
-    if (!pairOn() || !item || n <= 0) return "";
+    if (!item || n <= 0 || (!pairOn() && !weapon)) return ""; // one player can only put down weapons / lights, not supplies
     const q = weapon ? 1 : Math.max(1, Math.min(n, G.giveQty && G.giveQty[item] || 1));
     const step = weapon ? "" : '<div class="pk-step"><button type="button" class="pk-sb" data-gstep="' + item + ':-1" aria-label="Less">−</button><b>' + q + '</b><button type="button" class="pk-sb" data-gstep="' + item + ':1" aria-label="More">+</button><button type="button" class="pk-sb pk-max" data-gstep="' + item + ':max">Max</button></div>';
     const what = weapon ? "" : " " + q;
@@ -4437,7 +4454,7 @@ function renderPack(v, force) {
   const gear = packGear(v);
   const cards = gear.length ? gear.map((g) => {
     const id = "g:" + g.id, sel = packSel === id;
-    return '<div class="pk-item pk-gearitem' + (sel ? " sel" : "") + (g.tag === "Equipped" || g.tag === "In hand" || g.tag === "On" ? " eq" : "") + '"><button type="button" class="pk-row" data-sel="' + id + '"><span class="pk-tile">' + g.icon + '</span><span class="pk-meta"><span class="pk-nm">' + esc(g.name) + '</span>' + (g.tag ? '<span class="pk-tag">' + esc(g.tag) + "</span>" : "") + "</span></button>" + (sel ? detail(id, g.desc, g.use, giveHtml(["gun", "spear", "shotgun", "torch", "flashlight"].includes(g.id) ? g.id : "", 1, true)) : "") + "</div>";
+    return '<div class="pk-item pk-gearitem' + (sel ? " sel" : "") + (g.tag === "Equipped" || g.tag === "In hand" || g.tag === "On" ? " eq" : "") + '"><button type="button" class="pk-row" data-sel="' + id + '"><span class="pk-tile">' + g.icon + '</span><span class="pk-meta"><span class="pk-nm">' + esc(g.name) + '</span>' + (g.tag ? '<span class="pk-tag">' + esc(g.tag) + "</span>" : "") + "</span></button>" + (sel ? detail(id, g.desc, g.use, ["gun", "spear", "shotgun", "torch", "flashlight"].includes(g.id) ? giveHtml(g.id, 1, true) : (!pairOn() && CARRY_DEFS[g.id] ? '<div class="pk-btns"><button type="button" class="pk-btn" data-dropcarry="' + g.id + '">Drop</button></div>' : "")) : "") + "</div>";
   }).join("") : '<div class="pk-none">Nothing equipped yet. Find a weapon or a light.</div>';
   const actions = isTouch ? '<div class="pk-footbar">' + PACK_ACTIONS.map((a) => '<button type="button" class="pk-act" data-act="' + a.id + '"><span>' + a.icon + "</span>" + a.name + "</button>").join("") + "</div>" : ""; // phones: the less used actions sit in a bar at the bottom, always in reach, not on the game screen
   packEl.innerHTML = '<div class="pk-box"><div class="pk-head"><h3>BACKPACK</h3><span class="pk-level">' + (nextLevelOf(v) === null ? "Unlimited Backpack" : "Survival Pack") + '</span><span class="pk-cap"><b>' + t.used + "</b> / " + (t.inf ? "&infin;" : t.cap) + '</span><button type="button" class="pk-x" data-close="1" aria-label="Close">✕</button></div>' +
@@ -4459,7 +4476,8 @@ packEl.addEventListener("click", (e) => {
     const [item, how] = b.dataset.gstep.split(":"), v = G.view, key = item === "medkit" ? "medkits" : item, have = Math.max(1, Math.floor(Number(v && v[key]) || 1)), cur = (G.giveQty && G.giveQty[item]) || 1;
     (G.giveQty || (G.giveQty = {}))[item] = how === "max" ? have : Math.max(1, Math.min(have, cur + +how)); renderPack(v, true); return;
   }
-  if (b.dataset.dropitem) { const [item, q] = b.dataset.dropitem.split(":"); G.lastShareAt = performance.now(); send({ type: "action", action: { type: "drop_item", item, qty: +q } }); playTone({ freq: 360, type: "triangle", duration: 0.12, gain: 0.2, slideTo: 220 }); return; }
+  if (b.dataset.dropcarry) { dropCarried(b.dataset.dropcarry); packSel = ""; renderPack(G.view, true); return; } // one player: the weapon / light goes on the ground next to you
+  if (b.dataset.dropitem) { const [item, q] = b.dataset.dropitem.split(":"); G.lastShareAt = performance.now(); send({ type: "action", action: { type: "drop_item", item, qty: +q, ...posNow() } }); playTone({ freq: 360, type: "triangle", duration: 0.12, gain: 0.2, slideTo: 220 }); return; }
   if (b.dataset.give) { const [item, q] = b.dataset.give.split(":"); if (!friendNear()) { showHint("Stand next to your friend first"); sfxDenied(); return; } send({ type: "action", action: { type: "give_item", item, qty: +q } }); sfxPickup(); return; }
   if (b.dataset.use !== undefined) { const fn = packActs[b.dataset.use]; if (fn) fn(); renderPack(G.view, true); } // the Use button; the counts redraw from the server view as they change
 });
@@ -4530,6 +4548,7 @@ function syncGear() {
   if (!G.hasTorch) G.torchStowed = false;
 }
 function updateBackpackHud(v) {
+  if (G.wheelOpen) wheelTick(v);
   if (G.swapOpen && (v.gameOver || G.paused || G.escaping)) closeSwap();
   if (G.tipsOpen && (v.gameOver || G.paused || G.escaping)) toggleTips(false);
   if (G.shopOpen && (v.gameOver || G.paused || G.escaping)) toggleShop(false); // never leave the shop on top of the end screen / pause menu
@@ -4543,6 +4562,114 @@ function updateBackpackHud(v) {
     el.parentElement.classList.toggle("full", n >= cap);
   }
 }
+
+// ── Action wheel: key Q (or the 🧭 button on a phone) ──────────────────────────────────────────────────────────
+// A ring of the everyday actions for new players. It only CALLS the functions the keys already call (triggerEat, useMedkit, ...), so no rules, no
+// server messages and no multiplayer state are new. While it is open the game keys are swallowed and walking stops (like the backpack); the world
+// itself keeps running, so a friend's game is never frozen. Slices that cannot be used right now stay in place but are greyed out.
+var wheelEl = document.createElement("div"); // var: the world reset may run before this line
+wheelEl.id = "wheel";
+document.getElementById("app").appendChild(wheelEl);
+const wheel = { page: "main", hover: -1, msg: "", cave: null, built: "", labels: [] };
+function wheelRelock() { if (!isTouch && started && !G.paused && !G.packOpen && !G.swapOpen && !G.shopOpen) lockPointer(); }
+function wheelItems(v) {
+  const o = ownedWeapons(v), CT = B.caves.text, ST = B.spray.text;
+  if (wheel.page === "weapons") {
+    const aw = activeWeapon(v);
+    return [
+      { icon: "\u{1F501}", label: "Switch", tip: "Next weapon", key: "X", ok: o.length > 1, why: "You need two weapons to switch.", run: switchWeapon },
+      { icon: "✋", label: G.holstered ? "Draw" : "Holster", tip: G.holstered ? "Take the weapon out" : "Put the weapon away", key: "H", ok: o.length > 0, why: "You have no weapon yet.", run: toggleHolster },
+      { icon: "\u{1F504}", label: "Reload", tip: "Reload the gun in your hand", key: "Z", ok: aw === "gun" || aw === "shotgun", why: "Take the flare gun or the shotgun in your hand to reload.", run: reloadGun },
+      { icon: "◀", label: "Back", tip: "Back to the wheel", key: "", ok: true, page: "main" },
+    ];
+  }
+  const wood = pooledWood(v), food = v.food || 0, water = v.water || 0, meds = v.medkits || 0, sprays = v.sprays || 0;
+  const camp = !!G.nearCampSpot, boat = !camp && !!G.nearBoatSpot;
+  let buildOk = false, buildWhy = "Go to a shelter spot to build one.";
+  if (camp) { buildOk = wood >= SHELTER_WOOD; buildWhy = "Need " + SHELTER_WOOD + " wood to build a shelter (" + wood + "/" + SHELTER_WOOD + ")."; }
+  else if (boat) { const found = v.artifactsFound || 0, total = v.artifactsTotal || 5; buildOk = !v.boatBuilt && found >= total && !!v.hasFuel; buildWhy = v.boatBuilt ? "It is already built." : found < total ? vehicleText("needParts") + " (" + found + "/" + total + ")." : vehicleText("needFuel"); }
+  return [
+    { icon: "\u{1F34E}", label: "Food", tip: "Eat (" + food + " in reserve)", key: "", ok: food >= EAT_NEED, why: "Need " + EAT_NEED + " food in reserve (" + food + "/" + EAT_NEED + ").", run: triggerEat },
+    { icon: "\u{1F4A7}", label: "Water", tip: "Drink (" + water + " in reserve)", key: "", ok: water >= DRINK_NEED, why: "Need " + DRINK_NEED + " water in reserve (" + water + "/" + DRINK_NEED + ").", run: triggerDrink },
+    { icon: "\u{1FA79}", label: "Medkit", tip: "Heal (" + meds + " left)", key: "", ok: meds > 0 && v.health < 100, why: meds > 0 ? CT.medkitFull : CT.medkitNone, run: useMedkit },
+    { icon: "\u{1F52B}", label: "Weapons", tip: "Switch, holster, reload", key: "", ok: o.length > 0, why: "You have no weapon yet. Craft a spear first.", page: "weapons" },
+    { icon: "\u{1F526}", label: "Flashlight", tip: G.flashOn ? "Turn it off" : "Turn it on", key: B.caves.flash.key.toUpperCase(), ok: !!G.hasFlashlight, why: CT.noFlash, run: toggleFlashlight },
+    { icon: "\u{1F525}", label: "Torch", tip: G.torchStowed ? "Take the torch out" : "Put the torch away", key: "J", ok: !!G.hasTorch, why: "You have not found a torch yet.", run: toggleTorchStow },
+    { icon: "\u{1F9F4}", label: "Spray", tip: "Blind zombies in front (" + sprays + " left)", key: B.spray.key.toUpperCase(), ok: !!v.sprayTaken && sprays > 0, why: !v.sprayTaken ? ST.noneYet : ST.none, run: useSpray },
+    { icon: "\u{1F528}", label: "Craft Spear", tip: "Craft a spear (15 wood)", key: "", ok: !v.hasSpear && (v.wood || 0) >= 15, why: v.hasSpear ? "You already have a spear." : "Need 15 wood to craft a spear (" + (v.wood || 0) + "/15).", run: triggerCraftSpear },
+    { icon: "\u{1F3D5}", label: boat ? "Build Vehicle" : "Build Shelter", tip: boat ? "Build the escape vehicle" : "Build a shelter here", key: "B", ok: buildOk, why: buildWhy, run: triggerBuild },
+    { icon: "\u{1F392}", label: "Backpack", tip: "Open your backpack", key: "I", ok: true, run: () => togglePack(true) },
+  ];
+}
+function wheelBuild() { // draws the ring for the current page (once; wheelRefresh only flips classes / texts, so a click is never lost to a redraw)
+  const items = wheelItems(G.view), n = items.length, R = 190, r = 76, gap = 2.6, step = 360 / n;
+  const pt = (rad, deg) => { const a = deg * Math.PI / 180; return (rad * Math.cos(a)).toFixed(2) + " " + (rad * Math.sin(a)).toFixed(2); };
+  let s = "";
+  items.forEach((it, i) => {
+    const a0 = -90 - step / 2 + i * step + gap / 2, a1 = a0 + step - gap, mid = (a0 + a1) / 2 * Math.PI / 180, mr = (R + r) / 2 + 2, cx = (mr * Math.cos(mid)).toFixed(1), cy = (mr * Math.sin(mid)).toFixed(1), big = step - gap > 180 ? 1 : 0;
+    s += '<g class="wh-s" data-i="' + i + '"><path d="M' + pt(R, a0) + " A" + R + " " + R + " 0 " + big + " 1 " + pt(R, a1) + " L" + pt(r, a1) + " A" + r + " " + r + " 0 " + big + " 0 " + pt(r, a0) + ' Z"/>' +
+      '<text class="wh-ic" x="' + cx + '" y="' + (+cy - 6) + '"></text><text class="wh-lb" x="' + cx + '" y="' + (+cy + 14) + '"></text></g>';
+  });
+  wheelEl.innerHTML = '<button type="button" class="wh-x" aria-label="Close">✕</button><div class="wh-box"><svg viewBox="-205 -205 410 410" xmlns="http://www.w3.org/2000/svg"><circle class="wh-ring" r="199"/>' + s + '<circle class="wh-hubc" r="68"/></svg><div class="wh-hub"><b></b><span></span></div></div>';
+  wheel.built = wheel.page; wheel.labels = [];
+  wheelEl.querySelectorAll(".wh-ic").forEach((el, i) => { el.textContent = items[i].icon; });
+  wheelRefresh(G.view);
+}
+function wheelRefresh(v) {
+  if (!v) return;
+  const items = wheelItems(v), groups = wheelEl.querySelectorAll(".wh-s");
+  if (groups.length !== items.length || wheel.built !== wheel.page) { wheelBuild(); return; }
+  groups.forEach((g, i) => {
+    const it = items[i];
+    g.classList.toggle("dis", !it.ok);
+    g.classList.toggle("hov", i === wheel.hover);
+    if (wheel.labels[i] !== it.label) { // "Build Shelter" is two lines
+      wheel.labels[i] = it.label; const lb = g.querySelector(".wh-lb"), w = it.label.split(" ");
+      lb.innerHTML = w.length > 1 ? "<tspan x=\"" + lb.getAttribute("x") + "\">" + w[0] + "</tspan><tspan x=\"" + lb.getAttribute("x") + "\" dy=\"13\">" + w.slice(1).join(" ") + "</tspan>" : w[0];
+    }
+  });
+  const hubB = wheelEl.querySelector(".wh-hub b"), hubS = wheelEl.querySelector(".wh-hub span"), hv = items[wheel.hover];
+  let t, sub, bad = false;
+  if (hv) { t = hv.label; sub = hv.ok ? hv.tip + (hv.key ? "  [" + hv.key + "]" : "") : hv.why; bad = !hv.ok; }
+  else if (wheel.msg) { t = "Not now"; sub = wheel.msg; bad = true; }
+  else { t = wheel.page === "weapons" ? "Weapons" : "Action wheel"; sub = isTouch ? "Tap an action" : "Pick an action · [Q] or [Esc] closes"; }
+  if (hubB.textContent !== t) hubB.textContent = t;
+  if (hubS.textContent !== sub) hubS.textContent = sub;
+  hubS.classList.toggle("bad", bad);
+}
+function wheelPick(i) {
+  const it = wheelItems(G.view)[i]; if (!it) return;
+  if (!it.ok) { wheel.msg = it.why; wheel.hover = i; wheelRefresh(G.view); sfxDenied(); return; }
+  if (it.page) { wheel.page = it.page; wheel.hover = -1; wheel.msg = ""; wheelBuild(); return; }
+  closeWheel(false); it.run(); wheelRelock(); // (the backpack / swap panel that an action opens releases the mouse itself: wheelRelock skips then)
+}
+function openWheel() {
+  const v = G.view;
+  if (!v || !player || !started || G.paused || G.escaping || G.menuMode || v.gameOver || v.win || v.dead || G.spectator || G.wheelOpen || G.codeOpen || G.shopOpen || G.swapOpen || G.packOpen || G.tipsOpen) return;
+  if (G.mapOpen) toggleBigMap(false);
+  G.wheelOpen = true; G.keys = {}; G.sprint = false; joystickVec.x = joystickVec.y = 0;
+  wheel.page = "main"; wheel.hover = -1; wheel.msg = ""; wheel.cave = G.inCave || null;
+  wheelBuild(); wheelEl.style.display = "flex";
+  if (document.exitPointerLock) document.exitPointerLock(); // the cursor comes back
+}
+function closeWheel(relock) {
+  if (!G.wheelOpen) return;
+  G.wheelOpen = false; G.wheelClosedAt = performance.now(); wheelEl.style.display = "none";
+  if (relock) wheelRelock();
+}
+function wheelTick(v) { // every frame while open: shut it when something else takes over (death, end screen, pause, a cave door, the car or boat) and keep the slices up to date
+  const cave = (G.inCave || null) !== wheel.cave;
+  if (!started || G.paused || G.escaping || G.menuMode || v.gameOver || v.win || v.dead || G.spectator || G.packOpen || G.shopOpen || G.swapOpen || G.tipsOpen || G.mapOpen || G.codeOpen || cave) { closeWheel(cave); return; }
+  wheelRefresh(v);
+}
+wheelEl.addEventListener("pointerover", (e) => { const s = e.target.closest(".wh-s"), i = s ? +s.dataset.i : -1; if (i !== wheel.hover) { wheel.hover = i; wheel.msg = ""; wheelRefresh(G.view); } });
+wheelEl.addEventListener("pointerleave", () => { if (wheel.hover !== -1) { wheel.hover = -1; wheelRefresh(G.view); } });
+wheelEl.addEventListener("click", (e) => { // (the overlay covers the game, so a click here can never reach the attack handler)
+  e.stopPropagation();
+  const s = e.target.closest(".wh-s"); if (s) { wheelPick(+s.dataset.i); return; }
+  closeWheel(true); // the hub, the X or the dark background
+});
+wheelEl.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // ── Run stats, day summary card, end screen, best run ──────────────────────
 // All client-side bookkeeping (the authoritative game rules in src/logic.js are untouched).
@@ -4893,9 +5020,9 @@ function updateKnockbacks(dt) {
 const MELEE_RANGE = 3.2;
 const raycaster = new THREE.Raycaster();
 let lastShotAt = 0;
-// Reload [Q]: the client only ASKS (action "reload") and shows what the server says: v.mag / v.magS = loaded, v.ammo / v.shells = reserve, v.reloading = busy. The server moves the rounds
+// Reload [Z]: the client only ASKS (action "reload") and shows what the server says: v.mag / v.magS = loaded, v.ammo / v.shells = reserve, v.reloading = busy. The server moves the rounds
 // after B.weaponMag.reloadMs and answers with the new counts; nothing is counted here.
-let reloadPendingUntil = 0; // (a moment right after pressing Q, until the server's state says "reloading")
+let reloadPendingUntil = 0; // (a moment right after pressing Z, until the server's state says "reloading")
 function isReloading() { return !!(G.view && G.view.reloading) || performance.now() < reloadPendingUntil; }
 function sfxReload() { // click... clack ... click
   playNoiseBurst({ duration: 0.05, filterType: "bandpass", freq: 1800, q: 2, gain: 0.4 }); playTone({ freq: 320, type: "square", duration: 0.05, gain: 0.14, slideTo: 200 });
@@ -4920,7 +5047,7 @@ function fireGun() {
   if (now - lastShotAt < 600) return;
   if (isReloading()) { showHint("Reloading..."); return; }
   if (G.view && G.view.mag === undefined) { showHint(SERVER_OLD); return; }
-  if (!G.view || !(G.view.mag > 0)) { sfxEmptyGun(); showHint(G.view && G.view.ammo > 0 ? "Press Q to reload" : "Out of ammo — find more!"); G.wpnHintUntil = 0; return; }
+  if (!G.view || !(G.view.mag > 0)) { sfxEmptyGun(); showHint(G.view && G.view.ammo > 0 ? "Press Z to reload" : "Out of ammo — find more!"); G.wpnHintUntil = 0; return; }
   lastShotAt = now;
   sfxGunFire();
   kickWeapon();
@@ -4977,7 +5104,7 @@ function fireShotgun() {
   const now = performance.now(), S = B.shotgun;
   if (now - lastShotgunAt < S.cooldownSecs * 1000) return;
   if (isReloading()) { showHint("Reloading..."); return; }
-  if (!G.view || !(G.view.magS > 0)) { sfxEmptyGun(); showHint(G.view && G.view.shells > 0 ? "Press Q to reload" : "Out of shells — buy more in the shop [U]"); return; }
+  if (!G.view || !(G.view.magS > 0)) { sfxEmptyGun(); showHint(G.view && G.view.shells > 0 ? "Press Z to reload" : "Out of shells — buy more in the shop [U]"); return; }
   lastShotgunAt = now;
   sfxGunFire(); sfxGunFire(); kickWeapon(); // (two layers of the gun sound: it is louder than the flare gun)
   send({ type: "action", action: { type: "fire_shotgun" } });
@@ -5414,7 +5541,7 @@ function updateWeaponPanel(v) {
     text = aw === "spear" && owned.length === 1 ? "🗡 Spear (unlimited)" : lab(aw);
     for (const k of owned) if (k !== aw) text += "  ·  " + lab(k);
     if (owned.length > 1 && !isTouch) text += "  ·  [X] switch";
-    empty = (aw === "gun" && !(v.mag > 0)) || (aw === "shotgun" && !(v.magS > 0)); // (magazine empty: "Press Q to reload", or out of ammo)
+    empty = (aw === "gun" && !(v.mag > 0)) || (aw === "shotgun" && !(v.magS > 0)); // (magazine empty: "Press Z to reload", or out of ammo)
   } else if (owned.length) {
     text = "Weapon put away \u2014 [H] draw"; // holstered: not the "no weapon" warning
   } else {
@@ -5429,7 +5556,7 @@ function updateWeaponPanel(v) {
     wpnCache.hint = showHint;
     wpnHint.style.display = showHint ? "block" : "none";
     wpnPanel.classList.toggle("fresh", showHint);
-    if (showHint) wpnHint.textContent = isTouch ? "Tap the 🔫 button = Attack" : (ownedWeapons(G.view).length > 1 ? "[F] = Attack  ·  [Q] = Reload  ·  [X] = Switch weapon" : "[F] or [Space] = Attack  ·  [Q] = Reload");
+    if (showHint) wpnHint.textContent = isTouch ? "Tap the 🔫 button = Attack" : (ownedWeapons(G.view).length > 1 ? "[F] = Attack  ·  [Z] = Reload  ·  [X] = Switch weapon" : "[F] or [Space] = Attack  ·  [Z] = Reload");
   }
 }
 const LOW_STAT = 25;
@@ -5864,7 +5991,7 @@ const GROUND_DEF = { wood: ["wood", 0x8a5a2b], food: ["food", 0xd9483b], water: 
 const groundShown = new Map(); // server id -> { entry, mesh, qty }
 let groundSig = "", groundGeo = null;
 function syncGround() {
-  const list = pairOn() ? (G.ground || []) : [];
+  const list = G.ground || [];
   const sig = list.map((g) => g.id + ":" + g.qty).join(",") + "|" + ammoBoxes.length; if (sig === groundSig) return; groundSig = sig;
   const want = new Set(list.map((g) => g.id));
   for (const [id, s] of groundShown) { if (want.has(id) && ammoBoxes.includes(s.entry)) continue; const i = ammoBoxes.indexOf(s.entry); if (i !== -1) ammoBoxes.splice(i, 1); scene.remove(s.mesh); groundShown.delete(id); if (G.nearAmmo === s.entry) G.nearAmmo = null; }
@@ -5879,7 +6006,7 @@ function syncGround() {
     const glow = new THREE.Mesh(groundGeo.glow, mm.glow); glow.position.y = 0.3; glow.raycast = () => { }; mesh.add(glow);
     scene.add(mesh);
     const s = { mesh, qty: g.qty, entry: null };
-    s.entry = { mesh, pos: new THREE.Vector3(g.x, y + 0.2, g.z), taken: false, hidden: true, label: () => "[E] Pick up " + (s.qty > 1 ? s.qty + " " : "") + def[0], onTake: () => { G.lastShareAt = performance.now(); send({ type: "action", action: { type: "pickup_item", id: g.id } }); return false; } };
+    s.entry = { mesh, pos: new THREE.Vector3(g.x, y + 0.2, g.z), taken: false, hidden: true, label: () => "[E] Pick up " + (s.qty > 1 ? s.qty + " " : "") + def[0], onTake: () => { G.lastShareAt = performance.now(); send({ type: "action", action: { type: "pickup_item", id: g.id, ...posNow() } }); return false; } };
     ammoBoxes.push(s.entry); groundShown.set(g.id, s);
   }
 }
@@ -7010,6 +7137,16 @@ function triggerAttack() {
 }
 window.addEventListener("keydown", (e) => {
   if (G.codeOpen) return;
+  if (G.wheelOpen) {
+    if (e.key === "Escape" || e.key.toLowerCase() === "q") { e.preventDefault(); closeWheel(true); }
+    else if (e.key.startsWith("Arrow")) { // arrows step round the ring (clockwise: right / down, anticlockwise: left / up)
+      e.preventDefault();
+      const n = wheelItems(G.view).length, fwd = e.key === "ArrowRight" || e.key === "ArrowDown";
+      wheel.hover = wheel.hover < 0 ? (fwd ? 0 : n - 1) : (wheel.hover + (fwd ? 1 : n - 1)) % n;
+      wheel.msg = ""; wheelRefresh(G.view);
+    } else if (e.key === "Enter") { e.preventDefault(); if (wheel.hover >= 0 && !e.repeat) wheelPick(wheel.hover); }
+    return;
+  } // the action wheel swallows the game keys while it is open: Q / Esc close it
   if (G.swapOpen) { if (e.key === "Escape") { e.preventDefault(); closeSwap(); } return; } // the swap panel swallows the game keys too
   if (G.packOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "i") { e.preventDefault(); togglePack(false); } return; } // the backpack panel swallows the game keys too
   if (G.shopOpen) { if (e.key === "Escape" || e.key.toLowerCase() === "u") { e.preventDefault(); toggleShop(false); } return; } // the shop swallows the game keys while it is open
@@ -7020,26 +7157,23 @@ window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { if (G.mapOpen) toggleBigMap(false); else if (!G.escaping) togglePauseMenu(); } else if (e.key.toLowerCase() === "m" && !e.repeat && !G.paused) toggleBigMap();
     return;
   }
+  if (e.key.toLowerCase() === "q" && !e.repeat && started && !G.paused) { openWheel(); return; } // Q = the action wheel (reload moved to Z)
   if (e.key.toLowerCase() === "u" && !e.repeat && started && !G.paused) { toggleShop(true); return; }
   if (e.key.toLowerCase() === "i" && !e.repeat && started && !G.paused) { togglePack(true); return; }
   G.keys[e.key.toLowerCase()] = true;
   if (e.key === "Shift") G.sprint = true;
   if (e.key.toLowerCase() === "e") triggerInteract();
   if (e.key.toLowerCase() === "x" && !e.repeat) triggerCarryKey();
-  if (e.key === "1") triggerEat();
-  if (e.key === "2") triggerDrink();
   if (e.key.toLowerCase() === "b") triggerBuild();
   if (e.key.toLowerCase() === "c") G.sitting = !G.sitting;
-  if (e.key.toLowerCase() === "v") triggerCraftSpear();
   if (e.key.toLowerCase() === "h" && !e.repeat && started) toggleHolster();
   if (e.key.toLowerCase() === "j" && !e.repeat && started) toggleTorchStow();
   if (e.key.toLowerCase() === B.caves.flash.key && !e.repeat && started && !G.paused) toggleFlashlight();
-  if (e.key.toLowerCase() === "g" && !e.repeat && started && !G.paused) useMedkit();
   if (e.key.toLowerCase() === B.spray.key && !e.repeat && started && !G.paused) useSpray();
   if (e.key.toLowerCase() === "m" && !e.repeat && started && !G.paused) toggleBigMap();
   if (e.key.toLowerCase() === "p" && !e.repeat && started && !G.paused) togglePartsPanel();
   if (e.key.toLowerCase() === "x" && !e.repeat && started) switchWeapon(); // gun <-> spear when both are owned
-  if (e.key.toLowerCase() === "q" && !e.repeat && started && !G.paused) reloadGun();
+  if (e.key.toLowerCase() === "z" && !e.repeat && started && !G.paused) reloadGun();
   if (e.key.toLowerCase() === "t" && T.active && !G.paused) endTutorial(true);
   if (e.key.toLowerCase() === "f" && G.view && ownedWeapons(G.view).length) { e.preventDefault(); triggerAttack(); }
   if ((e.code === "Space" || e.key === " ") && started && !e.repeat && !G.paused) { e.preventDefault(); G.jumpReq = true; G.jumpReqAt = performance.now(); } // Space = jump (also while running with Shift held; e.code works with any keyboard layout / input method, e.key may not)
@@ -7050,6 +7184,7 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("keyup", (e) => { G.keys[e.key.toLowerCase()] = false; if (e.key === "Shift") G.sprint = false; });
 renderer.domElement.addEventListener("click", () => {
   if (isTouch) return;
+  if (G.wheelOpen || performance.now() - (G.wheelClosedAt || 0) < 300) return; // a click that closes / picks from the action wheel never attacks
   if (!G.pointerLocked) { lockPointer(); return; }
   triggerAttack();
 });
@@ -7114,6 +7249,7 @@ if (isTouch) {
   document.getElementById("btnSpray").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) useSpray(); });
   document.getElementById("btnSwitch").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) switchWeapon(); });
   document.getElementById("btnHolster").addEventListener("touchstart", (e) => { e.preventDefault(); if (started) toggleHolster(); });
+  document.getElementById("btnWheel").addEventListener("touchstart", (e) => { e.preventDefault(); if (started && !G.paused) openWheel(); });
 }
 // Browsers sometimes report one huge mouse jump right after the pointer is locked, the window gets focus back or a frame stalls (a friend joining, a model loading): it would throw the view up into the sky.
 // A real hand never moves 200+ px in a single event, so such an event is dropped, and so are the ones in the first moments after the lock / focus changes.
@@ -7161,6 +7297,7 @@ function continueRun() {
     if (!started) { started = true; animate(); }
     lastDay = v.day;
     if (!isTouch && !G.pointerLocked) setTimeout(() => { if (!G.pointerLocked) showHint("Click the game once to look around with the mouse"); }, 2500);
+    if (!isTouch) setTimeout(() => { if (started && !G.paused) showHint("Just press Q: eat food, drink water, use a medkit, weapons, torch, spray, craft, build, backpack"); }, 5500);
   });
 }
 function takeSeat() { send(joinMsg()); } // the newest join takes the single player seat, so this tab becomes the player
@@ -7325,6 +7462,7 @@ document.getElementById("menuSettings").addEventListener("click", () => showScre
 }
 function openPauseMenu() {
   if (!started || G.escaping || (G.view && G.view.gameOver)) return;
+  closeWheel(false);
   G.paused = true;
   document.getElementById("overlay").classList.remove("hidden");
   document.getElementById("app").classList.remove("playing");
@@ -7396,19 +7534,21 @@ function detectPhoneTier() {
   else if (/apple/i.test(gpu)) t = cores >= 6 ? 2 : cores >= 4 ? 1 : 0; // iPhones: the A12 and newer have 6 cores, the old ones 2
   else {
     const ad = /adreno.*?(\d{3})/i.exec(gpu), ma = /mali-g(\d+)/i.exec(gpu);
-    if (ad) t = +ad[1] >= 730 ? 2 : +ad[1] >= 610 ? 1 : 0;
+    if (ad) t = +ad[1] >= 730 ? 2 : +ad[1] >= 700 ? 1 : 0; // common midrange Adreno 6xx chips (such as 619) start on Low to avoid stutter
     else if (/immortalis/i.test(gpu)) t = 2;
     else if (ma) { const n = +ma[1]; t = n >= 710 || (n >= 78 && n < 100) ? 2 : n >= 72 && n < 100 ? 1 : n >= 52 && n < 100 ? 0 : 1; }
     else if (/mali-t|powervr|videocore|vivante/i.test(gpu)) t = 0;
     else t = cores >= 8 ? 1 : 0;
   }
   if (cores && cores <= 2) t = 0; else if (cores && cores <= 4) t = Math.min(t, 1);
-  if (mem && mem <= 2) t = 0; else if (mem && mem <= 3) t = Math.min(t, 1);
+  if (mem && mem <= 2) t = 0; else if (mem && mem <= 3) t = Math.min(t, 1); else if (mem && mem <= 4 && /android/i.test(navigator.userAgent)) t = 0;
   return ["low", "medium", "high"][t];
 }
-G.phoneAdj = 1; // 0.75 - 1: the share of the tier's pixels (only lowered when even the low tier is too slow)
+G.phoneAdj = 1; // (the share of the tier's pixels: always 1 now, a slow phone loses scenery detail (G.detail) instead of sharpness)
 G.tier = detectPhoneTier();
-const polish = installPolish({ THREE, camera, renderer, composer, bloomPass, scene, sun, scatter, ShaderPass, applyScatterDetail, scale: () => G.phoneAdj || 1, tier: G.tier });
+if (LIGHT_MODELS && PHONE) G.tier = "low"; // a phone on the light models is a slow one: it starts on the lowest tier (Settings > Graphics still changes it)
+G.lite = () => PHONE && (LIGHT_MODELS || ((G.tier !== "high") && ((navigator.deviceMemory || 4) <= 3 || /android/i.test(navigator.userAgent)))); // Android phones use the lighter vegetation and zero-MSAA profile when on Low
+const polish = installPolish({ THREE, camera, renderer, composer, bloomPass, scene, sun, scatter, ShaderPass, applyScatterDetail, scale: () => G.phoneAdj || 1, tier: G.tier, lite: () => G.lite(), detail: () => G.detail || 0 });
 try { // is the browser drawing with the CPU? (hardware acceleration switched off, or no usable GPU driver)
   const gl = renderer.getContext(), ext = gl.getExtension("WEBGL_debug_renderer_info");
   G.gpuName = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
@@ -7636,7 +7776,7 @@ function sendPos(now) {
   G.hadBreaker = !!G.hasBreaker;
   const hammer = !!G.hasBreaker && (now2 < gear.breakUntil || now2 < (G.hammerShowUntil || 0));
   const gb = v ? (v.hasGun ? 1 : 0) | (v.hasSpear ? 2 : 0) | (G.hasBane ? 4 : 0) | (G.hasTorch ? 8 : 0) | (G.hasFlashlight ? 16 : 0) | (v.hasShotgun ? 32 : 0) : 0, hb = hammer ? 4 : gear.shown === "gun" ? 1 : gear.shown === "spear" ? 2 : gear.shown === "bane" ? 3 : gear.shown === "shotgun" ? 5 : 0;
-  syncGround(); if (pairOn()) { syncNodes(); syncPickups(); if (now2 - (G.nmAt || 0) > 4000) { G.nmAt = now2; sendEvt("nm", { n: G.myName || "" }); } } // (and our own name, now and then: the friend may have joined a moment ago)
+  if (pairOn()) { syncNodes(); syncPickups(); if (now2 - (G.nmAt || 0) > 4000) { G.nmAt = now2; sendEvt("nm", { n: G.myName || "" }); } } // (and our own name, now and then: the friend may have joined a moment ago)
   const act = G.hasBreaker && now2 < gear.breakUntil ? 5 : G.digging ? 3 : now2 < (G.actUntil || 0) ? G.actK | 0 : G.carry && G.carry.carrier === G.you ? 6 : 0; // 6: carrying a fallen teammate // 5: really swinging the hammer at the stones (holding it is not a swing)
   const jmp = G.jumpWind > 0 ? 1 : G.jumpY > 0 ? 2 : G.landT > 0 ? 3 : 0, jv = jmp === 1 ? G.jumpWind : jmp === 2 ? G.jumpAir || 0 : jmp === 3 ? G.landT : 0, onLadder = !!(G.climbPose && G.climbPose.amt > 0.5); // the friend's avatar jumps and climbs like I do: j 1 take-off / 2 in the air / 3 landing (jv: its clock), cl on a ladder
   send({ type: "pos", act, j: jmp, jv: +jv.toFixed(2), cl: onLadder ? 1 : 0, g: gb, h: hb, t: G.hasTorch ? (G.torchStowed ? 1 : 2) : 0, f: G.flashOn ? 1 : 0, tp: jumped ? 1 : 0, x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +player.rotation.y.toFixed(3), sp: +Math.min(sp, 20).toFixed(2), a, ch: attachedCharacterKey || G.character || "castaway", c: G.inCave || "" });
@@ -7926,17 +8066,18 @@ function watchFrameTime(rawMs, now) {
   if (document.hidden || window.__noWatch || loadingBusy || G.paused || now < PERF.ignoreUntil || !polish) return; // window.__noWatch: set by test tooling only
   if (!PHONE && G.seats && G.seats.length > 1) { PERF.slow = 0; return; } // a desktop in a shared game keeps its graphics: a second window on the same computer, or a friend joining, must not make it drop to Medium / Low (phones are on Low already)
   if (PHONE) {
-    if (!PERF.arm) PERF.arm = now + 8000; // (the first seconds after the world appears are never judged)
+    if (!PERF.arm) PERF.arm = now + 5000; // let the world settle, then adapt sooner on slower Android phones
     if (now < PERF.arm || rawMs > 400) { PERF.fstart = 0; return; } // (a hitch of a texture upload, a screen change: not the speed of the game)
     if (!PERF.fstart) { PERF.fstart = now; PERF.fsum = 0; PERF.fn = 0; }
     PERF.fsum += rawMs; PERF.fn++;
-    if (now - PERF.fstart < 3000) return;
+    if (now - PERF.fstart < 2000) return;
     const fps = 1000 * PERF.fn / PERF.fsum; PERF.fstart = 0;
-    if (fps >= 40) return;
+    if (fps >= 45) return;
     PERF.ignoreUntil = now + 4000; PERF.arm = now + 4000;
     const order = ["high", "medium", "low"], at = order.indexOf(polish.level);
     if (at >= 0 && at < order.length - 1) { polish.setQuality(order[at + 1], true); showHint("Graphics lowered to keep the game smooth (Settings > Graphics)."); }
-    else if ((G.phoneAdj || 1) > 0.75) { G.phoneAdj = Math.max(0.75, +((G.phoneAdj || 1) - 0.125).toFixed(3)); polish.setQuality("low", true); } // already on the low tier: slightly fewer pixels, never below 0.75 of them
+    else if ((G.detail || 0) < 3) { G.detail = (G.detail || 0) + 1; polish.setQuality("low", true); if (G.detail === 1) showHint("Scenery simplified a little to keep the game running smoothly."); } // already on the low tier: a bit less far scenery and vegetation each time (the picture stays sharp: the pixels are never reduced)
+    else if (!LIGHT_MODELS && !PERF.tipped) { PERF.tipped = true; showHint("Still slow? Settings > 3D Models > Light makes the game much lighter."); }
     return;
   }
   PERF.slow = 0; // computers (desktop, laptop) keep the graphics they have: a hitch or a busy moment never switches them to Medium / Low; Settings > Graphics is the only way to change them
@@ -8062,6 +8203,7 @@ function animate() {
     if (!G.spectator) send({ type: "action", action: { type: "tick", dt: G.accumDt, sprinting: flags.sprinting, resting: flags.resting, sitting: flags.sitting, inShelter: inShelterNow, inSwamp: !!G.inMud } });
     G.accumDt = 0;
   }
+  syncGround(); // (things lying on the ground: one player too, so it is not inside sendPos)
   if (G.seats && G.seats.length > 1 && !G.spectator && player && now - posSent.t > 100) sendPos(now); // (only with a second player in the room)
   remote.update(dt, G.inCave || "", specViewer(), bodyCtx());
   if (!G.codeOpen || G.codeSkip % 4 === 0) composer.render(); // (keypad open: a quarter of the frames, so the panel and the keys never wait for the GPU)

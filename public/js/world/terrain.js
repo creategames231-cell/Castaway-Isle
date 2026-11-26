@@ -1411,22 +1411,25 @@ export function installPolish(ctx) {
     medium: { pr: 1.25, shadow: 1024, bloom: true,  grade: true,  k: 0.65, contact: true,  clouds: true },
     high:   { pr: 1.5,  shadow: 2048, bloom: true,  grade: true,  k: 1,    contact: true,  clouds: true },
   };
-  // The phone tiers (pixels per CSS pixel, shadow map, anti-aliasing samples, vegetation, far plane, and the distance beyond which small far objects are not drawn). A phone picks its tier at start (client.js detectPhoneTier) and steps down one tier if it stays under 40 fps.
+  // Phone tiers set the pixel cap, shadows, anti-aliasing, vegetation and draw distance. A phone starts at its detected tier and steps down if it stays below 45 fps.
   const PH = {
     low:    { cap: 1.5, shadow: 0,    msaa: 2, k: 0.3,  grade: false, clouds: false, far: 240, cull: 110 },
     medium: { cap: 2,   shadow: 512,  msaa: 4, k: 0.5,  grade: true,  clouds: false, far: 320, cull: 140 },
     high:   { cap: 2,   shadow: 1024, msaa: 4, k: 0.65, grade: true,  clouds: true,  far: 400, cull: 180 },
   };
+  // "Light" mode on the low tier: no anti-aliasing samples or shadows, less vegetation, a nearer cut-off for small far objects, and a lower pixel cap on Android. The forest itself is the same.
+  const PH_LITE = { cap: 1.25, shadow: 0, msaa: 0, k: 0.2, grade: false, clouds: false, far: 240, cull: 105 };
   const QKEY = PHONE ? "castaway.quality.phone.v1" : "castaway.quality.v5"; // (phones used to save "low" under the old key: that is ignored now; computers: a "low" saved by an old automatic step-down is ignored, they start on High)
   let current = null, cullDist = 0;
   function setQuality(name, noSave) { // noSave: the automatic step-down for a slow frame rate must not become the saved choice
     if (!LEVELS[name]) name = PHONE ? (ctx.tier || "medium") : "medium";
-    const L = LEVELS[name], P = PHONE ? PH[name] : null; current = name; qLevelName = name;
+    const L = LEVELS[name], P = PHONE ? (name === "low" && ctx.lite && ctx.lite() ? PH_LITE : PH[name]) : null; current = name; qLevelName = name;
     const pr = Math.min(window.devicePixelRatio || 1, PHONE ? P.cap * (ctx.scale ? ctx.scale() : 1) : L.pr); // phones: up to 2 pixels per CSS pixel (1.5 on the low tier); ctx.scale (0.75 - 1): only when even the low tier is too slow
     renderer.setPixelRatio(pr); composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight);
     const ms = renderer.capabilities.isWebGL2 && P ? P.msaa : 0; // (computers: no extra anti-aliasing samples, as before: the picture and the speed are the same as they always were)
     for (const rt of [composer.renderTarget1, composer.renderTarget2]) if (rt.samples !== ms) { rt.samples = ms; rt.dispose(); } // (re-created at the next frame)
-    if (P) { ctx.camera.far = P.far; ctx.camera.updateProjectionMatrix(); cullDist = P.cull; } else cullDist = 0;
+    const dt_ = P && ctx.detail ? Math.min(3, ctx.detail() | 0) : 0; // (a phone that is still too slow on the low tier: every step simplifies the scenery a little, never the sharpness of the picture)
+    if (P) { ctx.camera.far = P.far; ctx.camera.updateProjectionMatrix(); cullDist = Math.max(45, P.cull * (1 - 0.22 * dt_)); } else cullDist = 0;
     const wasShadow = renderer.shadowMap.enabled;
     const shadowSize = P ? P.shadow : L.shadow, shadowOn = shadowSize > 0;
     renderer.shadowMap.enabled = shadowOn; sun.castShadow = shadowOn;
@@ -1439,7 +1442,7 @@ export function installPolish(ctx) {
     });
     if (wasShadow !== renderer.shadowMap.enabled) scene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.needsUpdate = true; }); });
     bloomPass.enabled = L.bloom && !PHONE; grade.enabled = P ? P.grade : L.grade; groundQ.value = name === "low" ? 0 : 1; // bloom is several full-screen blur passes: off on phones
-    qK = P ? P.k : L.k; applyQK(); if (scatter) scatter.low = name === "low"; if (ctx.applyScatterDetail) ctx.applyScatterDetail();
+    qK = (P ? P.k * (1 - 0.3 * dt_) : L.k); applyQK(); if (scatter) scatter.low = name === "low"; if (ctx.applyScatterDetail) ctx.applyScatterDetail();
     if (contactMesh) contactMesh.visible = !PHONE && L.contact; if (cloudsMesh) cloudsMesh.visible = P ? P.clouds : L.clouds;
     if (!noSave) try { localStorage.setItem(QKEY, name); } catch { /* storage unavailable */ }
     for (const n of ["low", "medium", "high"]) { const b = document.getElementById("qual" + n[0].toUpperCase() + n.slice(1)); if (b) b.classList.toggle("selected", n === name); }
@@ -1458,7 +1461,8 @@ export function installPolish(ctx) {
   const sm = /[?&]shot=([-0-9.,]+)/.exec(location.search);
   if (sm) { const v = sm[1].split(",").map(Number), orig = renderer.render.bind(renderer); renderer.render = (sc, cam) => { if (cam === ctx.camera) { cam.position.set(v[0], v[1], v[2]); cam.lookAt(v[3], v[4], v[5]); cam.updateMatrixWorld(); } orig(sc, cam); }; }
   let saved = null; try { saved = localStorage.getItem(QKEY); } catch { /* ignore */ }
-  setQuality(LEVELS[saved] ? saved : PHONE ? (ctx.tier || "medium") : "high"); // the saved choice; else a phone's detected tier, or High on a computer
+  const androidWeakDefault = PHONE && /android/i.test(navigator.userAgent) && ctx.tier === "low";
+  setQuality(androidWeakDefault ? "low" : LEVELS[saved] ? saved : PHONE ? (ctx.tier || "medium") : "high"); // weak Android phones start on Low even if an older session saved Medium
   polishApi = { setQuality, setMap, get level() { return current; }, get cullDistance() { return cullDist; } };
   return polishApi;
 }

@@ -107,7 +107,7 @@ export const BALANCE = {
   },
   // The shotgun (bought with UC, see uc.shop): one shot hits every target in a cone in front of you, up to `range` metres. `shells` are given with the purchase.
   shotgun: { shells: 8, cooldownSecs: 1, range: 12, halfAngle: 16, zombieDamage: 3 },
-  // Magazines: a weapon fires from its magazine (gun 10 flares, shotgun 2 shells); the rest of the rounds are the reserve (state.ammo / state.shells). Q reloads: after reloadMs the server moves rounds reserve -> magazine.
+  // Magazines: a weapon fires from its magazine (gun 10 flares, shotgun 2 shells); the rest of the rounds are the reserve (state.ammo / state.shells). Z reloads: after reloadMs the server moves rounds reserve -> magazine.
   weaponMag: { gun: 10, shotgun: 2, reloadMs: 1600 },
   exit: {
     pillarHeight: 170,     // tall pillar of light on the exit, visible from anywhere on the island
@@ -526,7 +526,7 @@ export const BALANCE = {
     },
   },
   camera: {
-    keyTurnRate: 1.9,        // rad/s for the Q / R keys (fallback look when pointer lock is unavailable)
+    keyTurnRate: 1.9,        // rad/s for the R key (fallback look when pointer lock is unavailable)
     dragSensitivity: 0.0026, // right-mouse drag look
   },
 };

@@ -222,9 +222,10 @@ function handleGive(room, playerId, action, now) { // → an error text, or null
 const GROUND_MAX = 40, PICKUP_REACH = 4;
 const groundOut = (room) => (room.ground || []).map((g) => ({ id: g.id, item: g.item, qty: g.qty, x: g.x, y: g.y, z: g.z, c: g.c }));
 function freshPos(room, id, now) { const p = room.mem && room.mem[id] && room.mem[id].pos; return p && now - p.t <= 15000 ? p : null; }
+function actPos(room, id, now, a) { if (room.seats.length > 1) return freshPos(room, id, now); const n = (v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 5000; return a && n(a.x) && n(a.y) && n(a.z) ? { x: a.x, y: a.y, z: a.z, c: typeof a.c === "string" ? a.c.slice(0, 12) : "" } : null; } // one player sends no positions: the action carries it
 function handleDrop(room, playerId, action, now) { // → an error text, or null when it worked
-  if (room.seats.length < 2 || !room.state || isDead(room, playerId)) return "cannot drop";
-  const pos = freshPos(room, playerId, now); if (!pos) return "position unknown";
+  if (!room.state || isDead(room, playerId)) return "cannot drop";
+  const pos = actPos(room, playerId, now, action); if (!pos) return "position unknown";
   const ground = room.ground || (room.ground = []); if (ground.length >= GROUND_MAX) return "too many things on the ground";
   const res = logic.takeFromPack(stateFor(room, playerId), action.item, action.qty); if (res.error) return res.error;
   const near = ground.find((g) => g.item === action.item && g.c === (pos.c || "") && Math.hypot(g.x - pos.x, g.z - pos.z) < 1.5 && !logic.SINGLE_ITEMS.includes(g.item));
@@ -232,8 +233,8 @@ function handleDrop(room, playerId, action, now) { // → an error text, or null
   commitFor(room, playerId, { ...res.state, message: "You dropped " + (res.n > 1 ? res.n + " " : "") + logic.ITEM_NAMES[action.item] + "." }, false); return null;
 }
 function handlePickup(room, playerId, action, now) { // → an error text, or null when it worked
-  if (room.seats.length < 2 || !room.state || isDead(room, playerId)) return "cannot pick up";
-  const pos = freshPos(room, playerId, now); if (!pos) return "position unknown";
+  if (!room.state || isDead(room, playerId)) return "cannot pick up";
+  const pos = actPos(room, playerId, now, action); if (!pos) return "position unknown";
   const g = typeof action.id === "string" && (room.ground || []).find((q) => q.id === action.id); if (!g) return "already gone";
   if (g.c !== (pos.c || "") || Math.hypot(g.x - pos.x, g.z - pos.z) > PICKUP_REACH) return "too far";
   const res = logic.addToPack(stateFor(room, playerId), g.item, g.qty); if (res.error) return res.error;
