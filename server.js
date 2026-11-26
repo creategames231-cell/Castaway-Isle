@@ -86,6 +86,177 @@ function getRoom(name) {
   return rooms.get(name);
 }
 
+// ── stats (optional): who plays, from where, single or co-op. Rows go to Supabase (table game_events) and /stats?key=... shows them. ──
+// Needs SUPABASE_URL, SUPABASE_SERVICE_KEY and STATS_KEY (set them in the host's environment, never in the code); without them nothing is stored and /stats stays closed.
+// Stored: event, anonymous player id (a hash), the typed name, country, co-op room code, difficulty, time. Never the IP: it is used for the country lookup and thrown away.
+// Supabase being down or slow never touches the game: every write is fire-and-forget and its errors are ignored.
+const SB_URL = (process.env.SUPABASE_URL || "").trim().replace(/\/+$/, ""), SB_KEY = (process.env.SUPABASE_SERVICE_KEY || "").trim(), STATS_KEY = (process.env.STATS_KEY || "").trim(); // (trimmed: a space pasted with the value must not break it)
+let geoLookup = null;
+try { const m = await import("geoip-lite"); geoLookup = (m.default || m).lookup; } catch { /* not installed: no country */ }
+const isCoop = (roomName) => !/^g-/.test(roomName) && roomName !== "main"; // a browser's own room is g-xxxx; a co-op room is its code (?room=K7Q2M)
+const anonId = (id) => crypto.createHash("sha256").update((process.env.STATS_SALT || "castaway") + "|" + id).digest("hex").slice(0, 12);
+function countryOf(req) { try { const ip = (String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || (req.socket && req.socket.remoteAddress) || "").replace(/^::ffff:/, ""); const g = geoLookup && geoLookup(ip); return g && g.country ? g.country : null; } catch { return null; } }
+function sbFetch(pathAndQuery, init) { return fetch(SB_URL + "/rest/v1/" + pathAndQuery, { ...init, headers: { apikey: SB_KEY, ...(SB_KEY.startsWith("eyJ") ? { Authorization: "Bearer " + SB_KEY } : {}), "Content-Type": "application/json", ...((init && init.headers) || {}) }, signal: AbortSignal.timeout(5000) }); }
+function logEvent(event, room, ws, playerId, extra) { // event: join | session_start | close | room_created
+  if (!SB_URL || !SB_KEY || !room || !room.name) return;
+  try {
+    const coop = isCoop(room.name), name = (playerId && room.names && room.names[playerId]) || "Guest";
+    sbFetch("game_events", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ event, mode: coop ? "coop" : "single", room: coop ? room.name.slice(0, 12) : null, player: playerId ? anonId(playerId) : null, name, country: (ws && ws.country) || null, difficulty: room.difficulty || (room.state && room.state.difficulty) || null, players: room.seats ? room.seats.length : null, ...extra }) }).catch(() => { });
+  } catch { /* never break the game */ }
+}
+function liveStats() { // straight from the rooms in memory: who is connected right now
+  const now = Date.now(), rms = [], single = [];
+  for (const [name, r] of rooms) {
+    if (!r.conns.size) continue;
+    const online = new Set(r.conns.values()), who = r.seats.filter((id) => online.has(id)); if (!who.length) continue;
+    const mins = Math.max(0, Math.round((now - (r.startedAt || r.lastActive || now)) / 60000)), nm = (id) => (r.names && r.names[id]) || "Guest", dif = (r.state && r.state.difficulty) || r.difficulty || null;
+    if (isCoop(name)) rms.push({ code: name.slice(0, 12), difficulty: dif, mins, lobby: !(r.state && r.state.levelLocked), players: who.map((id) => ({ name: nm(id), host: id === r.seats[0] })) });
+    else single.push({ name: nm(who[0]), difficulty: dif, mins });
+  }
+  return { rooms: rms, single };
+}
+let histCache = { at: 0, data: null };
+async function statsData() {
+  const live = liveStats();
+  if (!SB_URL || !SB_KEY) return { live, history: null };
+  if (histCache.data && Date.now() - histCache.at < 8000) return { live, history: histCache.data };
+  try {
+    const get = async (v) => { const r = await sbFetch(v); if (!r.ok) throw new Error("supabase " + r.status); return r.json(); };
+    const [t, d, m, c, rm] = await Promise.all(["stats_totals", "stats_daily", "stats_modes", "stats_countries", "stats_rooms"].map(get));
+    histCache = { at: Date.now(), data: { totals: t[0] || {}, daily: d, modes: m, countries: c, rooms: rm } };
+    return { live, history: histCache.data };
+  } catch (err) { logErr("stats history", err.message || err); return { live, history: null }; }
+}
+const sha = (x) => crypto.createHash("sha256").update(String(x)).digest();
+const statsKeyOk = (given) => !!STATS_KEY && crypto.timingSafeEqual(sha(given), sha(STATS_KEY));
+const STATS_PAGE = String.raw`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>Castaway Stats</title>
+<style>
+:root{--bg:#0c1714;--panel:#13241f;--panel2:#182d27;--line:#244036;--fg:#e6f0ea;--muted:#8fa89d;--sand:#e8c987;--sea:#4fc3b0;--ember:#e8845a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;padding:28px 16px 48px}
+.wrap{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+h1{font-size:28px;margin:0;letter-spacing:-.01em}h1 span{color:var(--sand)}
+.sub{color:var(--muted);margin:2px 0 0}
+.badge{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ember);border:1px solid var(--ember);padding:4px 10px;border-radius:99px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kpi,.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.kpi .l{color:var(--muted);font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+.kpi .v{font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:4px}
+.kpi .d{color:var(--sea);font-size:12px}
+.row{display:grid;grid-template-columns:2fr 1fr;gap:12px}
+@media(max-width:760px){.row,.live-grid{grid-template-columns:1fr}}
+.card h2{font-size:15px;margin:0 0 12px;font-weight:600}
+svg{width:100%;height:auto;display:block}
+.split{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:8px 0 12px;background:var(--panel2)}
+.split i{display:block}
+.leg{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+.leg b{font-size:20px;display:block}.leg small{color:var(--muted)}
+.c{display:grid;grid-template-columns:90px 1fr 44px;gap:8px;align-items:center;margin:7px 0;font-variant-numeric:tabular-nums}
+.c .bar{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}
+.c .bar i{display:block;height:100%;background:var(--sea)}
+.c span:last-child{text-align:right;color:var(--muted)}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:560px}
+th{text-align:left;color:var(--muted);font-weight:500;font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+.code{font-family:ui-monospace,Consolas,monospace;color:var(--sand);letter-spacing:.08em}
+.pill{font-size:11px;padding:2px 9px;border-radius:99px;border:1px solid}
+.live{color:var(--sea);border-color:var(--sea)}.done{color:var(--muted);border-color:var(--line)}
+.m{color:var(--sea)}.s{color:var(--sand)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--sea);margin-right:8px;box-shadow:0 0 0 4px rgba(79,195,176,.2)}
+.hint{color:var(--muted);font-weight:400;font-size:12px;margin-left:8px}
+.live-grid{display:grid;grid-template-columns:3fr 2fr;gap:20px}
+.lh{color:var(--muted);font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px}.lh b{color:var(--fg);font-size:14px;margin-left:6px}
+.room{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+.room .top{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--bg);border:1px solid var(--line)}
+.chip.host{border-color:var(--sand);color:var(--sand)}
+.sp{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.sp:last-child{border-bottom:0}.sp span:last-child{color:var(--muted);white-space:nowrap}
+.muted{color:var(--muted)}
+</style></head><body>
+<div class="wrap">
+  <header><div><h1>Castaway <span>Stats</span></h1><p class="sub">Secret admin page. Only opens with your key.</p></div><span class="badge" id="state">loading...</span></header>
+  <section class="kpis" id="kpis"></section>
+  <section class="card">
+    <h2><span class="dot"></span>Abhi live <small class="hint">auto-refresh har 10 second</small></h2>
+    <div class="live-grid">
+      <div><div class="lh">Multiplayer rooms <b id="nrooms"></b></div><div id="liverooms"></div></div>
+      <div><div class="lh">Single player <b id="nsingle"></b></div><div id="livesingle"></div></div>
+    </div>
+  </section>
+  <section class="row">
+    <div class="card"><h2>Sessions per day, last 14 days</h2><div id="chart"></div></div>
+    <div class="card">
+      <h2>Single player vs multiplayer</h2>
+      <div class="split" id="split"></div>
+      <div class="leg" id="leg"></div>
+      <h2 style="margin-top:22px">Players by country</h2>
+      <div id="countries"></div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Latest rooms</h2>
+    <div class="tw"><table>
+      <thead><tr><th>Room code</th><th>Created by</th><th>Difficulty</th><th>Players</th><th>Country</th><th>Status</th><th>Created</th></tr></thead>
+      <tbody id="rooms"></tbody>
+    </table></div>
+  </section>
+</div>
+<script>
+var KEY = new URLSearchParams(location.search).get("key") || "";
+var $ = function (id) { return document.getElementById(id); };
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function num(n) { return Number(n || 0).toLocaleString(); }
+function ago(t) { var m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " hr ago" : Math.round(m / 1440) + " d ago"; }
+var DN = null; try { DN = new Intl.DisplayNames(["en"], { type: "region" }); } catch (e) { }
+function cname(c) { try { return DN ? DN.of(c) : c; } catch (e) { return c; } }
+function diff(d) { return d ? String(d).charAt(0).toUpperCase() + String(d).slice(1) : "-"; }
+
+function render(d) {
+  var live = d.live || { rooms: [], single: [] }, h = d.history, t = (h && h.totals) || {};
+  var nOnline = live.single.length + live.rooms.reduce(function (a, r) { return a + r.players.length; }, 0);
+  $("state").textContent = h ? "Live data" : "History unavailable";
+  var k = [["Players so far", h ? num(t.players) : "-", h ? "+" + num(t.players_week) + " this week" : ""], ["Sessions", h ? num(t.sessions) : "-", h ? "+" + num(t.sessions_week) + " this week" : ""], ["Room codes created", h ? num(t.rooms) : "-", h ? "+" + num(t.rooms_week) + " this week" : ""], ["Online now", num(nOnline), live.rooms.length + " co-op rooms, " + live.single.length + " single"]];
+  $("kpis").innerHTML = k.map(function (x) { return '<div class="kpi"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + esc(x[2]) + '</div></div>'; }).join("");
+
+  $("nrooms").textContent = live.rooms.length + " rooms, " + live.rooms.reduce(function (a, r) { return a + r.players.length; }, 0) + " players";
+  $("liverooms").innerHTML = live.rooms.length ? live.rooms.map(function (r) {
+    return '<div class="room"><div class="top"><span><span class="code">' + esc(r.code) + '</span> <small class="muted">' + esc(diff(r.difficulty)) + (r.lobby ? ", lobby" : "") + '</small></span><small class="muted">' + r.players.length + '/2 players, ' + r.mins + ' min</small></div><div class="chips">' +
+      r.players.map(function (p) { return '<span class="chip' + (p.host ? " host" : "") + '">' + esc(p.name) + (p.host ? " (host)" : "") + '</span>'; }).join("") + '</div></div>';
+  }).join("") : '<div class="muted">Koi room nahi</div>';
+  $("nsingle").textContent = live.single.length + " players";
+  $("livesingle").innerHTML = live.single.length ? live.single.map(function (p) { return '<div class="sp"><span>' + esc(p.name) + ' <small class="muted">' + esc(diff(p.difficulty)) + '</small></span><span>' + p.mins + ' min</span></div>'; }).join("") : '<div class="muted">Koi nahi</div>';
+
+  if (!h) { $("chart").innerHTML = '<div class="muted">Supabase se history nahi aa rahi.</div>'; return; }
+  var days = h.daily || [], W = 640, H = 220, pl = 34, pb = 26, max = Math.max(4, Math.max.apply(null, days.map(function (x) { return x.sessions; }))), bw = (W - pl) / Math.max(1, days.length), s = "";
+  [0, 1, 2, 3, 4].forEach(function (i) { var v = Math.round(max * i / 4), y = H - pb - (v / max) * (H - pb - 8); s += '<line x1="' + pl + '" x2="' + W + '" y1="' + y + '" y2="' + y + '" stroke="#244036"/><text x="' + (pl - 6) + '" y="' + (y + 4) + '" text-anchor="end" font-size="11" fill="#8fa89d">' + v + '</text>'; });
+  days.forEach(function (x, i) { var hh = (x.sessions / max) * (H - pb - 8), px = pl + i * bw + bw * .18, y = H - pb - hh, dt = new Date(x.day + "T00:00:00Z");
+    s += '<rect x="' + px + '" y="' + y + '" width="' + (bw * .64) + '" height="' + hh + '" rx="3" fill="' + (i === days.length - 1 ? "#e8c987" : "#4fc3b0") + '"/>';
+    if (i % 3 === 0 || i === days.length - 1) s += '<text x="' + (px + bw * .32) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#8fa89d">' + dt.getUTCDate() + " " + dt.toLocaleString("en", { month: "short", timeZone: "UTC" }) + '</text>'; });
+  $("chart").innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Sessions per day">' + s + '</svg>';
+
+  var ms = { single: 0, coop: 0 }; (h.modes || []).forEach(function (m) { ms[m.mode] = Number(m.sessions); });
+  var tot = ms.single + ms.coop || 1, ps = Math.round(ms.single / tot * 100);
+  $("split").innerHTML = '<i style="width:' + ps + '%;background:var(--sand)"></i><i style="width:' + (100 - ps) + '%;background:var(--sea)"></i>';
+  $("leg").innerHTML = '<div><b class="s">' + num(ms.single) + '</b><small>Single player (' + ps + '%)</small></div><div style="text-align:right"><b class="m">' + num(ms.coop) + '</b><small>Multiplayer (' + (100 - ps) + '%)</small></div>';
+  var cs = h.countries || [], cmax = Math.max(1, cs.length ? Number(cs[0].players) : 1);
+  $("countries").innerHTML = cs.length ? cs.map(function (c) { return '<div class="c"><span>' + esc(cname(c.country)) + '</span><div class="bar"><i style="width:' + (c.players / cmax * 100) + '%"></i></div><span>' + num(c.players) + '</span></div>'; }).join("") : '<div class="muted">Abhi data nahi</div>';
+
+  var liveCodes = {}; live.rooms.forEach(function (r) { liveCodes[r.code] = r; });
+  $("rooms").innerHTML = (h.rooms || []).length ? h.rooms.map(function (r) { var lv = liveCodes[r.room];
+    return '<tr><td class="code">' + esc(r.room) + '</td><td>' + esc(r.created_by || "Guest") + '</td><td class="m">' + esc(diff(lv ? lv.difficulty : r.difficulty)) + '</td><td>' + (lv ? lv.players.length : (r.players || "-")) + '/2</td><td>' + esc(r.country ? cname(r.country) : "-") + '</td><td><span class="pill ' + (lv ? "live" : "done") + '">' + (lv ? "Playing" : "Ended") + '</span></td><td>' + ago(r.created_at) + '</td></tr>'; }).join("") : '<tr><td colspan="7" class="muted">Abhi koi room nahi</td></tr>';
+}
+function load() { fetch("/stats/data?key=" + encodeURIComponent(KEY), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(render).catch(function () { $("state").textContent = "Connection problem"; }); }
+load(); setInterval(load, 10000);
+</script></body></html>
+`;
+
 // ── persistence: a run survives a server restart ──────────────────────────────────────────────────────────
 // Every room that holds a game is written to DATA_DIR/rooms.json (a few seconds after a change, and on shutdown). On start it is read
 // back, so a browser that reconnects with the same playerId finds its run (day, parts, items, seed, layout) exactly where it was.
@@ -404,6 +575,7 @@ function handleMessage(room, ws, raw) {
     if (!auth.ok) return sendError(ws, auth.full ? "room full" : "bad token"); // (the connection stays unregistered: it cannot act, relay positions or take a seat)
     if (auth.issued) safeSend(ws, JSON.stringify({ type: "welcome", playerId: msg.playerId, token: auth.issued }));
     room.conns.set(ws, msg.playerId);
+    const firstSeat = room.seats.length === 0;
     if (room.away) delete room.away[msg.playerId]; // back within the grace time: the seat was kept
     if (msg.ch === "castaway" || msg.ch === "castaway2") (room.chars || (room.chars = {}))[msg.playerId] = msg.ch;
     if (typeof msg.name === "string") { const n = cleanName(msg.name); if (n) (room.names || (room.names = {}))[msg.playerId] = n; else if (room.names) delete room.names[msg.playerId]; } // the name a player typed in the lobby ("Guest" for nobody)
@@ -428,6 +600,7 @@ function handleMessage(room, ws, raw) {
       room.status = "playing";
     }
     ensureExtra(room);
+    if (!ws.joinedAt) { ws.joinedAt = Date.now(); logEvent("join", room, ws, msg.playerId); if (firstSeat && isCoop(room.name)) logEvent("room_created", room, ws, msg.playerId); }
     return broadcast(room);
   }
 
@@ -514,6 +687,7 @@ function handleMessage(room, ws, raw) {
       }
     }
     commitFor(room, playerId, next, worldTick);
+    if (action.type === "select_level" && next.levelLocked && !flat.levelLocked) { room.startedAt = Date.now(); logEvent("session_start", { ...room, difficulty: next.difficulty || room.difficulty }, ws, playerId); }
     if (action.type === "reload") { // the rounds move from the reserve into the magazine when the reload time is over (this player's own weapon: a reload is never shared)
       const t = setTimeout(() => finishReload(room, playerId), logic.RELOAD_MS); t.unref();
     }
@@ -552,6 +726,14 @@ const server = http.createServer((req, res) => {
     for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === "IPv4" && !a.internal) addrs.push(a.address);
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     return res.end(JSON.stringify({ port: Number(PORT), addrs }));
+  }
+  if (reqPath === "/stats" || reqPath === "/stats/data") { // secret page: without the right ?key= it does not even admit to existing
+    let given = ""; try { given = new URL(req.url, "http://x").searchParams.get("key") || ""; } catch { /* no key */ }
+    const hdr = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" };
+    if (!statsKeyOk(given)) { res.writeHead(404, { "Content-Type": "text/plain", ...hdr }); return res.end("not found: " + reqPath); }
+    if (reqPath === "/stats") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", ...hdr }); return res.end(STATS_PAGE); }
+    statsData().then((d) => { res.writeHead(200, { "Content-Type": "application/json", ...hdr }); res.end(JSON.stringify(d)); }).catch(() => { res.writeHead(500, hdr); res.end("error"); });
+    return;
   }
   if (reqPath === "/favicon.ico") { res.writeHead(204); return res.end(); } // no icon file: answer quietly instead of a 404 in the console
   // The local asset previewer reads the GLB files from the project's ZOMBIES folder.
@@ -606,7 +788,8 @@ server.on("upgrade", (req, socket, head) => {
     return;
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
-    const room = getRoom(roomName);
+    const room = getRoom(roomName); room.name = roomName;
+    ws.country = countryOf(req); // (the country only: the IP is not kept)
     ws.isAlive = true;
     ws.on("pong", () => { ws.isAlive = true; });
     ws.on("error", (err) => logErr("socket error", err.message || err)); // (ws closes the connection itself after an error: 1009 for a message that is too big, 1002 for a broken frame)
@@ -621,6 +804,7 @@ server.on("upgrade", (req, socket, head) => {
     ws.on("close", () => {
       try {
         const id = room.conns.get(ws);
+        if (ws.joinedAt) logEvent("close", room, ws, id, { duration_s: Math.round((Date.now() - ws.joinedAt) / 1000) });
         room.conns.delete(ws);
         if (id && !new Set(room.conns.values()).has(id)) { // (not when the same player still has another tab open)
           (room.away || (room.away = {}))[id] = Date.now(); // the seat is kept for SEAT_GRACE_MS

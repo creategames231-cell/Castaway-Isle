@@ -9,6 +9,7 @@
     "fetch-models": "node scripts/fetch-models.js"
   },
   "dependencies": {
+    "geoip-lite": "^2.0.3",
     "ws": "^8.18.0"
   }
 }
