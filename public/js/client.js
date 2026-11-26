@@ -1861,8 +1861,14 @@ async function buildWorld(mapId, worldSeed, zoneLayout, partAt) { // zoneLayout:
   { // one more shelter spot in the middle of the lumber camp (the server accepts spot ids up to 39)
     const lc = ZN.active && ZN.spots && ZN.spots.lumber;
     if (lc) {
-      const lx = -1.5, lz = -1, c = Math.cos(lc.yaw || 0), sn = Math.sin(lc.yaw || 0); // (a free patch between the log piles and the open shed, turned with the camp)
-      const x = lc.x + lx * c + lz * sn, z = lc.z - lx * sn + lz * c, h = islandHeight(x, z);
+      let x = lc.x, z = lc.z, h = 0; // a little way outside the camp (its pad is 11 m wide): first free spot on a ring of 15 m, starting inland
+      const base = Math.atan2(lc.iz || 0, lc.ix || 1);
+      for (const k of [0, 1, -1, 2, -2, 3, -3, 4]) {
+        const a = base + k * Math.PI / 4, tx = lc.x + Math.cos(a) * 15, tz = lc.z + Math.sin(a) * 15, th = islandHeight(tx, tz);
+        const clash = Object.entries(ZN.spots).some(([name, s]) => name !== "lumber" && Math.hypot(tx - s.x, tz - s.z) < (name === "cliffs" ? 30 : s.pad + 4));
+        if (th > 0.3 && !clash) { x = tx; z = tz; h = th; break; }
+      }
+      if (!h) { x = lc.x - (lc.ix || 0) * 3; z = lc.z - (lc.iz || 0) * 3; h = islandHeight(x, z); } // (no free place around it: the edge of the pad)
       const pos = new THREE.Vector3(x, h, z);
       const flagMesh = createTentFlag(); flagMesh.position.copy(pos); scene.add(shadowify(flagMesh));
       const tentMesh = createTent(isRuins); tentMesh.position.copy(pos); tentMesh.visible = false; scene.add(shadowify(tentMesh));

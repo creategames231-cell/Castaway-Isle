@@ -389,7 +389,7 @@ export const BALANCE = {
         cave4: "A water-stained journal page: \"Day 41. The ones we sealed in did not die. They only stopped. We rolled the stones against the mouth ourselves and swore never to open it. If you are reading this, put the rocks back.\"",
         cave3: "A carved tablet: \"Those who guard the heart of the island were not always monsters.\"",
       },
-      medkit: "[E] Take the medkit", medkitTaken: "Medkit taken. Press G to heal.", medkitUsed: "Medkit used: +35 health.", medkitNone: "You have no medkit.", medkitFull: "You are already at full health.", wood: "[E] Take the old timbers", woodTaken: "Old timbers: +8 wood.", ammo: "[E] Take the ammo box", ammoTaken: "Flare ammo found!",
+      medkit: "[E] Take the medkit", medkitTaken: "Medkit taken. Press Q and pick Medkit to heal.", medkitUsed: "Medkit used: +35 health.", medkitNone: "You have no medkit.", medkitFull: "You are already at full health.", wood: "[E] Take the old timbers", woodTaken: "Old timbers: +8 wood.", ammo: "[E] Take the ammo box", ammoTaken: "Flare ammo found!",
       fuelcan: "[E] Take the can of fuel", fuelcanTaken: "A can of fuel! The vehicle will need it.",
       pack: "[E] Search the backpack", packTaken: "Supplies: some food and water.", gun: "[E] Take the old flare gun", gunTaken: "An old flare gun, still loaded.", gunAmmo: "[E] Take the spare flares",
       rumble: "Something large moves in the dark\u2026",
@@ -500,7 +500,7 @@ export const BALANCE = {
     medicineAt: ["hut-1", "hut-3", "loc-lumber", "loc-cabin", "loc-waterfall", "loc-quarry", "loc-caravan"], medicine: 1,
     landMedkits: { one: 18, two: 28 }, // loose medkits lying on the land (ids med-0, med-1, ...): more when two play
     text: {
-      medLabel: "[E] Take the medkit", medTaken: "Medkit found. Press G to heal.",
+      medLabel: "[E] Take the medkit", medTaken: "Medkit found. Press Q and pick Medkit to heal.",
       stormEnter: "A storm shelter — stay inside and storms can't hurt you.", supplyEnter: "A supply hut — someone left a crate here.", cacheEnter: "An abandoned cache hut.",
       stormSafe: "The walls hold — the storm can't reach you in here.",
       supplyLabel: "[E] Open the supply crate (food, water + a medkit)", supplyTaken: "You found food and water!",
