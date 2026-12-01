@@ -7664,6 +7664,7 @@ document.getElementById("begin").addEventListener("click", () => {
   runWithLoader(async () => {
     deathSoundPlayed = false;
     G.level = selectedLevel;
+    send(joinMsg()); // (the name typed after the page opened has not reached the server yet in a one-player game; it goes with the start, so the stats show it)
     send({ type: "reset" });
     send({ type: "action", action: { type: "select_level", level: selectedLevel, difficulty: selectedDifficulty, map: selectedMap, seed: testSeed() } });
     const run = await waitForNewRun(selectedMap); // the server chooses the seed and where everything is

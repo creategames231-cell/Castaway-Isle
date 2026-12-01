@@ -1,3 +1,13 @@
+---
+title: Castaway Isle
+emoji: 🏝️
+colorFrom: green
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Castaway Isle — Local Copy
 
 This is the actual game — the same client code and the same game rules
