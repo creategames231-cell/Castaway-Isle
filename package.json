@@ -6,6 +6,7 @@
   "description": "Castaway Isle, running entirely locally (no cloud dependency).",
   "scripts": {
     "start": "node server.js",
+    "local": "node --env-file-if-exists=.env server.js",
     "fetch-models": "node scripts/fetch-models.js"
   },
   "dependencies": {

@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>Castaway Stats</title>
+<!-- Standalone analytics page. No Render needed: it talks straight to Supabase (RPC stats_dashboard, protected by your stats key).
+     Open this file in a browser, or drop the "analytics" folder on Netlify / GitHub Pages / any static host. -->
+<style>
+:root{--bg:#0c1714;--panel:#13241f;--panel2:#182d27;--line:#244036;--fg:#e6f0ea;--muted:#8fa89d;--sand:#e8c987;--sea:#4fc3b0;--ember:#e8845a;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;padding:28px 16px 48px}
+.wrap{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+h1{font-size:28px;margin:0;letter-spacing:-.01em}h1 span{color:var(--sand)}
+.sub{color:var(--muted);margin:2px 0 0}
+.badge{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ember);border:1px solid var(--ember);padding:4px 10px;border-radius:99px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kpi,.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.kpi .l{color:var(--muted);font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+.kpi .v{font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:4px}
+.kpi .d{color:var(--sea);font-size:12px}
+.row{display:grid;grid-template-columns:2fr 1fr;gap:12px}
+@media(max-width:760px){.row,.live-grid{grid-template-columns:1fr}}
+.card h2{font-size:15px;margin:0 0 12px;font-weight:600}
+svg{width:100%;height:auto;display:block}
+.split{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:8px 0 12px;background:var(--panel2)}
+.split i{display:block}
+.leg{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+.leg b{font-size:20px;display:block}.leg small{color:var(--muted)}
+.c{display:grid;grid-template-columns:90px 1fr 44px;gap:8px;align-items:center;margin:7px 0;font-variant-numeric:tabular-nums}
+.c .bar{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}
+.c .bar i{display:block;height:100%;background:var(--sea)}
+.c span:last-child{text-align:right;color:var(--muted)}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:560px}
+th{text-align:left;color:var(--muted);font-weight:500;font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+.code{font-family:ui-monospace,Consolas,monospace;color:var(--sand);letter-spacing:.08em}
+.pill{font-size:11px;padding:2px 9px;border-radius:99px;border:1px solid}
+.live{color:var(--sea);border-color:var(--sea)}.done{color:var(--muted);border-color:var(--line)}
+.m{color:var(--sea)}.s{color:var(--sand)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--sea);margin-right:8px;box-shadow:0 0 0 4px rgba(79,195,176,.2)}
+.hint{color:var(--muted);font-weight:400;font-size:12px;margin-left:8px}
+.live-grid{display:grid;grid-template-columns:3fr 2fr;gap:20px}
+.lh{color:var(--muted);font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px}.lh b{color:var(--fg);font-size:14px;margin-left:6px}
+.room{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+.room .top{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--bg);border:1px solid var(--line)}
+.chip.host{border-color:var(--sand);color:var(--sand)}
+.sp{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.sp:last-child{border-bottom:0}.sp span:last-child{color:var(--muted);white-space:nowrap}
+.muted{color:var(--muted)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:12px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{font:inherit;font-size:12px;padding:5px 11px;background:var(--panel2);color:var(--muted);border:0;border-right:1px solid var(--line);cursor:pointer}
+.seg button:last-child{border-right:0}.seg button.on{background:var(--sea);color:#0c1714;font-weight:600}
+.dt{font-size:12px;color:var(--muted);display:inline-flex;gap:6px;align-items:center}
+.dt input{font:inherit;font-size:12px;padding:4px 6px;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;color-scheme:dark}
+.rsum{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:10px;color:var(--muted);font-size:12px}.rsum b{color:var(--fg);font-size:15px;margin-right:4px}
+.bar-hit:hover rect{opacity:.75}
+.bar-hit{cursor:pointer}
+.ctip{min-height:1.4em;margin-top:8px;color:var(--sand);font-size:13px}
+/* phones */
+@media(max-width:640px){
+  body{padding:16px 10px 40px}
+  .wrap{gap:14px}
+  h1{font-size:22px}
+  .kpis{grid-template-columns:1fr 1fr;gap:8px}
+  .kpi,.card{padding:12px;border-radius:9px}
+  .kpi .v{font-size:26px}
+  .kpi .l{font-size:11px}
+  .ctl{gap:8px}
+  .seg button{padding:8px 12px;font-size:13px}
+  .dt{flex:1 1 130px;justify-content:space-between;font-size:13px}
+  .dt input{font-size:16px;padding:6px;flex:1;min-width:0}
+  .c{grid-template-columns:80px 1fr 36px}
+  .live-grid{gap:14px}
+  .rsum{flex-direction:column}
+  .tw{overflow:visible}
+  table{min-width:0}
+  thead{display:none}
+  tbody,tr{display:block}
+  tr{border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin-bottom:8px;background:var(--panel2)}
+  td{display:flex;justify-content:space-between;align-items:center;gap:12px;border:0;padding:5px 0;text-align:right}
+  td::before{content:attr(data-label);color:var(--muted);font-size:11px;letter-spacing:.06em;text-transform:uppercase;text-align:left}
+  td[colspan]{display:block;text-align:left}td[colspan]::before{content:none}
+  #login{margin-top:8vh;padding:0 4px}
+}
+#login input{font-size:16px}
+#login{max-width:360px;margin:12vh auto 0;display:flex;flex-direction:column;gap:10px}
+#login input,#login button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--fg)}
+#login button{background:var(--sea);color:#0c1714;border:0;font-weight:600;cursor:pointer}
+#err{color:var(--ember);min-height:1.4em}
+</style></head><body>
+<form id="login" hidden>
+  <h1>Castaway <span>Stats</span></h1>
+  <input id="keyin" type="password" placeholder="Stats key" autocomplete="current-password" autofocus>
+  <button type="submit">Open</button>
+  <div id="err"></div>
+</form>
+<div class="wrap" id="app" hidden>
+  <header><div><h1>Castaway <span>Stats</span></h1><p class="sub">Secret admin page. Only opens with your key.</p></div><span class="badge" id="state">loading...</span></header>
+  <section class="kpis" id="kpis"></section>
+  <section class="card">
+    <h2><span class="dot"></span>Live now <small class="hint">auto-refreshes every 15 seconds, estimated from the last 3 hours of events</small></h2>
+    <div class="live-grid">
+      <div><div class="lh">Multiplayer rooms <b id="nrooms"></b></div><div id="liverooms"></div></div>
+      <div><div class="lh">Single player <b id="nsingle"></b></div><div id="livesingle"></div></div>
+    </div>
+  </section>
+  <section class="row">
+    <div class="card">
+      <h2 id="ctitle">Activity</h2>
+      <div class="ctl">
+        <div class="seg" id="presets"><button type="button" data-d="7">7D</button><button type="button" data-d="14">14D</button><button type="button" data-d="30">30D</button><button type="button" data-d="90">90D</button><button type="button" data-d="365">1Y</button></div>
+        <div class="seg" id="metric"><button type="button" data-m="players">Players</button><button type="button" data-m="sessions">Sessions</button></div>
+        <label class="dt">From <input type="date" id="dfrom"></label><label class="dt">To <input type="date" id="dto"></label>
+      </div>
+      <div id="chart"></div>
+      <div class="ctip" id="ctip">Tap or hover a bar for that day's numbers</div>
+      <div class="rsum" id="rsum"></div>
+    </div>
+    <div class="card">
+      <h2>Players: single vs multiplayer</h2>
+      <div class="split" id="split"></div>
+      <div class="leg" id="leg"></div>
+      <h2 style="margin-top:22px">Players by country</h2>
+      <div id="countries"></div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Recent players <small class="hint">last 20 visits, live and finished</small></h2>
+    <div class="tw"><table>
+      <thead><tr><th>Name</th><th>Mode</th><th>Difficulty</th><th>Country</th><th>Status</th><th>Played for</th><th>Joined</th></tr></thead>
+      <tbody id="recent"><tr><td colspan="7" class="muted">Loading...</td></tr></tbody>
+    </table></div>
+  </section>
+  <section class="card">
+    <h2>Latest rooms</h2>
+    <div class="tw"><table>
+      <thead><tr><th>Room code</th><th>Created by</th><th>Difficulty</th><th>Players</th><th>Country</th><th>Status</th><th>Created</th></tr></thead>
+      <tbody id="rooms"></tbody>
+    </table></div>
+  </section>
+</div>
+<script>
+// The anon key is public by design; the data is only reachable through stats_dashboard(), which checks your stats key.
+var SB_URL = "https://yvsrkvuzrdqczbmvvxyk.supabase.co";
+var SB_ANON = "sb_publishable__t9LVPzyGpj4SsCN-N-U7Q_lqtjPXOW";
+var KEY = (location.hash.slice(1) && decodeURIComponent(location.hash.slice(1))) || localStorage.getItem("castawayStatsKey") || "";
+var timer = null;
+var $ = function (id) { return document.getElementById(id); };
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function num(n) { return Number(n || 0).toLocaleString(); }
+function ago(t) { var m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " hr ago" : Math.round(m / 1440) + " d ago"; }
+var DN = null; try { DN = new Intl.DisplayNames(["en"], { type: "region" }); } catch (e) { }
+function cname(c) { try { return DN ? DN.of(c) : c; } catch (e) { return c; } }
+function diff(d) { return d ? String(d).charAt(0).toUpperCase() + String(d).slice(1) : "-"; }
+
+// live = players whose newest join/close event is a join (see the SQL function). Rooms: group those by room code.
+function buildLive(rows) {
+  var rooms = {}, single = [];
+  (rows || []).forEach(function (p) {
+    var mins = Math.max(0, Math.round((Date.now() - new Date(p.created_at).getTime()) / 60000));
+    if (p.mode === "coop" && p.room) { var r = rooms[p.room] || (rooms[p.room] = { code: p.room, difficulty: p.difficulty, mins: 0, lobby: false, players: [] }); r.players.push({ name: p.name, host: false }); r.mins = Math.max(r.mins, mins); if (p.difficulty) r.difficulty = p.difficulty; }
+    else single.push({ name: p.name, difficulty: p.difficulty, mins: mins });
+  });
+  var list = Object.keys(rooms).map(function (k) { return rooms[k]; });
+  list.forEach(function (r) { if (r.players[0]) r.players[0].host = true; });
+  return { rooms: list, single: single };
+}
+
+// Activity chart: one bar per day (or per month when the range is longer than ~3 months). The numbers come from the SQL function for the chosen range.
+var METRIC = "players", RANGE = { from: null, to: null };
+function ymd(d) { return d.toISOString().slice(0, 10); }
+var LAST = null;
+function renderChart(h) {
+  LAST = h;
+  var rg = h.range || {}, series = h.series || [], tot = h.rangeTotals || {}, monthly = rg.unit === "month", key = METRIC;
+  var cw = $("chart").clientWidth, W = Math.max(280, cw || 640), H = W < 500 ? 200 : 220, pl = 30, pb = 26, // (drawn at the real width of the screen, so the numbers stay readable on a phone)
+ max = Math.max(4, Math.max.apply(null, series.map(function (x) { return x[key]; }))), bw = (W - pl) / Math.max(1, series.length), s = "";
+  [0, 1, 2, 3, 4].forEach(function (i) { var v = Math.round(max * i / 4), y = H - pb - (v / max) * (H - pb - 8); s += '<line x1="' + pl + '" x2="' + W + '" y1="' + y + '" y2="' + y + '" stroke="#244036"/><text x="' + (pl - 6) + '" y="' + (y + 4) + '" text-anchor="end" font-size="11" fill="#8fa89d">' + v + '</text>'; });
+  var every = Math.max(1, Math.ceil(series.length / Math.max(2, Math.floor((W - pl) / (monthly ? 52 : 46)))));
+  series.forEach(function (x, i) {
+    var dt = new Date(x.day + "T00:00:00Z"), hh = (x[key] / max) * (H - pb - 8), px = pl + i * bw + bw * .15, y = H - pb - hh;
+    var label = monthly ? dt.toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" }) : dt.toLocaleString("en", { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+    s += '<g class="bar-hit" data-tip="' + esc(label + ": " + x.players + " players, " + x.sessions + " sessions") + '"><title>' + esc(label) + ": " + x.players + " players, " + x.sessions + ' sessions</title><rect x="' + (pl + i * bw) + '" y="0" width="' + bw + '" height="' + (H - pb) + '" fill="transparent"/>' +
+      '<rect x="' + px + '" y="' + y + '" width="' + (bw * .7) + '" height="' + Math.max(hh, x[key] ? 2 : 0) + '" rx="3" fill="' + (i === series.length - 1 ? "#e8c987" : "#4fc3b0") + '"/></g>';
+    if (i % every === 0 || (i === series.length - 1 && i % every >= every * 0.6)) s += '<text x="' + (px + bw * .35) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#8fa89d">' + (monthly ? dt.toLocaleString("en", { month: "short", year: "2-digit", timeZone: "UTC" }) : dt.getUTCDate() + " " + dt.toLocaleString("en", { month: "short", timeZone: "UTC" })) + '</text>';
+  });
+  $("ctitle").textContent = (key === "players" ? "Players" : "Sessions") + " per " + (monthly ? "month" : "day") + ", " + rg.from + " to " + rg.to;
+  $("chart").innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Activity chart">' + s + '</svg>';
+  $("rsum").innerHTML = '<span><b>' + num(tot.players) + '</b>different players in this range</span><span><b>' + num(tot.sessions) + '</b>sessions</span><span><b>' + num(tot.rooms) + '</b>co-op rooms</span><span><b>' + num(tot.single) + '</b>single / <b>' + num(tot.coop) + '</b>multiplayer players</span>';
+  RANGE = { from: rg.from, to: rg.to };
+  $("dfrom").value = rg.from; $("dto").value = rg.to; $("dto").max = $("dfrom").max = ymd(new Date());
+  Array.prototype.forEach.call($("metric").children, function (b) { b.classList.toggle("on", b.dataset.m === METRIC); });
+  var span = Math.round((new Date(rg.to) - new Date(rg.from)) / 864e5) + 1, isToday = rg.to === ymd(new Date());
+  Array.prototype.forEach.call($("presets").children, function (b) { b.classList.toggle("on", isToday && Number(b.dataset.d) === span); });
+}
+function showTip(e) { var g = e.target.closest && e.target.closest(".bar-hit"); if (g) $("ctip").textContent = g.getAttribute("data-tip"); } // (a phone has no hover: a tap shows the numbers)
+$("chart").addEventListener("click", showTip); $("chart").addEventListener("mouseover", showTip);
+var rsT = null; window.addEventListener("resize", function () { clearTimeout(rsT); rsT = setTimeout(function () { if (LAST && !$("app").hidden) renderChart(LAST); }, 150); });
+function reload() { clearInterval(timer); timer = null; load(true); }
+$("presets").addEventListener("click", function (e) { var d = Number(e.target.dataset.d); if (!d) return; var t = new Date(); RANGE = { from: ymd(new Date(t.getTime() - (d - 1) * 864e5)), to: ymd(t) }; reload(); });
+$("metric").addEventListener("click", function (e) { if (!e.target.dataset.m) return; METRIC = e.target.dataset.m; reload(); });
+$("dfrom").addEventListener("change", function () { if ($("dfrom").value) { RANGE.from = $("dfrom").value; if (RANGE.to && RANGE.to < RANGE.from) RANGE.to = RANGE.from; reload(); } });
+$("dto").addEventListener("change", function () { if ($("dto").value) { RANGE.to = $("dto").value; if (RANGE.from && RANGE.from > RANGE.to) RANGE.from = RANGE.to; reload(); } });
+
+function render(h) {
+  var live = buildLive(h.live), t = h.totals || {};
+  var nOnline = live.single.length + live.rooms.reduce(function (a, r) { return a + r.players.length; }, 0);
+  $("state").textContent = "Live data";
+  var k = [["Players so far", num(t.players), "+" + num(t.players_week) + " this week"], ["Sessions", num(t.sessions), "+" + num(t.sessions_week) + " this week"], ["Room codes created", num(t.rooms), "+" + num(t.rooms_week) + " this week"], ["Online now", num(nOnline), live.rooms.length + " co-op rooms, " + live.single.length + " single"]];
+  $("kpis").innerHTML = k.map(function (x) { return '<div class="kpi"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + esc(x[2]) + '</div></div>'; }).join("");
+
+  $("nrooms").textContent = live.rooms.length + " rooms, " + live.rooms.reduce(function (a, r) { return a + r.players.length; }, 0) + " players";
+  $("liverooms").innerHTML = live.rooms.length ? live.rooms.map(function (r) {
+    return '<div class="room"><div class="top"><span><span class="code">' + esc(r.code) + '</span> <small class="muted">' + esc(diff(r.difficulty)) + '</small></span><small class="muted">' + r.players.length + '/2 players, ' + r.mins + ' min</small></div><div class="chips">' +
+      r.players.map(function (p) { return '<span class="chip' + (p.host ? " host" : "") + '">' + esc(p.name) + (p.host ? " (host)" : "") + '</span>'; }).join("") + '</div></div>';
+  }).join("") : '<div class="muted">No rooms</div>';
+  $("nsingle").textContent = live.single.length + " players";
+  $("livesingle").innerHTML = live.single.length ? live.single.map(function (p) { return '<div class="sp"><span>' + esc(p.name) + ' <small class="muted">' + esc(diff(p.difficulty)) + '</small></span><span>' + p.mins + ' min</span></div>'; }).join("") : '<div class="muted">None</div>';
+
+  renderChart(h);
+
+  // Distinct players per mode (one person who tried both counts in both, so the two can add up to more than "Players so far").
+  var ms = { single: 0, coop: 0 }; (h.modes || []).forEach(function (m) { ms[m.mode] = Number(m.players); });
+  var tot = ms.single + ms.coop, ps = tot ? Math.round(ms.single / tot * 100) : 0, pm = tot ? 100 - ps : 0;
+  $("split").innerHTML = tot ? '<i style="width:' + ps + '%;background:var(--sand)"></i><i style="width:' + pm + '%;background:var(--sea)"></i>' : "";
+  $("leg").innerHTML = '<div><b class="s">' + num(ms.single) + '</b><small>Single player (' + ps + '%)</small></div><div style="text-align:right"><b class="m">' + num(ms.coop) + '</b><small>Multiplayer (' + pm + '%)</small></div>';
+  var cs = h.countries || [], cmax = Math.max(1, cs.length ? Number(cs[0].players) : 1);
+  $("countries").innerHTML = cs.length ? cs.map(function (c) { return '<div class="c"><span>' + esc(cname(c.country)) + '</span><div class="bar"><i style="width:' + (c.players / cmax * 100) + '%"></i></div><span>' + num(c.players) + '</span></div>'; }).join("") : '<div class="muted">No data yet</div>';
+
+  var liveCodes = {}; live.rooms.forEach(function (r) { liveCodes[r.code] = r; });
+  $("rooms").innerHTML = (h.rooms || []).length ? h.rooms.map(function (r) { var lv = liveCodes[r.room];
+    return '<tr><td class="code" data-label="Room code">' + esc(r.room) + '</td><td data-label="Created by">' + esc(r.created_by || "Guest") + '</td><td class="m" data-label="Difficulty">' + esc(diff(lv ? lv.difficulty : r.difficulty)) + '</td><td data-label="Players">' + (lv ? lv.players.length : (r.players || "-")) + '/2</td><td data-label="Country">' + esc(r.country ? cname(r.country) : "-") + '</td><td data-label="Status"><span class="pill ' + (lv ? "live" : "done") + '">' + (lv ? "Playing" : "Ended") + '</span></td><td data-label="Created">' + ago(r.created_at) + '</td></tr>'; }).join("") : '<tr><td colspan="7" class="muted">No rooms yet</td></tr>';
+}
+
+function dur(s) { s = Number(s); if (!s && s !== 0) return "-"; return s < 60 ? s + " sec" : s < 3600 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(1) + " hr"; }
+function loadRecent() {
+  fetch(SB_URL + "/rest/v1/rpc/stats_recent", { method: "POST", cache: "no-store", headers: { apikey: SB_ANON, "Content-Type": "application/json" }, body: JSON.stringify({ p_key: KEY }) })
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (rows) {
+      $("recent").innerHTML = rows.length ? rows.map(function (p) {
+        var mins = Math.max(0, Math.round((Date.now() - new Date(p.joined_at).getTime()) / 60000));
+        return '<tr><td data-label="Name">' + esc(p.name || "Guest") + '</td><td class="' + (p.mode === "coop" ? "m" : "s") + '" data-label="Mode"><span>' + (p.mode === "coop" ? "Multiplayer" : "Single") + (p.room ? ' <span class="code">' + esc(p.room) + '</span>' : "") + '</span></td><td data-label="Difficulty">' + esc(diff(p.difficulty)) + '</td><td data-label="Country">' + esc(p.country ? cname(p.country) : "-") + '</td><td data-label="Status"><span class="pill ' + (p.playing ? "live" : "done") + '">' + (p.playing ? "Playing" : "Finished") + '</span></td><td data-label="Played for">' + (p.playing ? mins + " min so far" : dur(p.duration_s)) + '</td><td data-label="Joined">' + ago(p.joined_at) + '</td></tr>';
+      }).join("") : '<tr><td colspan="7" class="muted">No players yet</td></tr>';
+    })
+    .catch(function () { $("recent").innerHTML = '<tr><td colspan="7" class="muted">Recent players not available yet (run the stats_recent SQL in Supabase)</td></tr>'; });
+}
+function showLogin(msg) { clearInterval(timer); $("app").hidden = true; $("login").hidden = false; $("err").textContent = msg || ""; $("keyin").focus(); }
+function load(first) {
+  fetch(SB_URL + "/rest/v1/rpc/stats_dashboard", { method: "POST", cache: "no-store", headers: { apikey: SB_ANON, "Content-Type": "application/json" }, body: JSON.stringify({ p_key: KEY, p_from: RANGE.from, p_to: RANGE.to }) })
+    .then(function (r) { if (r.status === 403 || r.status === 401) throw new Error("key"); if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (d) { localStorage.setItem("castawayStatsKey", KEY); $("login").hidden = true; $("app").hidden = false; render(d); loadRecent(); if (!timer || first) { clearInterval(timer); timer = setInterval(load, 15000); } })
+    .catch(function (e) { if (e.message === "key") { localStorage.removeItem("castawayStatsKey"); showLogin(KEY ? "Wrong key" : ""); } else if ($("app").hidden) showLogin("Connection problem"); else $("state").textContent = "Connection problem"; });
+}
+$("login").addEventListener("submit", function (e) { e.preventDefault(); KEY = $("keyin").value.trim(); if (KEY) load(true); });
+if (KEY) load(true); else showLogin();
+</script></body></html>
