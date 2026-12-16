@@ -4731,8 +4731,7 @@ function refreshMenuBest() {
   const ic = (d) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + d + "</svg>";
   el.innerHTML = b.runs
     ? '<span class="mb">' + ic('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10 H20.5 M8 3 V7 M16 3 V7"/>') + "Best run: " + b.days + " day" + (b.days === 1 ? "" : "s") + " survived</span><i></i>" +
-    '<span class="mb">' + ic('<path d="M4 20 L13 11 M15 4 L20 9 L17 12 L12 7 Z M5 5 L11 11"/>') + b.parts + "/" + B.parts.length + " parts</span><i></i>" +
-    '<span class="mb">' + ic('<circle cx="14" cy="5" r="2"/><path d="M10 21 L12 14 L9 12 L11 8 L15 10 L18 13 M12 14 L15 21 M8 9 L5 12"/>') + b.runs + " run" + (b.runs === 1 ? "" : "s") + "</span>"
+    '<span class="mb">' + ic('<path d="M4 20 L13 11 M15 4 L20 9 L17 12 L12 7 Z M5 5 L11 11"/>') + b.parts + "/" + B.parts.length + " parts</span>"
     : "";
 }
 // why the run ended (for the defeat screen): the Warden / a creature (it bit us in the last few seconds), the storm, or the body giving out (thirst, hunger, or nothing in particular)

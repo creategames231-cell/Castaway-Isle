@@ -1,154 +1,373 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-<title>Castaway Stats</title>
+<title>Castaway Isle Analytics</title>
+<link rel="icon" href="logo.png" type="image/png">
 <!-- Standalone analytics page. No Render needed: it talks straight to Supabase (RPC stats_dashboard, protected by your stats key).
      Open this file in a browser, or drop the "analytics" folder on Netlify / GitHub Pages / any static host. -->
 <style>
-:root{--bg:#0c1714;--panel:#13241f;--panel2:#182d27;--line:#244036;--fg:#e6f0ea;--muted:#8fa89d;--sand:#e8c987;--sea:#4fc3b0;--ember:#e8845a;color-scheme:dark}
+:root{
+  --bg:#050a09;--bg2:#0a1412;--panel:#0f1c19;--panel2:#142521;--line:#1c332d;--line2:#2b4a41;
+  --fg:#f0faf6;--muted:#8fb3a6;--dim:#5d7d72;--sand:#f2d48f;--sea:#43e0c2;--sea2:#17a388;--ember:#f29a6e;--r:16px;
+  --shadow:0 1px 0 rgba(255,255,255,.05) inset,0 -1px 0 rgba(0,0,0,.4) inset,0 24px 48px -22px rgba(0,0,0,.9),0 2px 6px rgba(0,0,0,.4);
+  color-scheme:dark
+}
 *{box-sizing:border-box}
 [hidden]{display:none !important}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;padding:28px 16px 48px}
-.wrap{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
-header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
-h1{font-size:28px;margin:0;letter-spacing:-.01em}h1 span{color:var(--sand)}
-.sub{color:var(--muted);margin:2px 0 0}
-.badge{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ember);border:1px solid var(--ember);padding:4px 10px;border-radius:99px}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
-.kpi,.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
-.kpi .l{color:var(--muted);font-size:12px;letter-spacing:.06em;text-transform:uppercase}
-.kpi .v{font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:4px}
-.kpi .d{color:var(--sea);font-size:12px}
-.row{display:grid;grid-template-columns:2fr 1fr;gap:12px}
-@media(max-width:760px){.row,.live-grid{grid-template-columns:1fr}}
-.card h2{font-size:15px;margin:0 0 12px;font-weight:600}
-svg{width:100%;height:auto;display:block}
-.split{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:8px 0 12px;background:var(--panel2)}
-.split i{display:block}
-.leg{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
-.leg b{font-size:20px;display:block}.leg small{color:var(--muted)}
-.c{display:grid;grid-template-columns:90px 1fr 44px;gap:8px;align-items:center;margin:7px 0;font-variant-numeric:tabular-nums}
-.c .bar{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}
-.c .bar i{display:block;height:100%;background:var(--sea)}
-.c span:last-child{text-align:right;color:var(--muted)}
-.tw{overflow-x:auto}
-table{width:100%;border-collapse:collapse;min-width:560px}
-th{text-align:left;color:var(--muted);font-weight:500;font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:8px 10px;border-bottom:1px solid var(--line)}
-td{padding:10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
-tr:last-child td{border-bottom:0}
-.code{font-family:ui-monospace,Consolas,monospace;color:var(--sand);letter-spacing:.08em}
-.pill{font-size:11px;padding:2px 9px;border-radius:99px;border:1px solid}
-.live{color:var(--sea);border-color:var(--sea)}.done{color:var(--muted);border-color:var(--line)}
-.m{color:var(--sea)}.s{color:var(--sand)}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--sea);margin-right:8px;box-shadow:0 0 0 4px rgba(79,195,176,.2)}
-.hint{color:var(--muted);font-weight:400;font-size:12px;margin-left:8px}
-.live-grid{display:grid;grid-template-columns:3fr 2fr;gap:20px}
-.lh{color:var(--muted);font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px}.lh b{color:var(--fg);font-size:14px;margin-left:6px}
-.room{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px}
-.room .top{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px}
-.chips{display:flex;flex-wrap:wrap;gap:6px}
-.chip{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--bg);border:1px solid var(--line)}
-.chip.host{border-color:var(--sand);color:var(--sand)}
-.sp{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
-.sp:last-child{border-bottom:0}.sp span:last-child{color:var(--muted);white-space:nowrap}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;min-height:100vh;color:var(--fg);
+  font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  background:radial-gradient(1000px 520px at 8% -12%,rgba(67,224,194,.13),transparent 62%),
+             radial-gradient(800px 480px at 100% 4%,rgba(242,212,143,.07),transparent 60%),
+             linear-gradient(180deg,#081311 0%,var(--bg) 60%),var(--bg)
+}
+.wrap{max-width:1200px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+header{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:center;justify-content:space-between}
+.brand{display:flex;align-items:center;gap:14px;min-width:0}
+.logo{width:56px;height:56px;flex:0 0 56px;border-radius:14px;box-shadow:0 10px 24px -8px rgba(0,0,0,.8),0 0 0 1px rgba(233,201,133,.25),0 0 22px rgba(242,212,143,.18);object-fit:cover}
+#login .brand{margin-bottom:4px}
+h1{font-size:28px;font-weight:700;margin:0;letter-spacing:-.02em;line-height:1.15}
+h1 span{color:var(--sand)}
+.sub{color:var(--muted);margin:4px 0 0;font-size:13px}
+
+/* live-data indicator */
+.pill-live{
+  display:inline-flex;align-items:center;gap:9px;padding:7px 13px;border-radius:999px;white-space:nowrap;
+  font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--sea);border:1px solid rgba(61,214,184,.35);background:rgba(61,214,184,.08)
+}
+.pill-live::before{
+  content:"";width:8px;height:8px;border-radius:50%;background:var(--sea);
+  animation:ping 2s ease-out infinite
+}
+.pill-live.idle{color:var(--muted);border-color:var(--line2);background:transparent}
+.pill-live.idle::before{background:var(--dim);animation:none}
+.pill-live.bad{color:var(--ember);border-color:rgba(238,138,94,.45);background:rgba(238,138,94,.08)}
+.pill-live.bad::before{background:var(--ember);animation:none}
+@keyframes ping{0%{box-shadow:0 0 0 0 rgba(61,214,184,.55)}70%,100%{box-shadow:0 0 0 9px rgba(61,214,184,0)}}
+
+/* cards */
+.card,.kpi{
+  background:linear-gradient(165deg,#132823 0%,var(--panel) 40%,var(--bg2) 100%);border:1px solid var(--line);
+  border-radius:var(--r);padding:20px;min-width:0;box-shadow:var(--shadow);
+  transition:border-color .25s ease,transform .25s ease,box-shadow .25s ease
+}
+.card:hover{border-color:var(--line2);box-shadow:var(--shadow),0 0 0 1px rgba(67,224,194,.06),0 30px 60px -30px rgba(67,224,194,.18)}
+.card>h2:first-child{position:relative;padding-left:12px}
+.card>h2:first-child::before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:3px;border-radius:3px;background:linear-gradient(180deg,var(--sea),var(--sea2));box-shadow:0 0 12px rgba(67,224,194,.6)}
+.card h2{font-size:15px;font-weight:600;margin:0 0 14px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;letter-spacing:-.005em}
+.hint{color:var(--muted);font-weight:400;font-size:12px}
 .muted{color:var(--muted)}
-.ctl{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:12px}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.seg button{font:inherit;font-size:12px;padding:5px 11px;background:var(--panel2);color:var(--muted);border:0;border-right:1px solid var(--line);cursor:pointer}
-.seg button:last-child{border-right:0}.seg button.on{background:var(--sea);color:#0c1714;font-weight:600}
+
+/* KPIs */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.kpi{position:relative;overflow:hidden}
+.kpi::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,var(--sea),transparent);opacity:.7}
+.kpi{transform-style:preserve-3d}
+.kpi:hover{transform:perspective(900px) rotateX(4deg) translateY(-4px);border-color:var(--line2);box-shadow:var(--shadow),0 0 0 1px rgba(67,224,194,.08),0 28px 50px -22px rgba(67,224,194,.35)}
+.kpi .l{color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.kpi .v{font-size:40px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:6px;letter-spacing:-.03em;line-height:1.1;background:linear-gradient(180deg,#ffffff 30%,#9fe8d6);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:0 10px 24px rgba(67,224,194,.15)}
+.kpi:nth-child(3) .v{background:linear-gradient(180deg,#ffffff 30%,#f6dca0);-webkit-background-clip:text;background-clip:text}
+.kpi .d{font-weight:600}
+.kpi .d{color:var(--sea);font-size:12px;margin-top:6px}
+
+/* live now */
+.live-title{align-items:center}
+.live-grid{display:grid;grid-template-columns:3fr 2fr;gap:0}
+.live-grid>div{min-width:0;padding:0 20px}
+.live-grid>div:first-child{padding-left:0}
+.live-grid>div+div{border-left:1px solid var(--line)}
+.lh{color:var(--muted);font-size:12px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;margin-bottom:10px;display:flex;align-items:baseline;gap:8px}
+.lh b{color:var(--fg);font-size:14px;letter-spacing:0;text-transform:none;font-weight:600}
+.room{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:8px;transition:border-color .2s}
+.room:hover{border-color:var(--line2)}
+.room .top{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:12px;padding:3px 11px;border-radius:999px;background:var(--bg);border:1px solid var(--line2)}
+.chip.host{border-color:var(--sand);color:var(--sand)}
+.sp{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line)}
+.sp:last-child{border-bottom:0}
+.sp span:last-child{color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* analytics */
+.row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:18px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center;margin-bottom:10px}
+.seg{display:inline-flex;padding:3px;gap:2px;border:1px solid var(--line);border-radius:11px;background:linear-gradient(180deg,#07100e,#0c1815);box-shadow:inset 0 2px 6px rgba(0,0,0,.6),0 1px 0 rgba(255,255,255,.04)}
+.seg button{
+  font:inherit;font-size:12px;font-weight:600;padding:6px 12px;border:0;border-radius:7px;
+  background:transparent;color:var(--muted);cursor:pointer;transition:background .15s,color .15s
+}
+.seg button:hover{color:var(--fg);background:var(--panel2)}
+.seg button:focus-visible,.dt input:focus-visible,.pill-live:focus-visible{outline:2px solid var(--sea);outline-offset:2px}
+.seg button.on{background:linear-gradient(180deg,#6ff0d6,var(--sea) 45%,var(--sea2));color:#04201a;box-shadow:0 2px 0 #0d6e5c,0 6px 14px -4px rgba(67,224,194,.55),inset 0 1px 0 rgba(255,255,255,.5)}
 .dt{font-size:12px;color:var(--muted);display:inline-flex;gap:6px;align-items:center}
-.dt input{font:inherit;font-size:12px;padding:4px 6px;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;color-scheme:dark}
-.rsum{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:10px;color:var(--muted);font-size:12px}.rsum b{color:var(--fg);font-size:15px;margin-right:4px}
-.bar-hit:hover rect{opacity:.75}
+.dt input{font:inherit;font-size:12px;padding:5px 8px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;color-scheme:dark}
+#chart{width:100%}
+#chart svg{width:100%;height:auto;display:block;overflow:visible}
+#chart .gl{stroke:var(--line);stroke-width:1}
+#chart .ax{font-size:11px;fill:var(--dim);font-variant-numeric:tabular-nums}
+.area{fill:url(#areaG)}
+.trend{fill:none;stroke:url(#lineG);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
 .bar-hit{cursor:pointer}
-.ctip{min-height:1.4em;margin-top:8px;color:var(--sand);font-size:13px}
-/* phones */
+.bar-hit .guide{stroke:var(--line2);stroke-dasharray:3 4;opacity:0;transition:opacity .15s}
+.bar-hit .pt{transform-box:fill-box;transform-origin:center;transition:transform .15s}
+.bar-hit:hover .guide{opacity:1}
+.bar-hit:hover .pt{transform:scale(1.5)}
+.ctip{min-height:1.4em;margin-top:10px;color:var(--sand);font-size:13px}
+.rsum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
+.rsum span{background:linear-gradient(180deg,#17302a,var(--panel2));border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:var(--muted);font-size:12px;line-height:1.35;box-shadow:var(--shadow);transition:transform .2s ease,border-color .2s}
+.rsum span:hover{transform:translateY(-2px);border-color:var(--line2)}
+.rsum span>b:first-child{display:block;color:var(--fg);font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;margin-bottom:2px}
+.rsum span>b{color:var(--fg);font-weight:700;font-variant-numeric:tabular-nums}
+
+.donut{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+#split{flex:0 0 150px;width:150px}
+#split svg{width:150px;height:150px;display:block;filter:drop-shadow(0 12px 16px rgba(0,0,0,.55)) drop-shadow(0 0 18px rgba(67,224,194,.18))}
+#split .dn-big{font-size:22px;font-weight:700;fill:var(--fg);font-variant-numeric:tabular-nums}
+#split .dn-sm{font-size:10px;letter-spacing:.1em;text-transform:uppercase;fill:var(--muted)}
+#split .arc-s{transition:stroke-dasharray .4s ease}
+#leg{flex:1 1 170px;max-width:260px;min-width:150px;display:flex;flex-direction:column;gap:14px}
+.lg{display:grid;grid-template-columns:10px 1fr auto;gap:10px;align-items:center}
+.lg i{width:10px;height:10px;border-radius:3px;display:block}
+.lg b{font-size:20px;font-weight:700;display:block;line-height:1.1;font-variant-numeric:tabular-nums}
+.lg small{color:var(--muted);font-size:12px}
+.lg em{font-style:normal;font-size:13px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
+.s{color:var(--sand)}.m{color:var(--sea)}
+.sub-h{margin:24px 0 12px}
+.c{display:grid;grid-template-columns:96px 1fr 44px;gap:10px;align-items:center;margin:9px 0;font-variant-numeric:tabular-nums;font-size:13px}
+.c .bar{height:8px;background:var(--panel2);border-radius:999px;overflow:hidden}
+.c .bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--sea2,#1fa98f),var(--sea))}
+.c span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c span:last-child{text-align:right;color:var(--muted)}
+
+/* tables */
+.tw{overflow-x:auto;margin:0 -6px}
+table{width:100%;border-collapse:separate;border-spacing:0;min-width:620px}
+th{text-align:left;color:var(--dim);font-weight:600;font-size:11px;letter-spacing:.09em;text-transform:uppercase;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:12px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;vertical-align:middle}
+tbody tr{transition:background .15s}
+tbody tr:hover td{background:rgba(255,255,255,.018)}
+tr:last-child td{border-bottom:0}
+.code{font-family:ui-monospace,Consolas,monospace;color:var(--sand);letter-spacing:.08em;font-size:13px}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:600;padding:3px 11px;border-radius:999px;border:1px solid var(--line2);white-space:nowrap}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.9}
+.pill.live{color:var(--sea);border-color:rgba(61,214,184,.35);background:rgba(61,214,184,.08)}
+.pill.done{color:var(--muted);background:rgba(255,255,255,.02)}
+.pill.done::before{opacity:.45}
+.pill.live::before{animation:ping 2s ease-out infinite}
+
+/* login */
+#login{max-width:380px;margin:12vh auto 0;display:flex;flex-direction:column;gap:12px;padding:28px;border:1px solid var(--line);border-radius:var(--r);background:linear-gradient(180deg,var(--panel),var(--bg2))}
+#login input,#login button{font:inherit;padding:11px 13px;border-radius:10px;border:1px solid var(--line2);background:var(--bg);color:var(--fg)}
+#login input:focus-visible{outline:2px solid var(--sea);outline-offset:1px}
+#login button{background:var(--sea);color:#06201a;border:0;font-weight:700;cursor:pointer;transition:filter .15s}
+#login button:hover{filter:brightness(1.07)}
+#login .sub{margin-top:-6px}
+#err{color:var(--ember);min-height:1.4em;font-size:13px}
+
+/* app shell: sidebar + main */
+.shell{display:grid;grid-template-columns:264px minmax(0,1fr);min-height:100vh}
+.main{padding:30px 28px 56px;min-width:0}
+.side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:26px;padding:22px 16px;background:linear-gradient(180deg,#0c1815 0%,#070e0c 100%);border-right:1px solid var(--line);box-shadow:20px 0 60px -34px rgba(0,0,0,.9)}
+.side .brand{padding:4px 6px}
+.side .logo{width:46px;height:46px;flex-basis:46px}
+.bname{font-size:17px;font-weight:700;letter-spacing:-.01em;line-height:1.15}
+.bname span{color:var(--sand)}
+.bsub{color:var(--dim);font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;margin-top:3px}
+.navlbl{color:var(--dim);font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;padding:0 12px 8px}
+.nav{display:flex;flex-direction:column;gap:6px}
+.nav button{position:relative;display:flex;align-items:center;gap:12px;width:100%;font:inherit;font-size:14px;font-weight:600;text-align:left;padding:12px 14px;border-radius:12px;border:1px solid transparent;background:transparent;color:var(--muted);cursor:pointer;transition:background .15s,color .15s,border-color .15s,box-shadow .15s}
+.nav button svg{width:20px;height:20px;flex:0 0 20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.nav button:hover{color:var(--fg);background:var(--panel2)}
+.nav button:focus-visible,.lock:focus-visible{outline:2px solid var(--sea);outline-offset:2px}
+.nav button.on{color:var(--fg);background:linear-gradient(90deg,rgba(67,224,194,.17),rgba(67,224,194,.03));border-color:var(--line2);box-shadow:0 0 26px -12px rgba(67,224,194,.6)}
+.nav button.on::before{content:"";position:absolute;left:-17px;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--sea);box-shadow:0 0 12px var(--sea)}
+.nav button.on svg{color:var(--sea)}
+.nav .nb{margin-left:auto;font-size:11px;font-weight:700;padding:2px 9px;border-radius:999px;background:var(--bg);border:1px solid var(--line2);color:var(--muted);font-variant-numeric:tabular-nums}
+.nav button.on .nb{color:var(--sea);border-color:rgba(67,224,194,.4)}
+.side-foot{margin-top:auto;display:flex;flex-direction:column;gap:10px}
+.side-live{display:flex;align-items:center;gap:12px;padding:14px;border-radius:14px;border:1px solid var(--line);background:linear-gradient(165deg,#132823,var(--bg2));box-shadow:var(--shadow)}
+.side-live b{display:block;font-size:22px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.side-live small{color:var(--muted);font-size:12px}
+.side-live i{width:10px;height:10px;border-radius:50%;background:var(--sea);flex:0 0 10px;animation:ping 2s ease-out infinite}
+.lock{font:inherit;font-size:13px;font-weight:600;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer;transition:color .15s,border-color .15s}
+.lock:hover{color:var(--ember);border-color:rgba(242,154,110,.45)}
+.view{display:flex;flex-direction:column;gap:18px}
+.ptitle{font-size:28px;font-weight:700;margin:0;letter-spacing:-.02em;line-height:1.15}
+.psub{color:var(--muted);margin:4px 0 0;font-size:13px}
+.more{margin-left:auto;font:inherit;font-size:12px;font-weight:600;padding:5px 12px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--sea);cursor:pointer;transition:background .15s}
+.more:hover{background:rgba(67,224,194,.1)}
+.tag{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+
+/* responsive */
+@media(max-width:900px){
+  .shell{grid-template-columns:1fr}
+  .side{position:fixed;left:0;right:0;bottom:0;top:auto;height:auto;z-index:20;flex-direction:row;gap:0;padding:6px 8px calc(6px + env(safe-area-inset-bottom));border-right:0;border-top:1px solid var(--line2);background:rgba(7,14,12,.96);backdrop-filter:blur(10px);box-shadow:0 -14px 40px -20px rgba(0,0,0,.9)}
+  .side .brand,.side-foot,.navlbl{display:none}
+  .nav{flex-direction:row;width:100%;gap:4px}
+  .nav button{flex:1;flex-direction:column;gap:3px;padding:8px 4px;font-size:11px;text-align:center;justify-content:center}
+  .nav button.on::before{left:22%;right:22%;top:-7px;bottom:auto;width:auto;height:3px;border-radius:0 0 3px 3px}
+  .nav .nb{display:none}
+  .main{padding:22px 16px 100px}
+}
+@media(max-width:1000px){
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .row{grid-template-columns:1fr}
+  .rsum{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:760px){
+  .live-grid{grid-template-columns:1fr}
+  .live-grid>div{padding:0}
+  .live-grid>div+div{border-left:0;border-top:1px solid var(--line);margin-top:16px;padding-top:16px}
+}
 @media(max-width:640px){
-  body{padding:16px 10px 40px}
+  .main{padding:18px 12px 100px}
   .wrap{gap:14px}
-  h1{font-size:22px}
-  .kpis{grid-template-columns:1fr 1fr;gap:8px}
-  .kpi,.card{padding:12px;border-radius:9px}
-  .kpi .v{font-size:26px}
+  h1{font-size:23px}
+  .card,.kpi{padding:16px;border-radius:12px}
+  .kpis{gap:10px}
+  .kpi .v{font-size:28px}
   .kpi .l{font-size:11px}
-  .ctl{gap:8px}
+  .card h2{margin-bottom:12px}
   .seg button{padding:8px 12px;font-size:13px}
-  .dt{flex:1 1 130px;justify-content:space-between;font-size:13px}
-  .dt input{font-size:16px;padding:6px;flex:1;min-width:0}
-  .c{grid-template-columns:80px 1fr 36px}
-  .live-grid{gap:14px}
-  .rsum{flex-direction:column}
-  .tw{overflow:visible}
+  .dt{flex:1 1 140px;justify-content:space-between;font-size:13px}
+  .dt input{font-size:16px;padding:6px 8px;flex:1;min-width:0}
+  .c{grid-template-columns:78px 1fr 36px}
+  .rsum span{padding:9px 10px}
+  .rsum b{font-size:16px}
+  .tw{overflow:visible;margin:0}
   table{min-width:0}
   thead{display:none}
   tbody,tr{display:block}
-  tr{border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin-bottom:8px;background:var(--panel2)}
-  td{display:flex;justify-content:space-between;align-items:center;gap:12px;border:0;padding:5px 0;text-align:right}
-  td::before{content:attr(data-label);color:var(--muted);font-size:11px;letter-spacing:.06em;text-transform:uppercase;text-align:left}
-  td[colspan]{display:block;text-align:left}td[colspan]::before{content:none}
-  #login{margin-top:8vh;padding:0 4px}
+  tr{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;padding:14px 16px;margin-bottom:10px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(165deg,#142521,#0b1412);box-shadow:var(--shadow)}
+  td{display:flex;flex-direction:column;align-items:flex-start;gap:3px;border:0;padding:0;text-align:left;min-width:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+  td::before{content:attr(data-label);color:var(--dim);font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
+  td[data-label="Name"]{grid-column:1;grid-row:1;font-size:16px;font-weight:700;color:var(--fg)}
+  td[data-label="Status"],td[data-label="Room code"]{grid-column:2;grid-row:1;align-items:flex-end;justify-self:end}
+  td[data-label="Room code"]{grid-column:1;justify-self:start;align-items:flex-start}
+  td[data-label="Status"]::before,td[data-label="Room code"]::before{display:none}
+  td[data-label="Mode"],td[data-label="Created by"]{grid-column:1}
+  td[data-label="Difficulty"],td[data-label="Players"]{grid-column:2}
+  td[data-label="Country"]{grid-column:1}
+  td[data-label="Played for"],td[data-label="Created"]{grid-column:2}
+  td[data-label="Joined"]{grid-column:1}
+  td .pill{font-size:11px;padding:2px 9px}
+  td[colspan]{grid-column:1 / -1;display:block;text-align:left;color:var(--muted);font-weight:500}
+  td[colspan]::before{content:none}
+  tbody tr:hover td{background:none}
+  #login{margin-top:8vh}
 }
-#login input{font-size:16px}
-#login{max-width:360px;margin:12vh auto 0;display:flex;flex-direction:column;gap:10px}
-#login input,#login button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--fg)}
-#login button{background:var(--sea);color:#0c1714;border:0;font-weight:600;cursor:pointer}
-#err{color:var(--ember);min-height:1.4em}
+@media (prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
 </style></head><body>
 <form id="login" hidden>
-  <h1>Castaway <span>Stats</span></h1>
+  <div class="brand"><img class="logo" src="logo.png" alt="Castaway Isle logo" width="56" height="56"><h1>Castaway Isle <span>Analytics</span></h1></div>
+  <p class="sub">Enter your stats key to open the dashboard.</p>
   <input id="keyin" type="password" placeholder="Stats key" autocomplete="current-password" autofocus>
   <button type="submit">Open</button>
   <div id="err"></div>
 </form>
-<div class="wrap" id="app" hidden>
-  <header><div><h1>Castaway <span>Stats</span></h1><p class="sub">Secret admin page. Only opens with your key.</p></div><span class="badge" id="state">loading...</span></header>
-  <section class="kpis" id="kpis"></section>
-  <section class="card">
-    <h2><span class="dot"></span>Live now <small class="hint">auto-refreshes every 15 seconds, estimated from the last 3 hours of events</small></h2>
-    <div class="live-grid">
-      <div><div class="lh">Multiplayer rooms <b id="nrooms"></b></div><div id="liverooms"></div></div>
-      <div><div class="lh">Single player <b id="nsingle"></b></div><div id="livesingle"></div></div>
+<div class="shell" id="app" hidden>
+  <aside class="side">
+    <div class="brand"><img class="logo" src="logo.png" alt="Castaway Isle logo" width="46" height="46"><div><div class="bname">Castaway <span>Isle</span></div><div class="bsub">Analytics</div></div></div>
+    <div>
+      <div class="navlbl">Menu</div>
+      <nav class="nav" id="nav" aria-label="Dashboard sections">
+        <button type="button" data-v="overview"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span>Overview</span></button>
+        <button type="button" data-v="players"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4"/><circle cx="15.5" cy="11.5" r=".6"/><circle cx="18" cy="13.5" r=".6"/></svg><span>Players</span><span class="nb" id="bPlayers">0</span></button>
+        <button type="button" data-v="rooms"><svg viewBox="0 0 24 24"><path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16"/><path d="M2 21h20"/><path d="M15 8h3a1 1 0 0 1 1 1v12"/><circle cx="11.5" cy="13" r=".7"/></svg><span>Rooms</span><span class="nb" id="bRooms">0</span></button>
+      </nav>
     </div>
-  </section>
-  <section class="row">
-    <div class="card">
-      <h2 id="ctitle">Activity</h2>
-      <div class="ctl">
-        <div class="seg" id="presets"><button type="button" data-d="7">7D</button><button type="button" data-d="14">14D</button><button type="button" data-d="30">30D</button><button type="button" data-d="90">90D</button><button type="button" data-d="365">1Y</button></div>
-        <div class="seg" id="metric"><button type="button" data-m="players">Players</button><button type="button" data-m="sessions">Sessions</button></div>
-        <label class="dt">From <input type="date" id="dfrom"></label><label class="dt">To <input type="date" id="dto"></label>
-      </div>
-      <div id="chart"></div>
-      <div class="ctip" id="ctip">Tap or hover a bar for that day's numbers</div>
-      <div class="rsum" id="rsum"></div>
+    <div class="side-foot">
+      <div class="side-live"><i></i><div><b id="sideOnline">0</b><small>online now</small></div></div>
+      <button type="button" class="lock" id="lock">Lock dashboard</button>
     </div>
-    <div class="card">
-      <h2>Players: single vs multiplayer</h2>
-      <div class="split" id="split"></div>
-      <div class="leg" id="leg"></div>
-      <h2 style="margin-top:22px">Players by country</h2>
-      <div id="countries"></div>
+  </aside>
+  <main class="main"><div class="wrap">
+    <header>
+      <div><h1 class="ptitle" id="ptitle">Overview</h1><p class="psub" id="psub"></p></div>
+      <span class="pill-live idle" id="state">loading...</span>
+    </header>
+
+    <div class="view" id="v-overview">
+      <section class="kpis" id="kpis"></section>
+      <section class="card">
+        <h2 class="live-title"><span class="pill-live" style="padding:4px 10px;font-size:10px">Live now</span><span class="hint">auto-refreshes every 15 seconds, estimated from the last 3 hours of events</span></h2>
+        <div class="live-grid">
+          <div><div class="lh">Multiplayer rooms <b id="nrooms"></b></div><div id="liverooms"></div></div>
+          <div><div class="lh">Single player <b id="nsingle"></b></div><div id="livesingle"></div></div>
+        </div>
+      </section>
+      <section class="row">
+        <div class="card">
+          <h2 id="ctitle">Activity</h2>
+          <div class="ctl">
+            <div class="seg" id="presets" role="group" aria-label="Date range"><button type="button" data-d="7">7D</button><button type="button" data-d="14">14D</button><button type="button" data-d="30">30D</button><button type="button" data-d="90">90D</button><button type="button" data-d="365">1Y</button></div>
+            <div class="seg" id="metric" role="group" aria-label="Metric"><button type="button" data-m="players">Players</button><button type="button" data-m="sessions">Sessions</button></div>
+            <label class="dt">From <input type="date" id="dfrom"></label><label class="dt">To <input type="date" id="dto"></label>
+          </div>
+          <div id="chart"></div>
+          <div class="ctip" id="ctip">Tap or hover a point for that day's numbers</div>
+          <div class="rsum" id="rsum"></div>
+        </div>
+        <div class="card">
+          <h2>Players: single vs multiplayer</h2>
+          <div class="donut">
+            <div id="split"></div>
+            <div id="leg"></div>
+          </div>
+          <h2 class="sub-h">Players by country</h2>
+          <div id="countries"></div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Recent players <span class="hint">latest 4</span><button type="button" class="more" data-go="players">View all</button></h2>
+        <div class="tw"><table>
+          <thead><tr><th>Name</th><th>Mode</th><th>Difficulty</th><th>Country</th><th>Status</th><th>Played for</th><th>Joined</th></tr></thead>
+          <tbody id="recentO"><tr><td colspan="7" class="muted">Loading...</td></tr></tbody>
+        </table></div>
+      </section>
+      <section class="card">
+        <h2>Multiplayer rooms <span class="hint">latest 4</span><button type="button" class="more" data-go="rooms">View all</button></h2>
+        <div class="tw"><table>
+          <thead><tr><th>Room code</th><th>Created by</th><th>Difficulty</th><th>Players</th><th>Country</th><th>Status</th><th>Created</th></tr></thead>
+          <tbody id="roomsO"></tbody>
+        </table></div>
+      </section>
     </div>
-  </section>
-  <section class="card">
-    <h2>Recent players <small class="hint">last 20 visits, live and finished</small></h2>
-    <div class="tw"><table>
-      <thead><tr><th>Name</th><th>Mode</th><th>Difficulty</th><th>Country</th><th>Status</th><th>Played for</th><th>Joined</th></tr></thead>
-      <tbody id="recent"><tr><td colspan="7" class="muted">Loading...</td></tr></tbody>
-    </table></div>
-  </section>
-  <section class="card">
-    <h2>Latest rooms</h2>
-    <div class="tw"><table>
-      <thead><tr><th>Room code</th><th>Created by</th><th>Difficulty</th><th>Players</th><th>Country</th><th>Status</th><th>Created</th></tr></thead>
-      <tbody id="rooms"></tbody>
-    </table></div>
-  </section>
+
+    <div class="view" id="v-players" hidden>
+      <section class="kpis" id="kpisP"></section>
+      <section class="card">
+        <h2>Recent players <span class="hint">last 20 visits, live and finished</span></h2>
+        <div class="tw"><table>
+          <thead><tr><th>Name</th><th>Mode</th><th>Difficulty</th><th>Country</th><th>Status</th><th>Played for</th><th>Joined</th></tr></thead>
+          <tbody id="recent"><tr><td colspan="7" class="muted">Loading...</td></tr></tbody>
+        </table></div>
+      </section>
+    </div>
+
+    <div class="view" id="v-rooms" hidden>
+      <section class="kpis" id="kpisR"></section>
+      <section class="card">
+        <h2 class="live-title"><span class="pill-live" style="padding:4px 10px;font-size:10px">Live rooms</span><span class="hint">co-op rooms with players inside right now</span></h2>
+        <div id="liveroomsR"></div>
+      </section>
+      <section class="card">
+        <h2>Multiplayer room codes <span class="hint">latest 20, only rooms where a friend joined</span></h2>
+        <div class="tw"><table>
+          <thead><tr><th>Room code</th><th>Created by</th><th>Difficulty</th><th>Players</th><th>Country</th><th>Status</th><th>Created</th></tr></thead>
+          <tbody id="rooms"></tbody>
+        </table></div>
+      </section>
+    </div>
+  </div></main>
 </div>
 <script>
 // The anon key is public by design; the data is only reachable through stats_dashboard(), which checks your stats key.
 var SB_URL = "https://yvsrkvuzrdqczbmvvxyk.supabase.co";
 var SB_ANON = "sb_publishable__t9LVPzyGpj4SsCN-N-U7Q_lqtjPXOW";
-var KEY = (location.hash.slice(1) && decodeURIComponent(location.hash.slice(1))) || localStorage.getItem("castawayStatsKey") || "";
+var KEY = (location.hash.slice(1) && decodeURIComponent(location.hash.slice(1))) || new URLSearchParams(location.search).get("key") || localStorage.getItem("castawayStatsKey") || "";
 var timer = null;
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -156,6 +375,7 @@ function num(n) { return Number(n || 0).toLocaleString(); }
 function ago(t) { var m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " hr ago" : Math.round(m / 1440) + " d ago"; }
 var DN = null; try { DN = new Intl.DisplayNames(["en"], { type: "region" }); } catch (e) { }
 function cname(c) { try { return DN ? DN.of(c) : c; } catch (e) { return c; } }
+function dl(d) { return d ? diff(d) : "Choosing…"; } // a live player who has not started the run yet has no difficulty
 function diff(d) { return d ? String(d).charAt(0).toUpperCase() + String(d).slice(1) : "-"; }
 
 // live = players whose newest join/close event is a join (see the SQL function). Rooms: group those by room code.
@@ -171,26 +391,41 @@ function buildLive(rows) {
   return { rooms: list, single: single };
 }
 
-// Activity chart: one bar per day (or per month when the range is longer than ~3 months). The numbers come from the SQL function for the chosen range.
+// Activity chart: one point per day (or per month when the range is longer than ~3 months). The numbers come from the SQL function for the chosen range.
 var METRIC = "players", RANGE = { from: null, to: null };
 function ymd(d) { return d.toISOString().slice(0, 10); }
 var LAST = null;
 function renderChart(h) {
   LAST = h;
   var rg = h.range || {}, series = h.series || [], tot = h.rangeTotals || {}, monthly = rg.unit === "month", key = METRIC;
-  var cw = $("chart").clientWidth, W = Math.max(280, cw || 640), H = W < 500 ? 200 : 220, pl = 30, pb = 26, // (drawn at the real width of the screen, so the numbers stay readable on a phone)
- max = Math.max(4, Math.max.apply(null, series.map(function (x) { return x[key]; }))), bw = (W - pl) / Math.max(1, series.length), s = "";
-  [0, 1, 2, 3, 4].forEach(function (i) { var v = Math.round(max * i / 4), y = H - pb - (v / max) * (H - pb - 8); s += '<line x1="' + pl + '" x2="' + W + '" y1="' + y + '" y2="' + y + '" stroke="#244036"/><text x="' + (pl - 6) + '" y="' + (y + 4) + '" text-anchor="end" font-size="11" fill="#8fa89d">' + v + '</text>'; });
-  var every = Math.max(1, Math.ceil(series.length / Math.max(2, Math.floor((W - pl) / (monthly ? 52 : 46)))));
+  var cw = $("chart").clientWidth, W = Math.max(280, cw || 640), H = W < 520 ? 210 : 260, pl = 40, pr = 12, pt = 14, pb = 30; // (drawn at the real width of the screen, so the numbers stay readable on a phone)
+  var PW = W - pl - pr, PH = H - pt - pb, n = series.length;
+  var max = Math.max(4, Math.max.apply(null, series.map(function (x) { return x[key]; })));
+  function X(i) { return n <= 1 ? pl + PW / 2 : pl + i * PW / (n - 1); }
+  function Y(v) { return pt + PH - (v / max) * PH; }
+  var band = n > 1 ? PW / (n - 1) : PW, grid = "", lbl = "", groups = "", line = "", pts = [];
+  [0, 1, 2, 3, 4].forEach(function (i) { var v = Math.round(max * i / 4), y = Y(max * i / 4); grid += '<line class="gl" x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y + '" y2="' + y + '"/><text class="ax" x="' + (pl - 10) + '" y="' + (y + 4) + '" text-anchor="end">' + v + '</text>'; });
+  var every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(PW / (monthly ? 70 : 56)))));
   series.forEach(function (x, i) {
-    var dt = new Date(x.day + "T00:00:00Z"), hh = (x[key] / max) * (H - pb - 8), px = pl + i * bw + bw * .15, y = H - pb - hh;
+    var dt = new Date(x.day + "T00:00:00Z"), cx = X(i), cy = Y(x[key]), last = i === n - 1;
+    pts.push([cx, cy]);
     var label = monthly ? dt.toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" }) : dt.toLocaleString("en", { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-    s += '<g class="bar-hit" data-tip="' + esc(label + ": " + x.players + " players, " + x.sessions + " sessions") + '"><title>' + esc(label) + ": " + x.players + " players, " + x.sessions + ' sessions</title><rect x="' + (pl + i * bw) + '" y="0" width="' + bw + '" height="' + (H - pb) + '" fill="transparent"/>' +
-      '<rect x="' + px + '" y="' + y + '" width="' + (bw * .7) + '" height="' + Math.max(hh, x[key] ? 2 : 0) + '" rx="3" fill="' + (i === series.length - 1 ? "#e8c987" : "#4fc3b0") + '"/></g>';
-    if (i % every === 0 || (i === series.length - 1 && i % every >= every * 0.6)) s += '<text x="' + (px + bw * .35) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#8fa89d">' + (monthly ? dt.toLocaleString("en", { month: "short", year: "2-digit", timeZone: "UTC" }) : dt.getUTCDate() + " " + dt.toLocaleString("en", { month: "short", timeZone: "UTC" })) + '</text>';
+    groups += '<g class="bar-hit" data-tip="' + esc(label + ": " + x.players + " players, " + x.sessions + " sessions") + '"><title>' + esc(label) + ": " + x.players + " players, " + x.sessions + ' sessions</title>' +
+      '<rect x="' + (cx - band / 2) + '" y="0" width="' + band + '" height="' + H + '" fill="transparent"/>' +
+      '<line class="guide" x1="' + cx + '" x2="' + cx + '" y1="' + pt + '" y2="' + (pt + PH) + '"/>' +
+      '<circle class="pt" cx="' + cx + '" cy="' + cy + '" r="' + (last ? 4.5 : 3.5) + '" fill="' + (last ? "#e9c985" : "#3dd6b8") + '" stroke="#070b0a" stroke-width="2"/></g>';
+    if (i % every === 0 || (i === n - 1 && i % every >= every * 0.6)) lbl += '<text x="' + cx + '" y="' + (H - 8) + '" text-anchor="middle" class="ax">' + (monthly ? dt.toLocaleString("en", { month: "short", year: "2-digit", timeZone: "UTC" }) : dt.getUTCDate() + " " + dt.toLocaleString("en", { month: "short", timeZone: "UTC" })) + '</text>';
   });
+  pts.forEach(function (p, i) { line += (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1); });
+  var area = n ? line + "L" + pts[n - 1][0].toFixed(1) + " " + (pt + PH) + "L" + pts[0][0].toFixed(1) + " " + (pt + PH) + "Z" : "";
+  var defs = '<defs>' +
+    '<linearGradient id="areaG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#43e0c2" stop-opacity=".42"/><stop offset=".7" stop-color="#17a388" stop-opacity=".08"/><stop offset="1" stop-color="#17a388" stop-opacity="0"/></linearGradient>' +
+    '<linearGradient id="lineG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#17a388"/><stop offset=".6" stop-color="#43e0c2"/><stop offset="1" stop-color="#f2d48f"/></linearGradient>' +
+    '<filter id="glow" x="-10%" y="-20%" width="120%" height="150%"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
+    '</defs>';
   $("ctitle").textContent = (key === "players" ? "Players" : "Sessions") + " per " + (monthly ? "month" : "day") + ", " + rg.from + " to " + rg.to;
-  $("chart").innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Activity chart">' + s + '</svg>';
+  $("chart").innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Activity chart">' + defs + grid +
+    '<path class="area" d="' + area + '"/><path class="trend" filter="url(#glow)" d="' + line + '"/>' + groups + lbl + '</svg>';
   $("rsum").innerHTML = '<span><b>' + num(tot.players) + '</b>different players in this range</span><span><b>' + num(tot.sessions) + '</b>sessions</span><span><b>' + num(tot.rooms) + '</b>co-op rooms</span><span><b>' + num(tot.single) + '</b>single / <b>' + num(tot.coop) + '</b>multiplayer players</span>';
   RANGE = { from: rg.from, to: rg.to };
   $("dfrom").value = rg.from; $("dto").value = rg.to; $("dto").max = $("dfrom").max = ymd(new Date());
@@ -207,54 +442,88 @@ $("metric").addEventListener("click", function (e) { if (!e.target.dataset.m) re
 $("dfrom").addEventListener("change", function () { if ($("dfrom").value) { RANGE.from = $("dfrom").value; if (RANGE.to && RANGE.to < RANGE.from) RANGE.to = RANGE.from; reload(); } });
 $("dto").addEventListener("change", function () { if ($("dto").value) { RANGE.to = $("dto").value; if (RANGE.from && RANGE.from > RANGE.to) RANGE.from = RANGE.to; reload(); } });
 
+function kp(k) { return k.map(function (x) { return '<div class="kpi"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + esc(x[2]) + '</div></div>'; }).join(""); }
+function roomCards(rooms, empty) {
+  return rooms.length ? rooms.map(function (r) {
+    return '<div class="room"><div class="top"><span><span class="code">' + esc(r.code) + '</span> <small class="muted">' + esc(dl(r.difficulty)) + '</small></span><small class="muted">' + r.players.length + '/2 players, ' + r.mins + ' min</small></div><div class="chips">' +
+      r.players.map(function (p) { return '<span class="chip' + (p.host ? " host" : "") + '">' + esc(p.name) + (p.host ? " (host)" : "") + '</span>'; }).join("") + '</div></div>';
+  }).join("") : '<div class="muted">' + empty + '</div>';
+}
+var VIEWS = { overview: ["Overview", "How the island is doing right now"], players: ["Players", "Everyone who has played, newest first"], rooms: ["Rooms", "Co-op room codes and who is inside"] }, VIEW = "overview";
+try { var sv = sessionStorage.getItem("castawayView"); if (sv && VIEWS[sv]) VIEW = sv; } catch (e) { }
+function setView(v) {
+  if (!VIEWS[v]) v = "overview"; VIEW = v; try { sessionStorage.setItem("castawayView", v); } catch (e) { }
+  Object.keys(VIEWS).forEach(function (id) { $("v-" + id).hidden = id !== v; });
+  Array.prototype.forEach.call($("nav").children, function (b) { b.classList.toggle("on", b.dataset.v === v); });
+  $("ptitle").textContent = VIEWS[v][0]; $("psub").textContent = VIEWS[v][1];
+  if (v === "overview" && LAST) renderChart(LAST);
+}
+document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest(".more"); if (b) { setView(b.dataset.go); window.scrollTo(0, 0); } });
+$("nav").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b && b.dataset.v) { setView(b.dataset.v); window.scrollTo(0, 0); } });
+$("lock").addEventListener("click", function () { localStorage.removeItem("castawayStatsKey"); KEY = ""; if (location.hash) history.replaceState(null, "", location.pathname); $("keyin").value = ""; showLogin(); });
 function render(h) {
   var live = buildLive(h.live), t = h.totals || {};
   var nOnline = live.single.length + live.rooms.reduce(function (a, r) { return a + r.players.length; }, 0);
   $("state").textContent = "Live data";
+  $("state").className = "pill-live";
+  var ms0 = { single: 0, coop: 0 }; (h.modes || []).forEach(function (m) { ms0[m.mode] = Number(m.players); });
+  var nPl = live.rooms.reduce(function (a, r) { return a + r.players.length; }, 0);
+  $("bPlayers").textContent = num(t.players); $("bRooms").textContent = num(t.rooms); $("sideOnline").textContent = num(nOnline);
+  $("kpisP").innerHTML = kp([["Players so far", num(t.players), "+" + num(t.players_week) + " this week"], ["Sessions", num(t.sessions), "+" + num(t.sessions_week) + " this week"], ["Online now", num(nOnline), live.rooms.length + " co-op rooms, " + live.single.length + " single"], ["Single / Multi", num(ms0.single) + " / " + num(ms0.coop), "players per mode"]]);
+  $("kpisR").innerHTML = kp([["Room codes created", num(t.rooms), "+" + num(t.rooms_week) + " this week"], ["Rooms live now", num(live.rooms.length), nPl + " players inside"], ["Multiplayer players", num(ms0.coop), "all time"], ["Latest rooms shown", num((h.rooms || []).length), "most recent 20"]]);
   var k = [["Players so far", num(t.players), "+" + num(t.players_week) + " this week"], ["Sessions", num(t.sessions), "+" + num(t.sessions_week) + " this week"], ["Room codes created", num(t.rooms), "+" + num(t.rooms_week) + " this week"], ["Online now", num(nOnline), live.rooms.length + " co-op rooms, " + live.single.length + " single"]];
-  $("kpis").innerHTML = k.map(function (x) { return '<div class="kpi"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + esc(x[2]) + '</div></div>'; }).join("");
+  $("kpis").innerHTML = kp(k);
 
   $("nrooms").textContent = live.rooms.length + " rooms, " + live.rooms.reduce(function (a, r) { return a + r.players.length; }, 0) + " players";
-  $("liverooms").innerHTML = live.rooms.length ? live.rooms.map(function (r) {
-    return '<div class="room"><div class="top"><span><span class="code">' + esc(r.code) + '</span> <small class="muted">' + esc(diff(r.difficulty)) + '</small></span><small class="muted">' + r.players.length + '/2 players, ' + r.mins + ' min</small></div><div class="chips">' +
-      r.players.map(function (p) { return '<span class="chip' + (p.host ? " host" : "") + '">' + esc(p.name) + (p.host ? " (host)" : "") + '</span>'; }).join("") + '</div></div>';
-  }).join("") : '<div class="muted">No rooms</div>';
+  $("liverooms").innerHTML = roomCards(live.rooms, "No rooms");
+  $("liveroomsR").innerHTML = roomCards(live.rooms, "No live rooms right now");
   $("nsingle").textContent = live.single.length + " players";
-  $("livesingle").innerHTML = live.single.length ? live.single.map(function (p) { return '<div class="sp"><span>' + esc(p.name) + ' <small class="muted">' + esc(diff(p.difficulty)) + '</small></span><span>' + p.mins + ' min</span></div>'; }).join("") : '<div class="muted">None</div>';
+  $("livesingle").innerHTML = live.single.length ? live.single.map(function (p) { return '<div class="sp"><span>' + esc(p.name) + ' <small class="muted">' + esc(dl(p.difficulty)) + '</small></span><span>' + p.mins + ' min</span></div>'; }).join("") : '<div class="muted">None</div>';
 
   renderChart(h);
 
   // Distinct players per mode (one person who tried both counts in both, so the two can add up to more than "Players so far").
   var ms = { single: 0, coop: 0 }; (h.modes || []).forEach(function (m) { ms[m.mode] = Number(m.players); });
-  var tot = ms.single + ms.coop, ps = tot ? Math.round(ms.single / tot * 100) : 0, pm = tot ? 100 - ps : 0;
-  $("split").innerHTML = tot ? '<i style="width:' + ps + '%;background:var(--sand)"></i><i style="width:' + pm + '%;background:var(--sea)"></i>' : "";
-  $("leg").innerHTML = '<div><b class="s">' + num(ms.single) + '</b><small>Single player (' + ps + '%)</small></div><div style="text-align:right"><b class="m">' + num(ms.coop) + '</b><small>Multiplayer (' + pm + '%)</small></div>';
+  var tot = ms.single + ms.coop, ps = tot ? Math.round(ms.single / tot * 100) : 0, pm = tot ? 100 - ps : 0, C = 2 * Math.PI * 46;
+  $("split").innerHTML = '<svg viewBox="0 0 120 120" role="img" aria-label="Single player ' + ps + ' percent, multiplayer ' + pm + ' percent">' +
+    '<circle cx="60" cy="60" r="46" fill="none" stroke="#152120" stroke-width="14"/>' +
+    (tot ? '<circle cx="60" cy="60" r="46" fill="none" stroke="#3dd6b8" stroke-width="14"/>' : "") +
+    (tot && ps ? '<circle class="arc-s" cx="60" cy="60" r="46" fill="none" stroke="#e9c985" stroke-width="14" stroke-dasharray="' + (C * ps / 100).toFixed(2) + ' ' + C.toFixed(2) + '" transform="rotate(-90 60 60)"/>' : "") +
+    '<text class="dn-big" x="60" y="60" text-anchor="middle">' + num(tot) + '</text><text class="dn-sm" x="60" y="78" text-anchor="middle">players</text></svg>';
+  $("leg").innerHTML = '<div class="lg"><i style="background:var(--sand)"></i><div><b class="s">' + num(ms.single) + '</b><small>Single player</small></div><em>' + ps + '%</em></div>' +
+    '<div class="lg"><i style="background:var(--sea)"></i><div><b class="m">' + num(ms.coop) + '</b><small>Multiplayer</small></div><em>' + pm + '%</em></div>';
   var cs = h.countries || [], cmax = Math.max(1, cs.length ? Number(cs[0].players) : 1);
   $("countries").innerHTML = cs.length ? cs.map(function (c) { return '<div class="c"><span>' + esc(cname(c.country)) + '</span><div class="bar"><i style="width:' + (c.players / cmax * 100) + '%"></i></div><span>' + num(c.players) + '</span></div>'; }).join("") : '<div class="muted">No data yet</div>';
 
   var liveCodes = {}; live.rooms.forEach(function (r) { liveCodes[r.code] = r; });
-  $("rooms").innerHTML = (h.rooms || []).length ? h.rooms.map(function (r) { var lv = liveCodes[r.room];
-    return '<tr><td class="code" data-label="Room code">' + esc(r.room) + '</td><td data-label="Created by">' + esc(r.created_by || "Guest") + '</td><td class="m" data-label="Difficulty">' + esc(diff(lv ? lv.difficulty : r.difficulty)) + '</td><td data-label="Players">' + (lv ? lv.players.length : (r.players || "-")) + '/2</td><td data-label="Country">' + esc(r.country ? cname(r.country) : "-") + '</td><td data-label="Status"><span class="pill ' + (lv ? "live" : "done") + '">' + (lv ? "Playing" : "Ended") + '</span></td><td data-label="Created">' + ago(r.created_at) + '</td></tr>'; }).join("") : '<tr><td colspan="7" class="muted">No rooms yet</td></tr>';
+  var roomRow = function (r) { var lv = liveCodes[r.room];
+    return '<tr><td class="code" data-label="Room code">' + esc(r.room) + '</td><td data-label="Created by">' + esc(r.created_by || "Guest") + '</td><td class="m" data-label="Difficulty">' + esc(lv ? dl(lv.difficulty) : diff(r.difficulty)) + '</td><td data-label="Players">' + (lv ? lv.players.length : (r.players || "-")) + '/2</td><td data-label="Country">' + esc(r.country ? cname(r.country) : "-") + '</td><td data-label="Status"><span class="pill ' + (lv ? "live" : "done") + '">' + (lv ? "Playing" : "Ended") + '</span></td><td data-label="Created">' + ago(r.created_at) + '</td></tr>'; };
+  var rl = h.rooms || [], none = '<tr><td colspan="7" class="muted">No multiplayer rooms yet</td></tr>';
+  $("rooms").innerHTML = rl.length ? rl.map(roomRow).join("") : none;
+  $("roomsO").innerHTML = rl.length ? rl.slice(0, 4).map(roomRow).join("") : none;
 }
 
 function dur(s) { s = Number(s); if (!s && s !== 0) return "-"; return s < 60 ? s + " sec" : s < 3600 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(1) + " hr"; }
+function recentRow(p) {
+  var mins = Math.max(0, Math.round((Date.now() - new Date(p.joined_at).getTime()) / 60000)), multi = p.mode === "coop";
+  return '<tr><td data-label="Name">' + esc(p.name || "Guest") + '</td><td class="' + (multi ? "m" : "s") + '" data-label="Mode"><span>' + (multi ? "Multiplayer" : "Single") + (multi && p.room ? ' <span class="code">' + esc(p.room) + '</span>' : "") + '</span></td><td data-label="Difficulty">' + esc(p.difficulty ? diff(p.difficulty) : (p.playing ? "Choosing…" : "-")) + '</td><td data-label="Country">' + esc(p.country ? cname(p.country) : "-") + '</td><td data-label="Status"><span class="pill ' + (p.playing ? "live" : "done") + '">' + (p.playing ? "Playing" : "Finished") + '</span></td><td data-label="Played for">' + (p.playing ? mins + " min so far" : dur(p.duration_s)) + '</td><td data-label="Joined">' + ago(p.joined_at) + '</td></tr>';
+}
 function loadRecent() {
   fetch(SB_URL + "/rest/v1/rpc/stats_recent", { method: "POST", cache: "no-store", headers: { apikey: SB_ANON, "Content-Type": "application/json" }, body: JSON.stringify({ p_key: KEY }) })
     .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function (rows) {
-      $("recent").innerHTML = rows.length ? rows.map(function (p) {
-        var mins = Math.max(0, Math.round((Date.now() - new Date(p.joined_at).getTime()) / 60000));
-        return '<tr><td data-label="Name">' + esc(p.name || "Guest") + '</td><td class="' + (p.mode === "coop" ? "m" : "s") + '" data-label="Mode"><span>' + (p.mode === "coop" ? "Multiplayer" : "Single") + (p.room ? ' <span class="code">' + esc(p.room) + '</span>' : "") + '</span></td><td data-label="Difficulty">' + esc(diff(p.difficulty)) + '</td><td data-label="Country">' + esc(p.country ? cname(p.country) : "-") + '</td><td data-label="Status"><span class="pill ' + (p.playing ? "live" : "done") + '">' + (p.playing ? "Playing" : "Finished") + '</span></td><td data-label="Played for">' + (p.playing ? mins + " min so far" : dur(p.duration_s)) + '</td><td data-label="Joined">' + ago(p.joined_at) + '</td></tr>';
-      }).join("") : '<tr><td colspan="7" class="muted">No players yet</td></tr>';
+      var none = '<tr><td colspan="7" class="muted">No players yet</td></tr>';
+      $("recent").innerHTML = rows.length ? rows.map(recentRow).join("") : none;
+      $("recentO").innerHTML = rows.length ? rows.slice(0, 4).map(recentRow).join("") : none;
     })
-    .catch(function () { $("recent").innerHTML = '<tr><td colspan="7" class="muted">Recent players not available yet (run the stats_recent SQL in Supabase)</td></tr>'; });
+    .catch(function () { var m = '<tr><td colspan="7" class="muted">Recent players not available yet (run the stats_recent SQL in Supabase)</td></tr>'; $("recent").innerHTML = m; $("recentO").innerHTML = m; });
 }
 function showLogin(msg) { clearInterval(timer); $("app").hidden = true; $("login").hidden = false; $("err").textContent = msg || ""; $("keyin").focus(); }
 function load(first) {
   fetch(SB_URL + "/rest/v1/rpc/stats_dashboard", { method: "POST", cache: "no-store", headers: { apikey: SB_ANON, "Content-Type": "application/json" }, body: JSON.stringify({ p_key: KEY, p_from: RANGE.from, p_to: RANGE.to }) })
     .then(function (r) { if (r.status === 403 || r.status === 401) throw new Error("key"); if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(function (d) { localStorage.setItem("castawayStatsKey", KEY); $("login").hidden = true; $("app").hidden = false; render(d); loadRecent(); if (!timer || first) { clearInterval(timer); timer = setInterval(load, 15000); } })
-    .catch(function (e) { if (e.message === "key") { localStorage.removeItem("castawayStatsKey"); showLogin(KEY ? "Wrong key" : ""); } else if ($("app").hidden) showLogin("Connection problem"); else $("state").textContent = "Connection problem"; });
+    .then(function (d) { localStorage.setItem("castawayStatsKey", KEY); $("login").hidden = true; $("app").hidden = false; render(d); setView(VIEW); loadRecent(); if (!timer || first) { clearInterval(timer); timer = setInterval(load, 15000); } })
+    .catch(function (e) { if (e.message === "key") { localStorage.removeItem("castawayStatsKey"); showLogin(KEY ? "Wrong key" : ""); } else if ($("app").hidden) showLogin("Connection problem"); else { $("state").textContent = "Connection problem"; $("state").className = "pill-live bad"; } });
 }
 $("login").addEventListener("submit", function (e) { e.preventDefault(); KEY = $("keyin").value.trim(); if (KEY) load(true); });
 if (KEY) load(true); else showLogin();
