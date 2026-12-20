@@ -367,7 +367,7 @@ tr:last-child td{border-bottom:0}
 // The anon key is public by design; the data is only reachable through stats_dashboard(), which checks your stats key.
 var SB_URL = "https://yvsrkvuzrdqczbmvvxyk.supabase.co";
 var SB_ANON = "sb_publishable__t9LVPzyGpj4SsCN-N-U7Q_lqtjPXOW";
-var KEY = (location.hash.slice(1) && decodeURIComponent(location.hash.slice(1))) || new URLSearchParams(location.search).get("key") || localStorage.getItem("castawayStatsKey") || "";
+var KEY = (location.hash.slice(1) && decodeURIComponent(location.hash.slice(1))) || new URLSearchParams(location.search).get("key") || "";
 var timer = null;
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -460,7 +460,7 @@ function setView(v) {
 }
 document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest(".more"); if (b) { setView(b.dataset.go); window.scrollTo(0, 0); } });
 $("nav").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b && b.dataset.v) { setView(b.dataset.v); window.scrollTo(0, 0); } });
-$("lock").addEventListener("click", function () { localStorage.removeItem("castawayStatsKey"); KEY = ""; if (location.hash) history.replaceState(null, "", location.pathname); $("keyin").value = ""; showLogin(); });
+$("lock").addEventListener("click", function () { KEY = ""; if (location.hash) history.replaceState(null, "", location.pathname); $("keyin").value = ""; showLogin(); });
 function render(h) {
   var live = buildLive(h.live), t = h.totals || {};
   var nOnline = live.single.length + live.rooms.reduce(function (a, r) { return a + r.players.length; }, 0);
@@ -522,8 +522,8 @@ function showLogin(msg) { clearInterval(timer); $("app").hidden = true; $("login
 function load(first) {
   fetch(SB_URL + "/rest/v1/rpc/stats_dashboard", { method: "POST", cache: "no-store", headers: { apikey: SB_ANON, "Content-Type": "application/json" }, body: JSON.stringify({ p_key: KEY, p_from: RANGE.from, p_to: RANGE.to }) })
     .then(function (r) { if (r.status === 403 || r.status === 401) throw new Error("key"); if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(function (d) { localStorage.setItem("castawayStatsKey", KEY); $("login").hidden = true; $("app").hidden = false; render(d); setView(VIEW); loadRecent(); if (!timer || first) { clearInterval(timer); timer = setInterval(load, 15000); } })
-    .catch(function (e) { if (e.message === "key") { localStorage.removeItem("castawayStatsKey"); showLogin(KEY ? "Wrong key" : ""); } else if ($("app").hidden) showLogin("Connection problem"); else { $("state").textContent = "Connection problem"; $("state").className = "pill-live bad"; } });
+    .then(function (d) { $("login").hidden = true; $("app").hidden = false; render(d); setView(VIEW); loadRecent(); if (!timer || first) { clearInterval(timer); timer = setInterval(load, 15000); } })
+    .catch(function (e) { if (e.message === "key") { showLogin(KEY ? "Wrong key" : ""); } else if ($("app").hidden) showLogin("Connection problem"); else { $("state").textContent = "Connection problem"; $("state").className = "pill-live bad"; } });
 }
 $("login").addEventListener("submit", function (e) { e.preventDefault(); KEY = $("keyin").value.trim(); if (KEY) load(true); });
 if (KEY) load(true); else showLogin();
