@@ -605,7 +605,7 @@ const server = http.createServer((req, res) => {
   if (reqPath === "/stats" || reqPath === "/stats/data") { // secret page: without the right ?key= it does not even admit to existing
     let given = ""; try { given = new URL(req.url, "http://x").searchParams.get("key") || ""; } catch { /* no key */ }
     const hdr = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" };
-    if (!statsKeyOk(given)) { res.writeHead(404, { "Content-Type": "text/plain", ...hdr }); return res.end("not found: " + reqPath); }
+    if (reqPath === "/stats/data" && !statsKeyOk(given)) { res.writeHead(404, { "Content-Type": "text/plain", ...hdr }); return res.end("not found: " + reqPath); } // the page itself is public (it only shows a key box); Supabase checks the key before giving any data
     if (reqPath === "/stats") { const page = readAnalytics("index.html"); if (!page) { res.writeHead(404, hdr); return res.end("not found"); } res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", ...hdr }); return res.end(page); }
     statsData().then((d) => { res.writeHead(200, { "Content-Type": "application/json", ...hdr }); res.end(JSON.stringify(d)); }).catch(() => { res.writeHead(500, hdr); res.end("error"); });
     return;
